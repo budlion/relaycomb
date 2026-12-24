@@ -45,7 +45,7 @@ REMOTE = {
 
 
 def remote_allowed(p, allow_run=False):
-    if not isinstance(p, dict) or p.get("op") not in REMOTE or p.get("picks"):
+    if not isinstance(p, dict) or p.get("op") not in REMOTE or p.get("picks") or p.get("autoOnEnable"):
         return False
     if not allow_run and (
         p.get("auto") or p["op"] not in {"create", "intent", "initialize", "trial", "workflows"}
@@ -238,6 +238,7 @@ class Control:
                 p,
                 bool(h.transport and (not remote or self.allow_run)),
                 (lambda ctx: self.infer(p, ctx)) if p.get("tool") else None,
+                remote=remote,
             )
         if op == "learnEngine":
             role, tool = p.get("role"), p.get("tool")

@@ -43,7 +43,75 @@ function table(parent, token) {
   for (const cells of token.rows) row(body, cells, 'td');
 }
 
-// Only construct known elements. Markdown URLs, HTML and code never become DOM attributes or markup.
+function renderImage(parent, token) {
+  const alt = token.text || '图片';
+  const src = token.href;
+  if (src.length > 2_800_000 || !/^data:image\/(?:png|jpeg|webp|gif);base64,[a-z0-9+/]+={0,2}$/i.test(src)) {
+    parent.append(alt);
+    return;
+  }
+  const image = add(parent, 'img');
+  image.alt = alt;
+  image.decoding = 'async';
+  image.addEventListener('error', () => image.replaceWith(alt), { once: true });
+  image.src = src;
+}
+
+const svgNS = 'http://www.w3.org/2000/svg';
+const shapes = new Set(['path', 'rect', 'circle', 'ellipse', 'line', 'polygon', 'polyline', 'g', 'text', 'tspan']);
+
+function staticAttribute(name, value) {
+  if (name === 'viewBox') {
+    const box = value.split(/[\s,]+/).map(Number);
+    return box.length === 4 && box.every((n) => Math.abs(n) <= 8192) && box[2] >= 1 && box[3] >= 1;
+  }
+  if (/^(width|height|r|rx|ry|font-size|stroke-width)$/.test(name)) {
+    return /^\d+(?:\.\d+)?(?:px|%)?$/.test(value) && parseFloat(value) <= 4096;
+  }
+  if (/^(x|y|x1|x2|y1|y2|cx|cy|dx|dy|opacity|fill-opacity|stroke-opacity)$/.test(name)) {
+    return /^-?(?:\d+\.?\d*|\.\d+)%?$/.test(value) && Math.abs(parseFloat(value)) <= 8192;
+  }
+  if (/^(fill|stroke|color)$/.test(name)) {
+    return /^(?:#[a-f0-9]{3,8}|[a-z]+|rgba?\([\d.,%\s]+\))$/i.test(value);
+  }
+  if (/^(text-anchor|font-weight|stroke-linecap|stroke-linejoin|fill-rule)$/.test(name)) {
+    return /^[a-z0-9-]+$/i.test(value);
+  }
+  if (name === 'd') return /^[MmZzLlHhVvCcSsQqTtAaEe\d.,+\s-]+$/.test(value);
+  if (name === 'points') return /^[\d.,+\s-]+$/.test(value);
+  return false;
+}
+
+// Parse inert XML, then rebuild only static geometry. Never attach any parsed nodes.
+function staticSVG(source) {
+  if (source.length > 128_000 || /<!DOCTYPE|<!ENTITY|<\?/i.test(source)) return null;
+  const root = new DOMParser().parseFromString(source, 'application/xml').documentElement;
+  if (root.nodeName !== 'svg') return null;
+  let count = 0;
+  function copy(element, depth) {
+    if (++count > 512 || depth > 16 || (depth && !shapes.has(element.nodeName))) return null;
+    if (element.namespaceURI && element.namespaceURI !== svgNS) return null;
+    const node = document.createElementNS(svgNS, element.nodeName);
+    for (const attr of element.attributes) {
+      if (!depth && attr.name === 'xmlns' && attr.value === svgNS) continue;
+      const value = attr.value.trim();
+      if (!staticAttribute(attr.name, value)) return null;
+      node.setAttribute(attr.name, value);
+    }
+    for (const child of element.childNodes) {
+      if (child.nodeType === Node.TEXT_NODE) node.append(child.data);
+      else if (child.nodeType === Node.ELEMENT_NODE) {
+        const shape = copy(child, depth + 1);
+        if (!shape) return null;
+        node.append(shape);
+      } else if (child.nodeType !== Node.COMMENT_NODE) return null;
+    }
+    return node;
+  }
+  return copy(root, 0);
+}
+
+// Links and raw HTML remain text. Only embedded raster images and static SVG can render.
 function render(parent, tokens) {
   for (const token of tokens) {
     switch (token.type) {
@@ -88,13 +156,24 @@ function render(parent, tokens) {
         table(parent, token);
         break;
       case 'code':
+        if (token.lang?.toLowerCase() === 'svg') {
+          const svg = staticSVG(token.text);
+          if (svg) {
+            svg.setAttribute('role', 'img');
+            svg.setAttribute('aria-label', 'SVG 图形');
+            parent.append(svg);
+            break;
+          }
+        }
         add(add(parent, 'pre'), 'code').textContent = token.text;
         break;
       case 'codespan':
         add(parent, 'code').textContent = token.text;
         break;
-      case 'text':
       case 'image':
+        renderImage(parent, token);
+        break;
+      case 'text':
       case 'link':
         if (token.tokens) render(parent, token.tokens);
         else parent.append(token.text);

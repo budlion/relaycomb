@@ -73,6 +73,7 @@
   scroll-padding: 16px 10px;
   mask-image: linear-gradient(transparent, black 12px, black calc(100% - 12px), transparent);
   overscroll-behavior: contain;
+  overflow-anchor: none;
   border-radius: 20px;
   scrollbar-width: thin;
   scrollbar-color: var(--rc6g-line) transparent;
@@ -82,6 +83,13 @@
 .rc6g-port.rc6g-panning {
   cursor: grabbing;
   user-select: none;
+}
+
+/* Half a viewport on either side keeps the scroll origin at half the
+   graph width, even when the graph fits in a wide window. */
+.rc6g-space {
+  width: max-content;
+  padding-inline: 50%;
 }
 
 .rc6g-canvas {

@@ -161,6 +161,10 @@ def invalidate(t, stages):
         t["opinions"] = {}
 
 
+def automatic(step):
+    return step in (*MODEL_STEPS, "impact", "art") or step.startswith("role_")
+
+
 def allowed(t):
     if t["id"] == prof.TEAM:
         return []
@@ -215,7 +219,7 @@ class Store:
                 yield
             self.version = uuid.uuid4().hex
 
-    def recover(self):
+    def recover(self, execute=False):
         with self.tx():
             for r in self.db.execute(
                 "SELECT * FROM runs WHERE status IN ('reserved','running','stopping')"
@@ -225,10 +229,33 @@ class Store:
             self.db.execute("UPDATE runs SET status='paused' WHERE status='queued'")
             for row in self.db.execute("SELECT data FROM tasks").fetchall():
                 t = json.loads(row[0])
-                if t["auto"]:
+                if not (t["auto"] or t.get("resumeAuto")):
+                    continue
+                if "release" in t["done"]:
+                    t.pop("resumeAuto", None)
                     t["auto"] = False
-                    if not t["done"].get("release"):
-                        t["resumeAuto"] = True
+                    self.log(t, "已完成，结束自动领取")
+                elif (execute and not any(r["status"] == "unknown" for r in self.live(t["id"]))
+                      and self.on_baseline(t["base"])):
+                    t.pop("resumeAuto", None)
+                    t["auto"] = True
+                    # Reuse unstarted jobs with their original inputs and seat. Explicit
+                    # discussions and review requests always wait for manual confirmation.
+                    options = allowed(t)
+                    for run in self.db.execute(
+                        "SELECT id,stage,tool FROM runs WHERE task=? AND status='paused' "
+                        "AND rev=? AND base=? AND started IS NULL",
+                        (t["id"], t["rev"], t["base"]),
+                    ).fetchall():
+                        step = run["stage"]
+                        if (step in options and automatic(step) and step not in t["problems"]
+                                and run["tool"] in self.available):
+                            self.db.execute("UPDATE runs SET status='queued' WHERE id=?", (run["id"],))
+                    self.schedule(t)
+                    self.log(t, "主机已开启执行，恢复自动领取")
+                elif t["auto"]:
+                    t["auto"] = False
+                    t["resumeAuto"] = True
                     self.log(t, "重启后暂停自动领取")
 
     def get(self, key):
@@ -374,7 +401,7 @@ class Store:
             return
         for step in allowed(t):
             if (
-                (step in (*MODEL_STEPS, "impact", "art") or step.startswith("role_"))
+                automatic(step)
                 and not self.live(t["id"], step)
                 and step not in t["problems"]
                 and step not in t.get("batch", {})
@@ -435,6 +462,8 @@ class Store:
             batch={},
             choices={},
         )
+        if p.get("autoOnEnable") is True:
+            t["resumeAuto"] = True
         platform = skills.infer_platform(t["goal"])
         if platform:
             for node, chosen in (("ui", platform), ("design", skills.PLATFORM[platform])):
@@ -507,6 +536,7 @@ class Store:
                 prof.patch_template(self.db, None, p.get("step"), p.get("template"), self.root, head(self.root))
                 result = "template"
             elif op == "create":
+                require(not execute or not p.get("autoOnEnable"), "已开启执行，请直接选择是否自动领取")
                 result = self.create(p)
             elif op == "policy":
                 words = clean(p.get("text"), 240)
@@ -575,7 +605,7 @@ class Store:
         if op == "assign":
             self.assign(t,p)
         elif op == "auto":
-            require(execute)
+            require(execute or (t.get("resumeAuto") and p.get("auto") is False))
             t.pop("resumeAuto", None)
             t["auto"] = p.get("auto") is True
             if not t["auto"]:
@@ -872,7 +902,18 @@ class Store:
             self.db.execute(
                 "UPDATE runs SET status='running',pid=?,started=? WHERE id=?", (pid, int(time.time()), run)
             )
-            self.log(self.get(r["task"]), "已启动 · " + r["tool"] + " · " + r["stage"], run)
+            task = self.get(r["task"])
+            if r["stage"] != "chat" and task["rev"] == r["rev"]:
+                stage = r["stage"]
+                activity = {
+                    "pm": "正在梳理需求和验收条件", "design": "正在准备交互稿和视觉预览",
+                    "tech": "正在制定接口契约", "handoff": "正在核对交接材料",
+                    "core": "正在实现核心功能", "ui": "正在实现界面",
+                    "qa": "正在核对质量要求", "review": "正在复核设计",
+                    "impact": "正在评估变更影响", "art": "正在修订交互稿",
+                }.get(stage, "正在处理任务")
+                self.flow(task, stage, "lead", "执行中", activity + " · " + task["title"], stage + "." + r["tool"])
+            self.log(task, "已启动 · " + r["tool"] + " · " + r["stage"], run)
 
     def finish(self, run, text="", session="", error=""):
         with self.tx():
@@ -936,6 +977,9 @@ class Store:
                     self.flow(t, msg["role"], "lead", "回复", result["text"], msg.get("member"))
                 else:
                     self.flow(t, stage, "lead", "候选返回" if member else "已返回", result["text"], stage + "." + r["tool"])
+            elif stage != "chat" and state in ("failed", "cancelled") and r["rev"] == t["rev"]:
+                self.flow(t, stage, "lead", "失败" if state == "failed" else "已停止",
+                          t["problems"].get(stage) or "本次执行已停止", stage + "." + r["tool"])
             self.schedule(t)
             self.log(
                 t,

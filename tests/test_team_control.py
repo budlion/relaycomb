@@ -202,6 +202,7 @@ class ControlTests(unittest.TestCase):
         self.assertFalse(data["allowRun"])
         self.assertFalse(data["execute"])
         self.assertGreaterEqual(request(remote, "create", goal="禁止消耗", flow=1, auto=True)[0], 400)
+        self.assertGreaterEqual(request(remote, "create", goal="禁止延迟调用", flow=1, autoOnEnable=True)[0], 400)
         self.assertNotIn("learning", data)
         for op in (
             "shareStart",

@@ -189,7 +189,7 @@ def _members(tools):
     return names + ("（并行）" if len(tools) > 1 else "")
 
 
-def draft(store, p, execute, infer=None):
+def draft(store, p, execute, infer=None, *, remote=False):
     text = p.get("text")
     if not isinstance(text, str) or not 1 <= len(text.strip()) <= 1200:
         raise ValueError("请用一句话描述目标，最多 1200 字")
@@ -238,12 +238,20 @@ def draft(store, p, execute, infer=None):
         goal = local.get("goal", text)
         if not goal:
             raise ValueError("请补充要实现的内容")
-        wanted = local.get("auto") is True
+        # Only confirmed local creation can opt in by default. Never upgrade inferred actions.
+        wanted = local.get("auto") is True or (
+            not remote and local["action"] == "create"
+            and not any(pattern.search(goal) for pattern in (_NEG_BODY, _ASKING, _SENSITIVE))
+            and not re.search(r"只登记|仅登记|只记录|仅记录|手动|草稿|仅创建|只创建", text)
+        )
+        pending = wanted and not execute and not remote
         auto = bool(execute and wanted)
         scope = "本项目 · 新需求"
         note = ""
         if auto:
             info = "自动领取"
+        elif pending:
+            info = "先登记，开启调用后自动领取"
         elif wanted:
             info = "仅登记，不自动执行"
             note = "主机未开启调用，已改为仅登记。" + _ENABLE
@@ -258,6 +266,7 @@ def draft(store, p, execute, infer=None):
             goal=goal,
             flow=version,
             auto=auto,
+            **({"autoOnEnable": True} if pending else {}),
         )
     if action == "assign":
         tools = result.get("tools") or []

@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 import sys
 import tempfile
+import threading
 import unittest
 import uuid
 
@@ -48,6 +49,77 @@ class AdvisorLifecycle(unittest.TestCase):
         self.store.started(row["id"], 42)
         self.assertEqual("returned", self.store.finish(row["id"], answer or reply(step, context)))
         return context
+
+    def test_local_deferred_claim_starts_on_enabled_host_and_waits_for_approval(self):
+        local = Host(self.store)
+        self.addCleanup(local.close)
+        payload = dict(op="create", goal="支持搜索", flow=1, autoOnEnable=True)
+        task = local.command(dict(payload, request="new"))["id"]
+        manual = self.create()
+        cancelled = local.command(dict(payload, request="cancel"))["id"]
+        local.start()
+        self.assertTrue(self.store.get(task)["resumeAuto"])
+        self.assertIsNone(self.store.reserve())
+        local.command(dict(op="auto", auto=False, id=cancelled, request="pause",
+                           seq=self.store.get(cancelled)["seq"], rev=1))
+        seen = []
+        ready = threading.Event()
+
+        class Fake:
+            def call(self, tool, stage, ctx, key, started, stop):
+                started(42)
+                seen.append(stage)
+                if stage == "design":
+                    ready.set()
+                return reply(stage, ctx), ""
+
+        enabled = Host(self.store, Fake())
+        enabled.start()
+        try:
+            self.assertTrue(ready.wait(5))
+        finally:
+            enabled.close()
+        self.assertEqual(["pm", "design"], seen)
+        self.assertNotIn("resumeAuto", self.store.get(task))
+        self.assertTrue(self.store.get(task)["auto"])
+        self.assertEqual({"pm", "design"}, set(self.store.get(task)["done"]))
+        self.assertFalse(self.store.get(manual)["auto"])
+        self.assertFalse(self.store.get(cancelled)["auto"])
+        self.assertIsNone(self.store.reserve())
+
+    def test_restart_reuses_queue_respects_pause_and_holds_unknown_seat(self):
+        task = self.command("create", goal="支持搜索", flow=1, auto=True)
+        first = self.store.live(task)[0]["id"]
+        self.command("ask", task, roles=["pm"], text="说明进度")
+        paused = self.command("create", goal="支持排序", flow=1, auto=True)
+        self.command("auto", paused, auto=False)
+        self.store.recover()
+        for _ in range(2):
+            self.store.recover(execute=True)
+            self.assertEqual([first], [r["id"] for r in self.store.live(task, "pm")])
+            self.assertEqual("paused", self.store.live(task, "chat")[0]["status"])
+            self.assertEqual("paused", self.store.live(paused)[0]["status"])
+        self.assertEqual(first, self.store.reserve()["id"])
+        other = self.command("create", goal="支持筛选", flow=1, auto=True)
+        self.store.recover(execute=True)
+        self.assertEqual("unknown", self.store.live(task, "pm")[0]["status"])
+        self.assertIsNone(self.store.reserve())
+        self.command("reconcile", task, run=first, confirmed=True)
+        self.assertEqual(other, self.store.reserve()["task"])
+        self.assertIsNone(self.store.reserve())
+
+    def test_restart_does_not_retry_failure_or_start_stale_work(self):
+        failed = self.command("create", goal="支持搜索", flow=1, auto=True)
+        run = self.store.reserve()
+        self.store.finish(run["id"], error="synthetic")
+        self.store.recover(execute=True)
+        self.assertIn("pm", self.store.get(failed)["problems"])
+        self.assertIsNone(self.store.reserve())
+        stale = self.command("create", goal="支持排序", flow=1, auto=True)
+        git(self.root, "commit", "--allow-empty", "-qm", "Changed")
+        self.store.recover(execute=True)
+        self.assertFalse(self.store.get(stale)["auto"])
+        self.assertIsNone(self.store.reserve())
 
     def test_retirement_keeps_existing_task_identity_history_and_pending_work(self):
         old = self.add("Apple 设计师")

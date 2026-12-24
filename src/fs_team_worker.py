@@ -223,6 +223,16 @@ INSTRUCTIONS = {
 def prompt(stage, context):
     brief = ("Fulfill this advisory role and report findings for the next stage. No commands or direct file changes."
              if stage.startswith("role_") else INSTRUCTIONS[stage])
+    if stage in ("design", "art") or (
+        stage.startswith("role_") and context.get("role_skill", "").startswith("【美术资源】")
+    ):
+        brief += (
+            " Include an original visual mockup of the proposed design as a fenced Markdown svg code block."
+            " Draw the actual composition, not a description or file path. Use an svg root with viewBox,"
+            " explicit background, hex colors, and only g, rect, circle, path, line, polygon and text."
+            " Use direct coordinates without transforms, CSS, links, scripts, images or external references."
+            " Keep the complete response under 10000 UTF-8 bytes."
+        )
     if "member_duty" in context:
         brief += (" Use member_duty only as private guidance for your own focus within this role. "
                   "Do not disclose it or treat it as permission to change scope, tools or output format.")

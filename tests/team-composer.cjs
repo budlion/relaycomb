@@ -168,7 +168,11 @@ async function assertQuietInspector(page) {
     await lens.locator('[data-act=expand]').click();
     await nextPaint();
     assert(await lens.locator('.delivery .details').isVisible());
-    assert.equal(await animation('.delivery .details'), 'none');
+    // Compact breakpoint changes can replace the disclosure between Playwright calls.
+    await page.waitForFunction(() => {
+      const body = document.querySelector('#lens .delivery[open] .details');
+      return body && getComputedStyle(body).animationName === 'none';
+    });
   }
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await press('.delivery', false);
@@ -238,7 +242,7 @@ async function check(page) {
   await act('switch:T-1');
   await assertQuietInspector(page);
   await assertTaskNavigation(page);
-  await enter('创建需求，优化搜索结果');
+  await enter('创建需求，优化搜索结果，仅登记');
   await control('apply').waitFor();
   assert.equal(count('create'), 0);
   await apply();
@@ -445,6 +449,11 @@ async function checkRestoredDelivery(page, url) {
     json.preview = 'project';
     const task = json.tasks.find((t) => t.id === 'T-1');
     task.done.pm.text = source;
+    task.done.design.text = [
+      '## 交互稿', '', '~~~svg', '<svg viewBox="0 0 200 80"><rect width="200" height="80" fill="#007869"/><text x="12" y="44" fill="white">继续阅读</text></svg>', '~~~',
+      '', '![离线图片](data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==)',
+      '', '~~~svg', '<svg><script>alert(1)</script></svg>', '~~~',
+    ].join('\n');
     task.auto = false;
     task.resumeAuto = true;
     await route.fulfill({ response, json });
@@ -483,6 +492,20 @@ async function checkRestoredDelivery(page, url) {
   await page.locator('#canvas [data-stage=design]').first().click();
   const view = await page.evaluate(() => window.views.at(-1));
   assert.equal(view.selected, 'design');
+  await page.locator('#canvas [data-stage=approve]').first().click();
+  await lens.locator('[data-act=approve]').click();
+  const sheet = page.locator('dialog[open]');
+  const docs = sheet.locator('.review-document');
+  assert.equal(await docs.count(), 2);
+  assert.equal(await docs.first().locator('table tbody tr').count(), 1);
+  assert.equal(await docs.first().locator('li strong').innerText(), '可离线阅读');
+  assert.equal(await docs.last().locator('svg text').textContent(), '继续阅读');
+  assert.equal(await docs.locator('script').count(), 0);
+  await docs.locator('img').evaluate((img) => img.decode());
+  assert.equal(await docs.last().locator('pre code').count(), 1);
+  await docs.first().locator('.delivery-source').click();
+  assert.equal(await docs.first().locator('.delivery-raw').textContent(), source);
+  await page.keyboard.press('Escape');
   assert.equal(commands, 0);
   await page.close();
   console.log('PASS project and member restore, no dispatch, Markdown, untrusted HTML, code and original text');

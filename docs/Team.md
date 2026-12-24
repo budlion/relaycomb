@@ -11,8 +11,8 @@
 - 首页优先显示已打开的项目、队列和等待状态。项目多时可按名称搜索。返回首页再切换项目会保留原项目的进程和草稿。
 - 退出 Mac 预览版会记住仍打开的本机 Git 项目、上次选择的需求、页签和成员。下次启动只恢复原目录中的项目。关闭单个项目可将它移出恢复列表。恢复记录位于应用支持目录的 `workspace-v1.json`，只存目录、文件系统标识和视图标识。草稿、远程连接、托管和调用授权不会随应用重启恢复。
 - 选中成员只定位该行。点姓名旁的箭头或按回车展开图标，铅笔改名，清单编辑职责。悬停可查工具和按钮说明。按 Esc 收起。执行中的停止和对话按钮仍在主行。
-- 继续执行时，点顶部「开启调用」并确认。开启后不限次数，随时可暂停自动领取或停止当前任务。已排队的工作可手动继续，或在原先开启自动领取的需求里选「恢复自动领取」。如果出现「核实」，先确认旧进程确实已结束。失败任务需明确重试。
-- 展开「交付记录」可阅读 Markdown 或切到原文。标题、列表、表格和代码块在本机排版，链接和图片只显示文字，HTML 按普通文本处理。产品、设计、技术方案和设计修订每次支持最多 64 KiB 的 UTF-8 文本。解析使用随包附带的 [Marked 18.4.4](../ui/team/Marked-LICENSE.txt)。
+- 继续执行时，点顶部「开启调用」并确认。开启后不限次数，随时可暂停自动领取或停止当前任务。创建本机需求默认自动领取。调用关闭时先登记，确认开启后自动继续。明确暂停的任务、讨论、人工批准和失败项不会被自动重新派发。如果出现「核实」，先确认旧进程确实已结束。失败任务需明确重试。
+- 展开「交付记录」可阅读 Markdown 或切到原文。标题、列表、表格和代码块在本机排版，批准窗口和交付记录共用排版。支持内嵌 PNG、JPEG、GIF、WebP 和静态 SVG 代码块，外部链接和文件路径不自动加载，HTML 按普通文本处理。产品、设计、技术方案和设计修订每次支持最多 64 KiB 的 UTF-8 文本。解析使用随包附带的 [Marked 18.4.4](../ui/team/Marked-LICENSE.txt)。
 - 协作图逐人显示成员。点成员查看状态与职责。超级节点到各角色的细虚线表示可以直接沟通，点名时高亮相关路径。执行顺序仍由交付依赖决定。
 - 在常驻对话框按回车发送，Shift + 回车换行。中文输入法选词或 @ 候选展开时，回车只确认候选。创建需求与配置修改会先显示预览，确认后才生效。
 - 点右上角星光图标或按 `⌘⇧J` 打开「随手问」。可查项目队列、当前角色或成员的分工、质量验收与设计复核的证据。结果取自提问时已加载的项目数据，不调用模型，不执行任务。点时钟行展开历史，点「+」再次选择快捷问题。
@@ -93,7 +93,7 @@
 
 | 使用时机 | 可观察的结果 |
 | --- | --- |
-| 手动领取，或为单条需求开启自动领取 | 产品经理形成场景，设计师提交交互方案。超级节点汇集两份材料，等待你批准或退回。 |
+| 创建需求后自动领取，可单独暂停 | 产品经理形成场景，设计师提交交互方案。超级节点汇集两份材料，等待你批准或退回。 |
 | 批准后 | 技术负责人确定接口。核心开发与界面交接可以并行。界面须先回传匹配的要求、设计及接口签收记录。签收表示材料匹配，无法证明模型已经理解。 |
 | 要调整方向 | 通过超级节点代问单个角色或召集讨论。前者带上该角色同需求同版最近六条代问回复，后者按成员顺序共享本场已有回复。每位成员分别调用模型。讨论不会改写执行范围。 |
 | 接口确认后、集成前临时改需求 | 可将答复转为提案，或点「提出变更」。原工作继续，集成暂缓。核对接口影响和新交互稿后可以搁置，或结束受影响的旧工作再批准。只有兼容且明确选择沿用时才保留核心，界面始终重新签收。 |
@@ -115,7 +115,7 @@
 
 The published Beta 3 disk image uses the previous interface. In the source preview, return to an open project from the home queue or search by project name. Switching projects keeps each host and draft alive. Choose a person in the graph to inspect their status. Mentioning them highlights their contact path to the coordinator. These dashed paths leave delivery dependencies unchanged.
 
-The Mac preview remembers open local Git projects and your last task, tab, node and member. It stores only paths, directory identities and view identifiers in `workspace-v1.json` in the app's Application Support folder. Closing a project removes it from the list. Relaunch skips moved or replaced folders. Remote sessions, hosting, unsent drafts and call permissions expire on exit. Confirm **开启调用** once per session to enable model calls without a call-count cap. After confirming, continue a paused call or choose **恢复自动领取** for a previously automatic task. Verify uncertain processes have stopped before reconciling them. Failed work requires an explicit retry.
+The Mac preview remembers open local Git projects and your last task, tab, node and member. It stores only paths, directory identities and view identifiers in `workspace-v1.json` in the app's Application Support folder. Closing a project removes it from the list. Relaunch skips moved or replaced folders. Remote sessions, hosting, unsent drafts and call permissions expire on exit. Confirm **开启调用** once per session to enable model calls without a call-count cap. Enabling calls resumes eligible automatic steps. New local requests default to automatic pickup. Explicit pauses, failures and human approvals still require intervention. Verify uncertain processes have stopped before reconciling them. Failed work requires an explicit retry.
 
 Selecting a member keeps the row compact. Click the name or press Return to reveal the rename and responsibility icons. Hover for tooltips or press Escape to close. Active calls retain their stop and chat controls.
 
@@ -137,7 +137,7 @@ The [standalone Mac beta](https://github.com/budlion/relaycomb/releases/tag/v6.0
 
 To run from source, use macOS or Linux, Python 3.10+, Git and a modern browser. From a checkout run `./relaycomb team --project .` or pass another trusted Git root with an initial commit. On macOS, open [Team.command](../Team.command) and press Return to keep calls disabled, or type y to enable them. The interface is in Chinese. Use **编排** to try “design and QA review in parallel” or “QA then design review”. Confirming a policy affects new requests only. **新建需求** takes one goal and optional acceptance items. The default allocates new files from tree metadata. Use the picker to opt in to existing files. Untracked files cannot be overwritten. The selected committed UTF-8 files must fit within 48,000 bytes in total, with 1–10 files per lane. New paths are supported.
 
-With one or both CLIs configured and signed in, `./relaycomb team --project . --execute` enables unlimited calls for this session. Provider charges and rate limits may apply. Old scripts using `--max-calls` fail before launch. Remove that flag and its value only if you accept unlimited calls. Dispatch manually or enable automatic work per request. The coordinator presents the product brief and design for approval, then schedules the interface contract. Claude Code works on core changes while Antigravity acknowledges the exact handoff before UI implementation. Two additional queues allow discussion and impact checks during development. Up to four worker calls can run concurrently per host. An optional role draft uses a separate model call. Roles retain their inbox while idle. Each actual call starts a fresh process.
+With one or both CLIs configured and signed in, `./relaycomb team --project . --execute` enables unlimited calls for this session. Provider charges and rate limits may apply. Old scripts using `--max-calls` fail before launch. Remove that flag and its value only if you accept unlimited calls. Pause automatic work per request as needed. The coordinator presents the product brief and design for approval, then schedules the interface contract. Claude Code works on core changes while Antigravity acknowledges the exact handoff before UI implementation. Two additional queues allow discussion and impact checks during development. Up to four worker calls can run concurrently per host. An optional role draft uses a separate model call. Roles retain their inbox while idle. Each actual call starts a fresh process.
 
 Use **记忆** to inspect messages and decisions. Private follow-ups include the last six replies for the same request, revision and role. Meetings share earlier replies within the meeting. A change proposal blocks integration while existing work continues. Keep a compatible core only with explicit approval. The UI must acknowledge the new revision. **组装候选补丁** checks the combined patch against the original selected blobs in a temporary directory. Inspect and test it separately. QA and design signoffs require distinct reviewer labels and evidence tied to this candidate. The host records attestations without authenticating reviewer identities. Rework forwards a separate correction request to the selected lane and invalidates old approvals. A release decision records intent only.
 

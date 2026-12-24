@@ -5,7 +5,7 @@ import { createCommand } from './command.js';
 import { createLearning } from './learning.js';
 import { bindDelivery, deliveryPreview } from './delivery.js';
 import { brief } from './brief.js';
-import { drawGraph, highlightContacts } from './graph.js';
+import { drawGraph, graphOffset, highlightContacts, positionGraph } from './graph.js';
 const svg = (id, size = 20, cls = '') =>
   '<svg aria-hidden="true" class="' +
   cls +
@@ -200,8 +200,7 @@ const remember = () => {
       selected,
       person,
       tab,
-      x: port?.scrollLeft,
-      y: port?.scrollTop,
+      offset: port?.clientWidth ? graphOffset(port) : views.get(id)?.offset,
       edgeSelection,
     });
 };
@@ -209,36 +208,11 @@ const pending = (r) => ['queued', 'paused', 'reserved', 'running', 'unknown', 's
 const active = (t) => data.runs.filter((r) => r.task === t.id && pending(r));
 let edgeSelection = null,
   lastStep,
-  viewWidth,
-  lastCanvasWidth,
   graphKey;
 new ResizeObserver(([entry]) => {
   const width = entry.contentRect.width;
-  if (!width || !data || tab !== 'graph') return;
-  const geometry = width + '-' + entry.contentRect.height;
-  if (geometry === viewWidth) return;
-  const port = $('#canvas .rc6g-port');
-  viewWidth = geometry;
-  if (!port) return;
-  // When a centered map becomes compact keep the entire team in view.
-  // A deliberate horizontal pan, on the other hand, belongs to the user.
-  const centered =
-    lastCanvasWidth !== width &&
-    (!lastCanvasWidth ||
-      Math.abs(port.scrollLeft - Math.max(0, port.scrollWidth - lastCanvasWidth) / 2) <= 2);
-  lastCanvasWidth = width;
+  if (!width || !data || tab !== 'graph' || !$('#canvas .rc6g-port')) return;
   if (!!$('#canvas .rc6g-compact') !== width < 680) render();
-  const resized = $('#canvas .rc6g-port');
-  if (!resized) return;
-  const activeNode = resized.querySelector('[data-stage][aria-pressed=true]');
-  if (centered) resized.scrollLeft = (resized.scrollWidth - resized.clientWidth) / 2;
-  if (activeNode) {
-    const a = activeNode.getBoundingClientRect(),
-      b = resized.getBoundingClientRect();
-    if (a.left < b.left || a.right > b.right) resized.scrollLeft += a.left - b.left + (a.width - b.width) / 2;
-    if (a.bottom > b.bottom - 12 && a.top < b.bottom && a.top > b.top + 12)
-      resized.scrollTop += a.bottom - b.bottom + 14;
-  }
 }).observe($('#canvas'));
 const task = () => data.tasks.find((t) => t.id === id);
 const modeName = (m) => (m === 'parallel' ? '并行复核' : '质量通过后设计复核');
@@ -253,6 +227,11 @@ const row = (label, desc = '', right = '', icon = '') =>
 const group = (...rows) => '<div class="group">' + rows.join('') + '</div>';
 const detail = (s, v, open = false) =>
   `<details ${open ? 'open' : ''}><summary>${esc(s)}</summary><div class="details">${esc(v)}</div></details>`;
+const documentDetail = (title, text, open = false) =>
+  detail(title, text, open).replace('<details ', '<details class="review-document" ');
+function mountDocument(section) {
+  bindDelivery(section, section.lastElementChild.textContent);
+}
 const heading = (s, v = '') => `<div><h2>${esc(s)}</h2>${v ? '<p>' + esc(v) + '</p>' : ''}</div>`;
 const lines = (v) =>
   v
@@ -518,6 +497,7 @@ function resumePending(t) {
 }
 
 function autoControl(t) {
+  if (!data.execute && resumePending(t)) return ctl('auto', '取消开启后自动领取', 'pause', 'text');
   return data.execute && t && canWork() && !t.done.release
     ? ctl('auto', t.auto ? '暂停自动领取' : resumePending(t) ? '恢复自动领取' : '开启自动领取', t.auto ? 'pause' : 'play', 'text')
     : '';
@@ -871,7 +851,7 @@ function candidates(t, k) {
     choices
       .map(
         (c) =>
-          detail(who(k + '.' + c.tool) + ' · ' + tools[c.tool], c.text, true) +
+          documentDetail(who(k + '.' + c.tool) + ' · ' + tools[c.tool], c.text, true) +
           ctl('choose:' + k + '.' + c.id, '采用 ' + who(k + '.' + c.tool), 'check', 'tinted', !canWork()),
       )
       .join('') +
@@ -1205,7 +1185,7 @@ function changePanel(t) {
     (d.impact
       ? detail(keep ? '接口兼容，可选择沿用核心' : '需重新交付接口和核心', d.impact.text, true)
       : heading('技术影响') + execution(t, 'impact')) +
-    (d.art ? detail('新交互稿', d.art.text, true) : heading('设计修订') + execution(t, 'art')) +
+    (d.art ? documentDetail('新交互稿', d.art.text, true) : heading('设计修订') + execution(t, 'art')) +
     (localOwner()
       ? main('adopt', '评审变更', 'inspect', !d.art || !d.impact) + ctl('defer', '搁置并保留当前版本')
       : '')
@@ -1263,7 +1243,7 @@ function inspect(t, k) {
 
   if (selected === k && edgeSelection) {
     const { from, label } = edgeSelection;
-    body += detail(
+    body += documentDetail(
       titles[from] + ' → ' + titles[k] + ' · ' + label,
       t.done[from]?.text || state(t, from),
       true,
@@ -1276,7 +1256,7 @@ function inspect(t, k) {
   }
   if (k === 'approve') {
     const review =
-      detail('产品定义', t.done.pm?.text || '待交付') + detail('设计稿', t.done.design?.text || '待交付');
+      documentDetail('产品定义', t.done.pm?.text || '待交付') + documentDetail('设计稿', t.done.design?.text || '待交付');
     if (needsAction) body += review;
     else context += review;
   }
@@ -1294,7 +1274,7 @@ function inspect(t, k) {
   if (t.ready.includes(k) && !localOwner() && ['approve', 'integrate', 'release', 'qa', 'review'].includes(k))
     body += note('此步骤的确认与签收需由项目主机完成。');
   for (const p of parents.filter((p) => p.startsWith('role_') && t.done[p]))
-    body += detail(titles[p] + ' · 顾问结论', t.done[p].text, true);
+    body += documentDetail(titles[p] + ' · 顾问结论', t.done[p].text, true);
   if (t.ready.includes(k) && localOwner()) {
     if (k === 'approve')
       body +=
@@ -1313,7 +1293,7 @@ function inspect(t, k) {
       detail('候选 c' + t.round + ' · ' + t.candidate.slice(0, 12), t.done.integrate.patch) +
       ctl('download', '下载候选补丁', 'down');
   }
-  if (t.opinions[k]) body += detail('工具意见 · 仍需人工核实', t.opinions[k], true);
+  if (t.opinions[k]) body += documentDetail('工具意见 · 仍需人工核实', t.opinions[k], true);
   if (k === 'release' && t.done.release?.handoff) body += ctl('handoff', '导出发布交接单', 'down', 'tinted');
   if (localOwner() && ['qa', 'review'].includes(k) && t.ready.includes(k)) {
     body += ctl('pass:' + k, '登记人工复核通过', 'checkCircle') + ctl('reject:' + k, '退回开发');
@@ -1583,10 +1563,14 @@ function render() {
     states.duties = data.duties;
     states.memberStates = Object.fromEntries(roster.map((key) => [key, memberStatus(t, key)]));
     states.flowScope = JSON.stringify([data.project, t?.id || '@team']);
+    const running = new Set((t ? active(t) : [])
+      .filter((r) => r.status === 'running')
+      .map((r) => r.stage + '.' + r.tool));
     states.flows = ((t || data.discussion).flows || [])
       .filter((f) => f.rev === (t?.rev || 1))
       .map((f) => ({
         ...f,
+        live: f.label === '执行中' && running.has(f.member),
         time: when(f.at),
         label: f.label + (f.member ? ' · ' + who(f.member) : ''),
       }));
@@ -1601,10 +1585,7 @@ function render() {
       graphKey = key;
     }
     const port = graph.querySelector('.rc6g-port');
-    if (first) {
-      port.scrollLeft = (port.scrollWidth - port.clientWidth) / 2;
-      port.scrollTop = 0;
-    }
+    if (first) positionGraph(port);
     const current = port.querySelector('[data-stage][aria-pressed="true"]');
     if (current && (first || lastStep !== k)) {
       const a = current.getBoundingClientRect(),
@@ -1654,7 +1635,7 @@ function render() {
                 ? '当前可登记和查看需求。如需执行，请主机开启调用并重新授权邀请。'
                 : data.preview === 'project'
                   ? window.relayCombRestoredView
-                    ? '已恢复项目进度。点顶部「开启调用」后可继续任务。'
+                    ? '已恢复进度。开启调用后，待领取的自动任务会继续。'
                     : '需要执行任务时，点顶部「开启调用」。'
                   : '工具执行已关闭。在本机启动工作台时使用 --execute 开启。',
             )
@@ -1664,6 +1645,7 @@ function render() {
   for (const d of lens.querySelectorAll('details')) {
     const key = disclosureKey(d);
     if (expanded.has(key)) d.open = expanded.get(key);
+    if (d.matches('.review-document')) mountDocument(d);
     if (d.matches('.delivery')) {
       bindDelivery(d, t.done[k].text || '', sourceView?.dataset?.section === d.dataset.section);
     }
@@ -1805,6 +1787,7 @@ const check = (name, s, checked = false) =>
 function openBox(title, body, yes, fn) {
   action = fn;
   modal.innerHTML = `<div class="split">${svg('logo', 28)}${tiny('close', '关闭', 'close')}</div><h2 id="modalTitle">${esc(title)}</h2><div class="sheet-body">${body}</div><div id="fail" role="alert"></div>${yes ? '<footer>' + ctl('close', '取消') + main('confirm', yes) + '</footer>' : ''}`;
+  modal.querySelectorAll('.review-document').forEach(mountDocument);
   if (!modal.open) modal.showModal();
   modal
     .querySelector('[autofocus], input:not([type=checkbox]), textarea, select, [data-act=confirm]')
@@ -1825,7 +1808,7 @@ function dialogFor(op, k) {
   const checked = (name) => modal.querySelector('[name="' + name + '"]')?.checked === true;
   const items = () => lines(value('items'));
   const requirements = () => field('items', '验收要求 · 每行一项', t.items.join('\n'));
-  if (op === 'new') return brief({ api, submit, openBox, esc, ic, flow, remote: data.remote });
+  if (op === 'new') return brief({ api, submit, openBox, esc, ic, flow, remote: data.remote, execute: data.execute });
   if (op === 'addRole') return addRole(t);
   if (op === 'setup') return configure(t, k, false);
   if (op === 'duty' && localOwner()) {
@@ -1922,8 +1905,8 @@ function dialogFor(op, k) {
     return openBox(
       '确认新方案 r' + (t.rev + 1) + '？',
       detail('新要求', t.draft.items.join('\n'), true) +
-        detail('接口影响', t.draft.impact.text, true) +
-        detail('新交互稿', t.draft.art.text, true) +
+        documentDetail('接口影响', t.draft.impact.text, true) +
+        documentDetail('新交互稿', t.draft.art.text, true) +
         (compatible
           ? check('keep', '沿用已核对的接口及核心工作，只重新交接界面。')
           : note('两路工作与接口都需要重做。', 'amber')) +
@@ -1965,7 +1948,7 @@ function dialogFor(op, k) {
         ['qa', 'review', ...(t.extra || []).filter((x) => x.before === 'release').map((x) => x.id)]
           .filter((key) => t.done[key])
           .map((key) =>
-            detail(titles[key] + ' · ' + (t.done[key].reviewer || '已交付'), t.done[key].text, true),
+            documentDetail(titles[key] + ' · ' + (t.done[key].reviewer || '已交付'), t.done[key].text, true),
           )
           .join('') +
         field('text', '决定与依据'),
@@ -1988,7 +1971,9 @@ function dialogFor(op, k) {
     integrate: ['组装候选？', '生成补丁供审查，项目文件保持原状。'],
     stop: ['停止这次工作？', '停止确认前保留席位。'],
     reconcile: ['已在主机核实原进程结束？', '确认后才允许释放旧席位。不能确定时请取消。'],
-    auto: t.auto
+    auto: !data.execute && resumePending(t)
+      ? ['取消自动领取？', '此需求将在开启调用后继续等待。']
+      : t.auto
       ? ['暂停自动领取？', '已启动的工作继续完成。']
       : [
           '开启自动领取？',
@@ -2003,8 +1988,8 @@ function dialogFor(op, k) {
     note(t.id + ' · r' + t.rev + '　' + desc) +
       (op === 'approve'
         ? conditions(t) +
-          detail('产品方案', t.done.pm.text, true) +
-          detail('交互稿', t.done.design.text, true)
+          documentDetail('产品方案', t.done.pm.text, true) +
+          documentDetail('交互稿', t.done.design.text, true)
         : '') +
       (op === 'auto' || op === 'run'
         ? detail('已限定的文件', Object.values(t.paths).flat().join('\n'), true)
@@ -2014,7 +1999,7 @@ function dialogFor(op, k) {
       send(
         op,
         op === 'auto'
-          ? { auto: !t.auto }
+          ? { auto: data.execute && !t.auto }
           : op === 'run'
             ? { step: k }
             : { run: k, confirmed: op === 'reconcile' },
@@ -2147,7 +2132,7 @@ document.addEventListener('click', async (e) => {
       if (selected === 'change' && !task()?.draft) selected = '';
       modal.close();
       render();
-      if (saved && tab === 'graph') $('#canvas .rc6g-port').scrollTo(saved.x, saved.y);
+      if (saved?.offset && tab === 'graph') positionGraph($('#canvas .rc6g-port'), saved.offset);
       return;
     }
     if (op === 'ask-panel') return quickAsk.toggle();

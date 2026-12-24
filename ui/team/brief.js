@@ -1,5 +1,5 @@
 // The default brief never requests a catalogue or sends existing file paths.
-export function brief({ api, submit, openBox, esc, ic, flow, remote = false }) {
+export function brief({ api, submit, openBox, esc, ic, flow, remote = false, execute = false }) {
   const selected = new Map();
   let base;
   const section = (name, icon, title, hint, body) => `
@@ -37,9 +37,9 @@ export function brief({ api, submit, openBox, esc, ic, flow, remote = false }) {
               )
         }
       </div>
-      <p class="brief-note">${ic('lock', 15)}<span>创建后不会自动执行。仅在开启调用并启动任务后，才会将需求和所选文件内容交给相应的 CLI。</span></p>
+      <p class="brief-note">${ic('lock', 15)}<span>${execute ? '创建后团队将自动领取，向所选工具发送需求和选定文件，可能产生费用。' : remote ? '仅登记需求。执行需要主机授权。' : '先登记，开启模型调用后自动领取。'}</span></p>
     </div>`,
-    '创建需求',
+    execute ? '创建并执行' : '创建需求',
     () => {
       const goal = target.value.trim();
       if (!goal) {
@@ -58,7 +58,7 @@ export function brief({ api, submit, openBox, esc, ic, flow, remote = false }) {
       }
       const picks = { core: [], ui: [] };
       for (const [file, lane] of selected) picks[lane].push(file);
-      return submit({ op: 'create', goal, items, ...(selected.size ? { picks, base } : {}), flow });
+      return submit({ op: 'create', goal, items, ...(execute ? { auto: true } : remote ? {} : { autoOnEnable: true }), ...(selected.size ? { picks, base } : {}), flow });
     },
   );
 

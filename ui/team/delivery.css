@@ -29,7 +29,7 @@
   font: inherit;
   color: inherit;
 }
-.lens .delivery-markdown :is(h1, h2, h3, h4, h5, h6) {
+:is(.lens, dialog) .delivery-markdown :is(h1, h2, h3, h4, h5, h6) {
   margin: 10px 0 4px;
   color: var(--ink);
   font-size: var(--lens-heading);
@@ -39,10 +39,10 @@
   white-space: normal;
   overflow: visible;
 }
-.lens .delivery-markdown h1 {
+:is(.lens, dialog) .delivery-markdown h1 {
   font-weight: 750;
 }
-.lens .delivery-markdown h2 {
+:is(.lens, dialog) .delivery-markdown h2 {
   color: var(--teal);
   font-weight: 650;
 }
@@ -111,9 +111,38 @@
   background: var(--low);
   text-align: start;
 }
-.lens .delivery-markdown > :first-child {
+:is(.lens, dialog) .delivery-markdown > :first-child {
   margin-top: 0;
 }
-.lens .delivery-markdown > :last-child {
+:is(.lens, dialog) .delivery-markdown > :last-child {
   margin-bottom: 0;
+}
+
+dialog:has(.review-document) {
+  width: min(720px, calc(100vw - 28px));
+  --lens-heading: 15px;
+  --lens-body: 14px;
+  --lens-meta: 12px;
+}
+dialog .review-document > .details {
+  max-height: none;
+  overflow: visible;
+  display: flow-root;
+}
+.review-document + .review-document {
+  border-top: 1px solid var(--line);
+  padding-top: 8px;
+}
+.delivery-markdown :is(svg, img) {
+  display: block;
+  width: auto;
+  height: auto;
+  max-width: 100%;
+  max-height: 55vh;
+  margin: 8px auto;
+  border-radius: 8px;
+  object-fit: contain;
+}
+.delivery-markdown svg[viewBox] {
+  width: 100%;
 }

@@ -449,6 +449,29 @@ function buildEdgeState(edge, tones, selectedStage, impactedSet) {
   return { kind, marked };
 }
 
+// Persist offsets from the centered, top-aligned view across layout changes.
+export function graphOffset(port) {
+  return {
+    x: port.scrollLeft - port.querySelector('.rc6g-canvas').offsetWidth / 2,
+    y: port.scrollTop - (parseFloat(port.firstElementChild.style.paddingBlock) || 0),
+  };
+}
+
+export function positionGraph(port, { x = 0, y = 0 } = {}) {
+  const space = port.firstElementChild;
+  const margin = Math.round(port.clientHeight / 2);
+  space.style.paddingBlock = margin + 'px';
+  port.scrollLeft = space.firstElementChild.offsetWidth / 2 + x;
+  port.scrollTop = margin + y;
+}
+
+const portResize = new ResizeObserver((entries) => {
+  for (const { target } of entries) {
+    if (target.clientHeight && parseFloat(target.firstElementChild.style.paddingBlock) !== Math.round(target.clientHeight / 2))
+      positionGraph(target, graphOffset(target));
+  }
+});
+
 function attachPan(port) {
   let activePointer = null;
   let startX = 0;
@@ -492,6 +515,7 @@ function attachPan(port) {
 
   port.addEventListener('pointerup', endPan);
   port.addEventListener('pointercancel', endPan);
+  port.addEventListener('lostpointercapture', endPan);
 }
 
 // Only store this display preference. The shell may disallow persistent storage.
@@ -710,8 +734,8 @@ export function drawGraph(host, states, selected, impacted, select, onMember) {
   const names = new Map(stages.map((stage) => [stage.id, stage.title]));
   const flows = messages(host, st, names);
   const prevPort = host.querySelector('.rc6g-port');
-  const prevScrollLeft = prevPort ? prevPort.scrollLeft : 0;
-  const prevScrollTop = prevPort ? prevPort.scrollTop : 0;
+  const offset = prevPort && flows.sameScope ? graphOffset(prevPort) : undefined;
+  if (prevPort) portResize.unobserve(prevPort);
   const activeEl = doc.activeElement;
   const prevFocusKey =
     activeEl && host.contains(activeEl) && activeEl.dataset ? activeEl.dataset.focusKey || '' : '';
@@ -914,17 +938,16 @@ export function drawGraph(host, states, selected, impacted, select, onMember) {
 
   // The primary roles come before the optional dependency details in Tab order.
   canvas.appendChild(tagFrag);
-  port.appendChild(canvas);
+  const space = el(doc, 'div', 'rc6g-space');
+  space.appendChild(canvas);
+  port.appendChild(space);
   root.appendChild(port);
   root.appendChild(makeLegend(doc, mode, port, hostId, compact));
 
   host.replaceChildren(root);
 
-  if (prevPort && flows.sameScope) {
-    const previousWidth = prevPort.querySelector('.rc6g-canvas').style.width;
-    port.scrollLeft = prevScrollLeft + gutter - (parseFloat(previousWidth) - CANVAS_W) / 2;
-    port.scrollTop = prevScrollTop;
-  }
+  positionGraph(port, offset);
+  portResize.observe(port);
 
   if (prevFocusKey && flows.sameScope) {
     for (const btn of root.querySelectorAll('button')) {
@@ -952,11 +975,11 @@ function messages(host, st, names) {
   const seen = sameScope ? previous.seen : new Set();
   const last = new Map();
   const byKey = new Map();
-  const current = { scope: st.flowScope, seen };
+  const queue = sameScope ? previous.queue : [];
+  const current = { scope: st.flowScope, seen, queue };
   const resume = sameScope && previous.open;
   previous?.dispose?.();
   inboxes.set(host, current);
-  let latest, fresh;
   for (const item of Array.isArray(st.flows) ? st.flows : []) {
     if (
       !item ||
@@ -967,8 +990,14 @@ function messages(host, st, names) {
       !item.text.trim()
     )
       continue;
-    latest = item;
-    fresh = sameScope && st.flowScope != null && !seen.has(item.id);
+    // A freshly created task may already be running on the first snapshot.
+    // Replay only the latest start for each still-active member, never past results.
+    const initial = !sameScope && item.live && !st.flows.slice(st.flows.indexOf(item) + 1)
+      .some((later) => later?.live && later.member === item.member);
+    if ((sameScope || initial) && st.flowScope != null && !seen.has(item.id) && !doc.hidden) {
+      queue.push(item);
+      if (queue.length > 6) queue.shift();
+    }
     seen.add(item.id);
     last.set(item.from, item);
     last.set(item.to, item);
@@ -992,13 +1021,14 @@ function messages(host, st, names) {
   }
   current.dispose = hide;
 
-  function show(key, kind, until, restoring = false) {
+  function show(key, kind, until, restoring = false, message = null) {
     const entry = byKey.get(key);
     if (!root?.isConnected || !entry || !root.clientWidth) return;
-    const { button, item } = entry;
+    const { button } = entry;
+    const item = message || entry.item;
     if (kind === 'hover' && (current.open?.kind === 'pin' || current.open?.kind === 'focus')) return;
     hide();
-    current.open = { key, kind, until };
+    current.open = { key, kind, until, item };
     const line = el(doc, 'div', 'rc6g-route');
     line.append(
       el(doc, 'b', '', names.get(item.from)),
@@ -1039,18 +1069,27 @@ function messages(host, st, names) {
     doc.addEventListener(
       'keydown',
       (event) => {
-        if (event.key === 'Escape') hide();
+        if (event.key === 'Escape') {
+          queue.length = 0;
+          hide();
+        }
       },
       options,
     );
     doc.addEventListener(
       'pointerdown',
       (event) => {
-        if (!button.contains(event.target)) hide();
+        if (!button.contains(event.target)) {
+          queue.length = 0;
+          hide();
+        }
       },
       options,
     );
-    if (until) timeout = setTimeout(hide, Math.max(0, until - Date.now()));
+    if (until) timeout = setTimeout(() => {
+      hide();
+      advance();
+    }, Math.max(0, until - Date.now()));
   }
 
   function bind(button, hit, edge) {
@@ -1100,6 +1139,17 @@ function messages(host, st, names) {
     });
     return item;
   }
+  function advance() {
+    if (doc.hidden) queue.length = 0;
+    while (queue.length) {
+      const item = queue.shift();
+      const edge = keyFor(item);
+      const key = byKey.has(edge) ? edge : 'stage:' + (item.to === 'lead' ? item.from : item.to);
+      if (!byKey.has(key)) continue;
+      show(key, 'auto', Date.now() + (queue.length ? 1900 : 3900), false, item);
+      break;
+    }
+  }
   function mount(container, viewport, id) {
     root = container;
     port = viewport;
@@ -1114,15 +1164,13 @@ function messages(host, st, names) {
     if (
       resume &&
       resume.kind !== 'hover' &&
-      (resume.kind !== 'auto' || !fresh) &&
       (!resume.until || resume.until > Date.now()) &&
       byKey.has(resume.key)
     ) {
-      show(resume.key, resume.kind, resume.until, true);
-    } else if (fresh && !doc.hidden) {
-      const key = keyFor(latest);
-      show(byKey.has(key) ? key : 'stage:' + latest.to, 'auto', Date.now() + 4600);
-    }
+      const auto = resume.kind === 'auto';
+      const until = auto && queue.length ? Math.min(resume.until, Date.now() + 1500) : resume.until;
+      show(resume.key, resume.kind, until, true, auto ? resume.item : null);
+    } else advance();
   }
   return { sameScope, bind, mount };
 }

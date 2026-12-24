@@ -912,7 +912,7 @@ private struct EnableCalls: View {
                 } else {
                     Label("允许按节点配置向 \(available.joined(separator: "、")) 发送需求、交接材料、选定文件和候选差异。", systemImage: "arrow.up.right.square")
                 }
-                Label("不限调用次数，工具服务商可能按用量收费。", systemImage: "creditcard")
+                Label("开启后自动领取并继续未暂停的自动任务。不限次数，可能产生费用。", systemImage: "creditcard")
                 Label("此项目会重启，运行中的任务会停止，未发送的草稿会丢失。", systemImage: "arrow.clockwise")
                 if hosting {
                     Label("托管将停止。再次托管后需发送新邀请。", systemImage: "network")

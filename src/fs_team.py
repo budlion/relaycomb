@@ -64,7 +64,7 @@ class Host:
         self.thread = threading.Thread(target=self.loop, daemon=True)
 
     def start(self):
-        self.store.recover()
+        self.store.recover(execute=bool(self.transport))
         if self.transport:
             self.thread.start()
 
@@ -189,7 +189,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header(
             "Content-Security-Policy",
-            "default-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'",
+            "default-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'",
         )
         self.send_header("Content-Type", mime + "; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
