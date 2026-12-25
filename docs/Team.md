@@ -8,6 +8,7 @@
 
 以下功能位于 Beta 3 之后的源码分支。已发布的 Beta 3 安装盘仍使用原界面。
 
+- R47 在协作图底部显示当前需求的运行、待处理节点数和最新交接。点击状态栏展开近期消息，再点收起。提示只显示一行摘要，空间不足时保留底栏消息。已安装正式版时，在「RelayComb」菜单中按 ⇧⌘2 可打开原版监控与设备连接。
 - R46 的左栏用于对话。输入 `@` 选择成员，输入 `/` 选择技能。拖动中线可以调整宽度。右栏的第一个标签固定为协作图。点击齿轮可查看项目与执行、外观与布局、角色与技能、快捷键。
 - 选择「离线示例」并展开「执行概览」。点「示例文件」中的需求说明、评审稿、书架设计、书架原型或验收报告即可打开对应标签。在书架原型中可以切换离线状态、继续阅读、返回书架。示例文件只在离线示例中列出。
 - 右栏的「＋」可打开本地文件，每个文件上限 16 MiB。HTML 预览禁用脚本及联网。引用和评审先写入对话草稿。图片与 PDF 只引用文件名。切换需求或修订版会关闭文件标签。
@@ -116,6 +117,8 @@
 ## English
 
 ### Source preview after Beta 3
+
+R47 adds a bottom activity strip to the graph. Click to expand recent events. A single floating summary appears only where it clears the graph controls. Use Shift-Command-2 to open the separately installed stable monitor and device controls when available.
 
 In R46, use `@` to mention a member or `/` to select a skill in the left conversation pane. Drag the divider to resize it. The first tab on the right always returns to the graph. The gear opens project and execution settings, appearance, roles and skills, and shortcuts.
 

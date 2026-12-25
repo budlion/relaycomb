@@ -2155,5 +2155,26 @@ private struct TeamWindow: View {
         Window("RelayComb Team", id: "workbench") { TeamWindow(termination: termination) }
             .defaultSize(width: 1320, height: 840)
             .windowToolbarStyle(.unified)
+            .commands {
+                CommandMenu("RelayComb") {
+                    Button("正式版监控与设备连接…") {
+                        let app = URL.applicationSupportDirectory
+                            .appending(path: "RelayComb/Stable/RelayComb.app")
+                        let target = Bundle(url: app)?.bundleIdentifier == "app.relaycomb.macos"
+                            ? app : NSWorkspace.shared.urlForApplication(withBundleIdentifier: "app.relaycomb.macos")
+                        guard let target else {
+                            let alert = NSAlert()
+                            alert.messageText = "未找到 RelayComb 正式版"
+                            alert.runModal()
+                            return
+                        }
+                        NSWorkspace.shared.openApplication(at: target, configuration: .init()) { _, error in
+                            if let error { DispatchQueue.main.async { NSApp.presentError(error) } }
+                        }
+                    }
+                    .disabled(checkingSample)
+                    .keyboardShortcut("2", modifiers: [.command, .shift])
+                }
+            }
     }
 }

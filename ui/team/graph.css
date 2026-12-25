@@ -735,9 +735,9 @@
   position: absolute;
   z-index: 6;
   pointer-events: none;
-  width: min(286px, calc(100% - 12px));
+  width: min(206px, calc(100% - 12px));
   max-height: 100%;
-  padding: 11px 15px 13px;
+  padding: 7px 10px;
   overflow: hidden;
   border-radius: 18px;
   background: color-mix(in srgb, var(--rc6g-glass) 58%, var(--rc6g-clear));
@@ -782,7 +782,7 @@
 }
 .rc6g-message p {
   display: -webkit-box;
-  -webkit-line-clamp: 3;
+  -webkit-line-clamp: 1;
   -webkit-box-orient: vertical;
   color: var(--rc6g-ink);
   font-size: 13px;
@@ -903,3 +903,29 @@
     max-width: 88px;
   }
 }
+.rc6g-activity {
+  flex: none;
+  margin: 0;
+  border-top: 1px solid var(--rc6g-line);
+  color: var(--rc6g-ink);
+  font-size: 12px;
+}
+.rc6g-activity summary {
+  display:flex;
+  align-items:center;
+  gap:10px;
+  height:34px;
+  padding:0 12px;
+  cursor:pointer;
+  list-style:none;
+}
+.rc6g-activity summary::-webkit-details-marker { display:none }
+.rc6g-activity summary b { color:var(--rc6g-teal);white-space:nowrap;font-weight:550 }
+.rc6g-activity summary b.attention { color:var(--rc6g-amber) }
+.rc6g-activity summary span { flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis }
+.rc6g-activity[open] summary svg { transform:rotate(90deg) }
+.rc6g-activity ol {max-height:min(24dvh,190px);overflow:auto;overscroll-behavior:contain;margin:0;padding:0 12px;list-style:none}
+.rc6g-activity li {padding:7px 0;border-top:1px solid var(--rc6g-line);overflow-wrap:anywhere}
+.rc6g-activity small {display:block;color:var(--rc6g-dim);font-size:11px;margin-bottom:3px}
+.rc6g-message .rc6g-route time,.workbench.inspecting .rc6g-message {display:none}
+.rc6g-message:not(.rc6g-visible){transition:none}

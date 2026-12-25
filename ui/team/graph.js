@@ -943,6 +943,7 @@ export function drawGraph(host, states, selected, impacted, select, onMember) {
   port.appendChild(space);
   root.appendChild(port);
   root.appendChild(makeLegend(doc, mode, port, hostId, compact));
+  flows.activity(root, tones, selectedStage);
 
   host.replaceChildren(root);
 
@@ -1005,7 +1006,35 @@ function messages(host, st, names) {
   }
   while (seen.size > 256) seen.delete(seen.values().next().value);
 
-  let root, port, bubble, hover, timeout, frame, cleanup;
+  let root, port, bubble, hover, timeout, frame, cleanup, summary, latest;
+  function activity(container, tones, selected) {
+    const items = (st.flows || []).filter(f => f && names.has(f.from) && names.has(f.to) && f.text);
+    const bar = el(doc, 'details', 'rc6g-activity');
+    const toggle = el(doc, 'summary');
+    const count = Object.keys(tones).filter(k => /执行中|进行中|运行中|处理中|开发中|评审中|复核中|测试中|验收中/.test(st[k])).length;
+    const urgent = Object.values(tones).filter(t => t === 'urgent').length;
+    const label = [count && count + ' 运行中', urgent && urgent + ' 待处理'].filter(Boolean).join(' · ');
+    const state = el(doc, 'b', urgent ? 'attention' : '', label || '动态');
+    summary = el(doc, 'span');
+    summary.setAttribute('role', 'status');
+    const describe = f => names.get(f.from) + ' → ' + names.get(f.to) + '　' + (f.label || '') + ' · ' + f.text;
+    latest = items.length ? describe(items.at(-1)) : [names.get(selected), st[selected]].filter(Boolean).join(' · ') || '等待任务';
+    summary.textContent = latest;
+    toggle.append(state, summary, makeStrokeIcon(doc, 'next', 13));
+    const list = el(doc, 'ol');
+    for (const f of items.slice(-60).reverse()) {
+      const row = el(doc, 'li');
+      row.append(el(doc,'small','',[f.time,names.get(f.from)+' → '+names.get(f.to),f.label].filter(Boolean).join('　')),el(doc,'div','',f.text));
+      list.appendChild(row);
+    }
+    if (!items.length) list.appendChild(el(doc,'li','',latest));
+    bar.open = sameScope && !!previous.bar?.open;
+    current.bar = bar;
+    bar.append(toggle,list);
+    container.appendChild(bar);
+    bar.addEventListener('keydown',e=>{if(e.key==='Escape'){bar.open=false;toggle.focus()}});
+    bar.addEventListener('toggle',()=>{if(bar.open)hide()});
+  }
   const keyFor = (item) => 'edge:' + [item.from, item.to].sort().join(':');
   function hide() {
     clearTimeout(hover);
@@ -1016,6 +1045,7 @@ function messages(host, st, names) {
     cleanup = null;
     if (current.open) byKey.get(current.open.key)?.button.removeAttribute('aria-describedby');
     current.open = null;
+    if (summary) summary.textContent = latest;
     bubble?.classList.remove('rc6g-visible');
     bubble?.setAttribute('aria-hidden', 'true');
   }
@@ -1023,7 +1053,7 @@ function messages(host, st, names) {
 
   function show(key, kind, until, restoring = false, message = null) {
     const entry = byKey.get(key);
-    if (!root?.isConnected || !entry || !root.clientWidth) return;
+    if (!root?.isConnected || !entry || !root.clientWidth || current.bar.open) return;
     const { button } = entry;
     const item = message || entry.item;
     if (kind === 'hover' && (current.open?.kind === 'pin' || current.open?.kind === 'focus')) return;
@@ -1036,6 +1066,7 @@ function messages(host, st, names) {
       el(doc, 'b', '', names.get(item.to)),
       el(doc, 'time', '', item.time || ''),
     );
+    if (kind !== 'auto') summary.textContent = names.get(item.from)+' → '+names.get(item.to)+'　'+item.text;
     const content = el(doc, 'p');
     if (item.label) content.append(el(doc, 'b', '', item.label + ' · '));
     content.append(el(doc, 'span', '', item.text));
@@ -1050,12 +1081,14 @@ function messages(host, st, names) {
         byKey.get('stage:' + item.to)?.button,
         byKey.get('stage:' + item.from)?.button,
       ];
-      positionMessage(port, bubble, anchors);
+      const clear = positionMessage(port, bubble, anchors);
+      bubble.classList.toggle('rc6g-visible', clear);
+      bubble.setAttribute('aria-hidden', String(!clear));
     };
     update();
     if (!current.open) return;
     bubble.classList.toggle('rc6g-resume', restoring);
-    bubble.classList.add('rc6g-visible');
+
     const move = () => {
       frame ??= requestAnimationFrame(update);
     };
@@ -1157,7 +1190,7 @@ function messages(host, st, names) {
     bubble = el(doc, 'div', 'rc6g-message');
     bubble.id = 'rc6g-message-' + id;
     bubble.setAttribute('role', 'tooltip');
-    bubble.setAttribute('aria-live', 'polite');
+    bubble.setAttribute('aria-live', 'off');
     bubble.setAttribute('aria-atomic', 'true');
     bubble.setAttribute('aria-hidden', 'true');
     root.appendChild(bubble);
@@ -1172,7 +1205,7 @@ function messages(host, st, names) {
       show(resume.key, resume.kind, until, true, auto ? resume.item : null);
     } else advance();
   }
-  return { sameScope, bind, mount };
+  return { sameScope, bind, mount, activity };
 }
 
 // The popover lives outside the masked scrolling canvas. Prefer the actual
@@ -1200,39 +1233,29 @@ function positionMessage(port, bubble, anchors) {
   const y = anchor ? anchor.top + anchor.height / 2 - bounds.top : 0;
   const vertical = anchor ? anchor.height / 2 + 9 : 8;
   const horizontal = anchor ? anchor.width / 2 + 9 : 8;
-  const avoid = [...port.querySelectorAll('[data-stage], [data-member]')].map((node) =>
-    node.getBoundingClientRect(),
-  );
-  const selected = port.querySelector('[data-stage][aria-pressed="true"]')?.getBoundingClientRect();
-  function overlap(rect, left, top) {
-    const dx = Math.min(rect.right, left + width) - Math.max(rect.left, left);
-    const dy = Math.min(rect.bottom, top + height) - Math.max(rect.top, top);
-    return Math.max(0, dx) * Math.max(0, dy);
+  // Never trade a covered control for a shorter distance. Search beside the
+  // anchor, then along free edges. Dense maps keep the text in the status row.
+  if (width+12>bounds.width || height+6>floor || port.closest('.workbench.inspecting')) return false;
+  const avoid = [...port.querySelectorAll('[data-stage], [data-member], .rc6g-tag')]
+    .map(node => node.getBoundingClientRect())
+    .filter(r => r.right>bounds.left && r.left<bounds.right && r.bottom>bounds.top && r.top<bounds.bottom);
+  const choices = [[x-width/2,y+vertical],[x-width/2,y-height-vertical],
+    [x+horizontal,y-height/2],[x-width-horizontal,y-height/2]];
+  const leftEdge = bounds.width-width-6;
+  const bottom = floor-height;
+  for(const top of [6,bottom,...avoid.flatMap(r=>[r.bottom-bounds.top+7,r.top-bounds.top-height-7])]){
+    choices.push([6,top],[leftEdge,top],[x-width/2,top]);
   }
-  const choices = [
-    [x - width / 2, y + vertical],
-    [x - width / 2, y - height - vertical],
-    [x + horizontal, y - height / 2],
-    [x - width - horizontal, y - height / 2],
-    [6, 6],
-    [bounds.width - width - 6, 6],
-    [6, floor - height],
-    [bounds.width - width - 6, floor - height],
-  ];
   let best;
-  for (const [cx, cy] of choices) {
-    const left = clamp(cx, 6, bounds.width - width - 6);
-    const top = clamp(cy, 6, floor - height);
-    const covered = (rect) => overlap(rect, left + bounds.left, top + bounds.top);
-    const score =
-      (anchor ? 20 * covered(anchor) : 0) +
-      (selected ? 12 * covered(selected) : 0) +
-      avoid.reduce((total, node) => total + covered(node), 0) +
-      Math.abs(left + width / 2 - x) +
-      Math.abs(top + height / 2 - y) +
-      5 * (Math.abs(left - cx) + Math.abs(top - cy));
-    if (!best || score < best.score) best = { left, top, score };
+  for (const [cx,cy] of choices) {
+    const left=clamp(cx,6,leftEdge),top=clamp(cy,6,bottom);
+    const a=left+bounds.left,b=top+bounds.top;
+    if(avoid.some(r=>a<r.right+6 && a+width>r.left-6 && b<r.bottom+6 && b+height>r.top-6))continue;
+    const score=Math.abs(left+width/2-x)+Math.abs(top+height/2-y);
+    if(!best || score<best.score)best={left,top,score};
   }
+  if(!best)return false;
   bubble.style.left = best.left + 'px';
   bubble.style.top = best.top + 'px';
+  return true;
 }
