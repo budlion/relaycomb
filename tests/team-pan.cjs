@@ -41,7 +41,7 @@ async function main() {
   try {
     const [url] = await Promise.race([once(lines, 'line'), once(service, 'exit').then(() => { throw Error('preview stopped'); })]);
     assert(/^http:\/\/127\.0\.0\.1:\d+\/#[-\w]+$/.test(url));
-    const page = await browser.newPage({ reducedMotion: 'reduce', viewport: { width: 1920, height: 1080 } });
+    const page = await browser.newPage({ reducedMotion: 'reduce', viewport: { width: 2500, height: 1080 } });
     page.setDefaultTimeout(20000);
     await checkPan(page, url);
     await page.evaluate(async () => {

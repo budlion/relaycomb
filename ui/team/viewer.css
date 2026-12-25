@@ -1,0 +1,293 @@
+.viewer-tabs,
+.viewer-view {
+  --viewer-ink: var(--ink, #1f2328);
+  --viewer-dim: var(--dim, #6b7280);
+  --viewer-line: var(--line, #e3e5e8);
+  --viewer-low: var(--low, #f1f2f4);
+  --viewer-bg: var(--bg, #ffffff);
+  --viewer-accent: var(--teal, #0f766e);
+  --viewer-warn: #b45309;
+  box-sizing: border-box;
+}
+@media (prefers-color-scheme: dark) {
+  .viewer-tabs,
+  .viewer-view {
+    --viewer-ink: var(--ink, #e6e7ea);
+    --viewer-dim: var(--dim, #9aa0a8);
+    --viewer-line: var(--line, #2e3136);
+    --viewer-low: var(--low, #25282d);
+    --viewer-bg: var(--bg, #17191c);
+    --viewer-accent: var(--teal, #5eead4);
+    --viewer-warn: #fbbf24;
+  }
+}
+
+/* Tab bar */
+.viewer-tabs {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+  height: 32px;
+  padding: 0 6px;
+  border-bottom: 1px solid var(--viewer-line);
+  background: var(--viewer-bg);
+  color: var(--viewer-dim);
+  font-size: 12px;
+  line-height: 1;
+  user-select: none;
+}
+.viewer-tabs button,
+.viewer-bar button {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  line-height: 1;
+  cursor: pointer;
+}
+.viewer-tabs button:focus-visible,
+.viewer-bar button:focus-visible {
+  outline: 2px solid var(--viewer-accent);
+  outline-offset: -2px;
+}
+.viewer-graph,
+.viewer-tab,
+.viewer-add {
+  flex: none;
+  height: 24px;
+  border-radius: 6px;
+}
+.viewer-tabs .viewer-graph {
+  padding: 0 10px;
+}
+.viewer-strip {
+  flex: 1 1 auto;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+  height: 100%;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+  overscroll-behavior-x: contain;
+}
+.viewer-strip::-webkit-scrollbar {
+  display: none;
+}
+.viewer-tab {
+  display: inline-flex;
+  align-items: center;
+  max-width: 180px;
+}
+.viewer-tabs .viewer-tab-label {
+  min-width: 0;
+  height: 100%;
+  padding: 0 2px 0 9px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.viewer-tabs .viewer-tab-close {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  margin-inline-end: 3px;
+  border-radius: 4px;
+  font-size: 13px;
+  opacity: 0;
+}
+.viewer-tab:hover .viewer-tab-close,
+.viewer-tab.viewer-on .viewer-tab-close,
+.viewer-tab-close:focus-visible {
+  opacity: 1;
+}
+.viewer-graph:hover,
+.viewer-tab:hover,
+.viewer-add:hover,
+.viewer-tab-close:hover,
+.viewer-act:hover {
+  background: var(--viewer-low);
+}
+.viewer-tabs .viewer-on {
+  background: var(--viewer-low);
+  color: var(--viewer-ink);
+  font-weight: 600;
+}
+.viewer-tabs .viewer-add {
+  width: 24px;
+  font-size: 15px;
+}
+.viewer-note {
+  flex: 0 1 auto;
+  min-width: 0;
+  padding: 0 6px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--viewer-warn);
+}
+.viewer-note[hidden],
+.viewer-input {
+  display: none;
+}
+
+/* Document surface: covers the graph while a document tab is active. */
+.viewer-view {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  background: var(--viewer-bg);
+  color: var(--viewer-ink);
+  font-size: 13px;
+  --lens-heading: 15px;
+  --lens-body: 14px;
+  --lens-meta: 12px;
+}
+.viewer-view[hidden] {
+  display: none;
+}
+.viewer-bar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: 32px;
+  padding: 0 8px 0 12px;
+  border-bottom: 1px solid var(--viewer-line);
+  color: var(--viewer-dim);
+  font-size: 12px;
+}
+.viewer-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--viewer-ink);
+  font-weight: 600;
+}
+.viewer-bar .viewer-act {
+  flex: none;
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 6px;
+}
+.viewer-act[hidden] {
+  display: none;
+}
+.viewer-toggle[aria-pressed='true'],
+.viewer-bar .viewer-quote {
+  color: var(--viewer-accent);
+}
+.viewer-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  padding: 14px 18px;
+  overflow: auto;
+  scrollbar-width: thin;
+}
+.viewer-source {
+  margin: 0;
+  color: var(--viewer-ink);
+  font:
+    12px/1.6 ui-monospace,
+    SFMono-Regular,
+    Menlo,
+    monospace;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  tab-size: 2;
+}
+.viewer-empty {
+  margin: 24px 0;
+  color: var(--viewer-dim);
+  text-align: center;
+}
+
+/* Markdown rendered by bindDelivery; the toolbar owns the source switch. */
+.viewer-md {
+  max-width: 760px;
+  margin: 0 auto;
+}
+.viewer-md > summary,
+.viewer-md .delivery-source {
+  display: none;
+}
+.viewer-md > .details {
+  display: flow-root;
+  max-height: none;
+  overflow: visible;
+}
+.viewer-md .delivery-markdown :is(h1, h2, h3, h4, h5, h6) {
+  margin: 12px 0 4px;
+  color: var(--viewer-ink);
+  font-size: var(--lens-heading);
+  font-weight: 600;
+  line-height: 1.45;
+  letter-spacing: normal;
+  white-space: normal;
+}
+.viewer-md .delivery-markdown h1 {
+  font-weight: 750;
+}
+.viewer-md .delivery-markdown h2 {
+  color: var(--viewer-accent);
+  font-weight: 650;
+}
+.viewer-md .delivery-markdown > :first-child {
+  margin-top: 0;
+}
+.viewer-md .delivery-markdown > :last-child {
+  margin-bottom: 0;
+}
+
+/* Sandboxed HTML, narrow static page, PDF and images */
+.viewer-is-html,
+.viewer-is-pdf,
+.viewer-is-page,
+.viewer-is-image {
+  display: flex;
+  overflow: hidden;
+}
+.viewer-is-html,
+.viewer-is-pdf {
+  padding: 0;
+}
+.viewer-frame {
+  flex: 1 1 auto;
+  width: 100%;
+  height: 100%;
+  border: 0;
+  background: #fff;
+  color-scheme: light;
+}
+.viewer-is-page {
+  justify-content: center;
+  padding: 12px;
+  background: var(--viewer-low);
+}
+.viewer-is-page .viewer-frame {
+  flex: none;
+  width: min(390px, 100%);
+  border: 1px solid var(--viewer-line);
+  border-radius: 12px;
+}
+.viewer-is-image {
+  align-items: center;
+  justify-content: center;
+  background: var(--viewer-low);
+}
+.viewer-image {
+  max-width: 100%;
+  max-height: 100%;
+  border-radius: 6px;
+  object-fit: contain;
+}

@@ -593,11 +593,12 @@ async function main() {
       }),
     ]);
     assert(/^http:\/\/127\.0\.0\.1:\d+\/#[-\w]+$/.test(url));
-    const page = await browser.newPage({ viewport: { width: 1460, height: 958 }, colorScheme: 'light' });
-    const side = await browser.newPage({ viewport: { width: 1300, height: 800 }, colorScheme: 'light' });
+    const classic = {cookies:[],origins:[{origin:new URL(url).origin,localStorage:[{name:'team.layout',value:'classic'}]}]};
+    const page = await browser.newPage({ storageState: classic, viewport: { width: 1460, height: 958 }, colorScheme: 'light' });
+    const side = await browser.newPage({ storageState: classic, viewport: { width: 1300, height: 800 }, colorScheme: 'light' });
     await require('./team-ask.cjs')(side, url);
-    await checkRestoredDelivery(await browser.newPage({ reducedMotion: 'reduce' }), url);
-    await checkRunControls(await browser.newPage({ reducedMotion: 'reduce' }), url);
+    await checkRestoredDelivery(await browser.newPage({ storageState: classic, reducedMotion: 'reduce' }), url);
+    await checkRunControls(await browser.newPage({ storageState: classic, reducedMotion: 'reduce' }), url);
     await side.close();
     await page.goto(url);
     await check(page);

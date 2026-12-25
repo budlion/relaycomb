@@ -14,6 +14,9 @@
     <link rel="stylesheet" href="/learning.css" />
     <link rel="stylesheet" href="/command.css" />
     <link rel="stylesheet" href="/ask.css" />
+    <link rel="stylesheet" href="/workspace.css" />
+    <link rel="stylesheet" href="/viewer.css" />
+    <link rel="stylesheet" href="/preferences.css" />
     <script type="module" src="/client.js"></script>
   </head>
   <body>
@@ -21,7 +24,12 @@
     <div class="shell">
       <aside id="rail" aria-label="项目需求与席位"></aside>
       <header id="top"></header>
+      <section id="conversation" aria-label="超级节点对话"></section>
+      <aside id="overview" aria-label="执行概览" hidden></aside>
+      <div id="divider" role="separator" aria-valuemin="45" aria-valuemax="70" aria-orientation="vertical" aria-label="调整对话宽度" tabindex="0"></div>
       <main id="stage">
+        <div id="workbar"><div id="tabs"></div></div>
+        <div id="viewer" hidden></div>
         <div class="maptop" id="maptop"></div>
         <div id="canvas"></div>
         <div id="document" hidden></div>

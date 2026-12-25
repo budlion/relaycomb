@@ -815,6 +815,38 @@ final class TeamWebView: WKWebView {
     }
 }
 
+// Nonpersistent web views share only validated presentation preferences.
+@MainActor private final class TeamAppearance: NSObject, WKScriptMessageHandler {
+    struct Settings: Codable {
+        let theme: String
+        let split: Int
+        let motion, overview: Bool
+        var valid: Bool { ["system", "light", "dark"].contains(theme) && (45...70).contains(split) }
+    }
+    private let key = "TeamAppearance.v1"
+    private let port: Int
+    init(_ controller: WKUserContentController, port: Int) {
+        self.port = port
+        super.init()
+        controller.add(self, name: "teamPreferences")
+        if let saved = UserDefaults.standard.data(forKey: key),
+           let value = try? JSONDecoder().decode(Settings.self, from: saved), value.valid,
+           let encoded = try? JSONEncoder().encode(value) {
+            controller.addUserScript(WKUserScript(source: "window.teamPreferences = " + String(decoding: encoded, as: UTF8.self),
+                                                  injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        }
+    }
+    func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
+        let origin = message.frameInfo.securityOrigin
+        guard message.frameInfo.isMainFrame, origin.protocol == "http", origin.host == "127.0.0.1",
+              origin.port == port, message.webView?.url?.path == "/", JSONSerialization.isValidJSONObject(message.body),
+              let raw = try? JSONSerialization.data(withJSONObject: message.body),
+              let value = try? JSONDecoder().decode(Settings.self, from: raw), value.valid,
+              let encoded = try? JSONEncoder().encode(value) else { return }
+        UserDefaults.standard.set(encoded, forKey: key)
+    }
+}
+
 struct Workbench: NSViewRepresentable {
     let browser: Browser
     @Binding var fullScreen: Bool
@@ -829,7 +861,7 @@ struct Workbench: NSViewRepresentable {
         view.reportWindowMode = nil
     }
 
-    @MainActor final class Browser: NSObject, WKNavigationDelegate, WKDownloadDelegate {
+    @MainActor final class Browser: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate {
         let view: TeamWebView
         private let port: Int
 
@@ -837,6 +869,7 @@ struct Workbench: NSViewRepresentable {
             self.port = port
             let config = WKWebViewConfiguration()
             config.websiteDataStore = .nonPersistent()
+            _ = TeamAppearance(config.userContentController, port: port)
             let dictation = TeamDictation(port: port, controller: config.userContentController)
             if let local, local.savedProject != nil {
                 _ = TeamViewBridge(session: local, port: port, controller: config.userContentController)
@@ -848,6 +881,7 @@ struct Workbench: NSViewRepresentable {
             view = TeamWebView(frame: .zero, configuration: config)
             super.init()
             dictation.view = view
+            view.uiDelegate = self
             view.navigationDelegate = self
             view.underPageBackgroundColor = .windowBackgroundColor
             view.load(URLRequest(url: endpoint))
@@ -860,15 +894,28 @@ struct Workbench: NSViewRepresentable {
         func shutdown() {
             view.configuration.userContentController.removeScriptMessageHandler(forName: "teamDictate")
             view.configuration.userContentController.removeScriptMessageHandler(forName: "teamView")
+            view.configuration.userContentController.removeScriptMessageHandler(forName: "teamPreferences")
+            view.uiDelegate = nil
             view.navigationDelegate = nil
             view.stopLoading()
             view.loadHTMLString("", baseURL: nil)
+        }
+        func webView(_ webView: WKWebView, runOpenPanelWith parameters: WKOpenPanelParameters,
+                     initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping ([URL]?) -> Void) {
+            let origin = frame.securityOrigin
+            guard frame.isMainFrame, origin.protocol == "http", origin.host == "127.0.0.1", origin.port == port
+            else { completionHandler(nil); return }
+            let panel = NSOpenPanel()
+            panel.allowsMultipleSelection = parameters.allowsMultipleSelection
+            completionHandler(panel.runModal() == .OK ? panel.urls : nil)
         }
         func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
                      decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
             let target = action.request.url
             let download = action.shouldPerformDownload && target?.scheme == "blob"
-            let origin = download ? target.flatMap { URL(string: String($0.absoluteString.dropFirst(5))) } : target
+            let child = action.targetFrame?.isMainFrame == false
+            if child && target?.absoluteString == "about:srcdoc" { decisionHandler(.allow); return }
+            let origin = download || (child && target?.scheme == "blob") ? target.flatMap { URL(string: String($0.absoluteString.dropFirst(5))) } : target
             guard origin?.scheme == "http", origin?.host == "127.0.0.1", origin?.port == port,
                   origin?.user == nil, origin?.password == nil else {
                 decisionHandler(.cancel)

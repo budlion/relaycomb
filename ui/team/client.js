@@ -1,3 +1,4 @@
+import { createWorkspace } from './workspace.js';
 import { createDirectory } from './directory.js';
 import { createSetup } from './setup.js';
 import { createAsk } from './ask.js';
@@ -17,6 +18,7 @@ const svg = (id, size = 20, cls = '') =>
   id +
   '" width="100%" height="100%"/></svg>';
 const paths = {
+  gear: 'M10 3h4l.6 2.2 2 .9 2.1-1.1 2.1 3.6-1.9 1.6v3.6l1.9 1.6-2.1 3.6-2.1-1.1-2 .9L14 21h-4l-.6-2.2-2-.9L5.3 19l-2.1-3.6 1.9-1.6v-3.6L3.2 8.6 5.3 5l2.1 1.1 2-.9ZM9 12a3 3 0 1 0 6 0a3 3 0 1 0-6 0',
   more: 'M5 12h.01M12 12h.01M19 12h.01',
   page: 'M6 3h8l5 5v12q0 1-1 1H6q-1 0-1-1V4q0-1 1-1Zm8 0v5h5M9 12h6m-6 4h4',
   pause: 'M8 5v14M16 5v14',
@@ -1100,9 +1102,10 @@ function chrome(t) {
  ]
    .map(([k, s, i]) => btn('tab:' + k, ic(i, 16) + s, '', '', press(tab === k)))
    .join('')}</div>
- <div class="tools">${badge(access, data.execute ? '' : 'dim')}${quickAsk.trigger()}${data.writable ? tiny('new', '向超级节点提需求', 'plus') : ''}${tiny('theme', '切换外观', 'moon')}</div></div>`;
+ <div class="tools">${badge(access, data.execute ? '' : 'dim')}${quickAsk.trigger()}${data.writable ? tiny('new', '向超级节点提需求', 'plus') : ''}${tiny('theme', '切换外观', 'moon') + tiny('preferences','工作台设置','gear')}</div></div>`;
   syncCommand();
   quickAsk.sync();
+  desk.sync(t,access);
 }
 function conditions(t) {
   return group(
@@ -1621,6 +1624,7 @@ function render() {
     inspectorHeader(t, k, selected || graph.hidden) +
     '<div class="wrap">' +
     (showOptions ? '' : badge(t ? t.id + ' · r' + t.rev : '团队设置', 'dim')) +
+    '<button type="button" data-desk="close" aria-label="关闭详情">'+ic('close')+'</button>'+
     tiny('expand', $('.shell').classList.contains('expanded') ? '收起详情' : '展开详情', 'expand') +
     '</div>' +
     '</div><div class="lensbody">' +
@@ -1657,6 +1661,7 @@ function render() {
   rememberView();
 }
 function focus(k, edge = null, member = '') {
+  desk.inspect();
   person = member;
   edgeSelection = edge;
   selected = k;
@@ -2098,7 +2103,7 @@ document.addEventListener('click', async (e) => {
         () => submit({ op: 'retireRole', step: k }),
       );
     if (op === 'learning') return openLearning(k);
-    if (op === 'chat') return openCommand(k);
+    if (op === 'chat') {desk.chat();return openCommand(k);}
     if (op === 'library') return openLibrary();
     if (op === 'initialize') return openSetup();
     if (op === 'template') {
@@ -2120,6 +2125,7 @@ document.addEventListener('click', async (e) => {
     if (op === 'tasks')
       return openBox('项目需求', '<div class="listing">' + tickets(true) + '</div>' + railFooter());
     if (op === 'switch') {
+      desk.dismiss();
       remember();
       const saved = views.get(k);
       lastScreen = '';
@@ -2135,13 +2141,15 @@ document.addEventListener('click', async (e) => {
       if (saved?.offset && tab === 'graph') positionGraph($('#canvas .rc6g-port'), saved.offset);
       return;
     }
-    if (op === 'ask-panel') return quickAsk.toggle();
+    if (op === 'ask-panel') {desk.dismiss();return quickAsk.toggle();}
+    if(op === 'preferences') return desk.preferences();
     if (op === 'theme') {
-      document.documentElement.classList.toggle('alternate');
+      desk.theme();
       return;
     }
-    if (op === 'next') lastStep = null;
+    if (op === 'next') { lastStep = null; desk.dismiss(); }
     if (op === 'tab' || op === 'next') {
+      desk.dismiss();
       tab = op === 'next' ? 'graph' : k;
       if (op === 'next') {
         selected = '';
@@ -2204,6 +2212,8 @@ document.addEventListener('click', async (e) => {
     b.disabled = false;
   }
 });
+const desk = createWorkspace({ic,svg,esc,btn,tiny,titles,statuses,task,active,who,focus,flash,explain,stepNow,taskProgress,peopleFor,memberStatus,openSetup,openLibrary,localOwner,
+ getData:()=>data, getTab:()=>tab, navigate: (where)=>{tab=where;render()}, quickAsk});
 let timerForPoll,
   polling = false;
 document.addEventListener('visibilitychange', () => {

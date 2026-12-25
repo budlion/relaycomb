@@ -200,7 +200,8 @@ export function createCommand({
       '<div class="command-result" role="status" tabindex="-1"></div>' +
       '<div class="targets" id="addressees" role="listbox" aria-label="节点、角色与成员" hidden></div>' +
       '<div class="route" hidden><small role="status"></small><button type="button" data-command="dispatch">派发任务</button></div>' +
-      '<div class="command-editor">' +
+      '<div class="wb-only skill-options" hidden><button type="button" data-skill="review">评审设计</button><button type="button" data-skill="setup">配置节点</button><button type="button" data-skill="status">查询进度</button><button type="button" data-skill="library">角色库</button></div>'+
+      '<div class="command-editor"><button type="button" class="wb-only" data-desk="pick" title="打开文件预览" aria-label="打开文件预览">'+ic('plus')+'</button><button type="button" class="wb-only" data-command="skills">/ 技能</button>' +
       '<button type="button" data-command="mention" title="选择节点、角色或成员" aria-label="选择节点、角色或成员">@</button>' +
       '<textarea name="command" rows="1" aria-label="给超级节点的指令" placeholder="提需求、配节点，或 @ 成员对话…" title="回车发送，Shift + 回车换行" aria-autocomplete="list" aria-controls="addressees"></textarea>' +
       '<button type="button" data-command="more" aria-expanded="false" title="指令示例和模型" aria-label="指令示例和模型">' +
@@ -364,7 +365,7 @@ export function createCommand({
       for (const button of view.querySelectorAll('button:not(.target)')) {
         button.disabled =
           busy ||
-          (pending && ['mention', 'more'].includes(button.dataset.command)) ||
+          (pending && ['mention', 'more','skills'].includes(button.dataset.command)) ||
           (button === dispatch && !r.message) ||
           (Boolean(button.dataset.engine) && (getData().remote || r.active)) ||
           ((button.dataset.engine || button === send) && (!input.value.trim() || !!pending));
@@ -751,7 +752,9 @@ export function createCommand({
       }
       return commit(body);
     }
+    const skills=view.querySelector('.skill-options');
     input.oninput = (event) => {
+      skills.hidden=event.isComposing||input.value!=='/'||!view.closest('.workbench');
       edit();
       suggest(!composing && !event.isComposing);
     };
@@ -770,6 +773,11 @@ export function createCommand({
     input.onclick = () => suggest();
     input.onkeydown = (e) => {
       if (e.isComposing || composing || e.keyCode === 229) return;
+      if(!skills.hidden && ['Enter','Escape'].includes(e.key)){
+        e.preventDefault();skills.hidden=true;
+        if(e.key==='Enter')skills.firstElementChild.click();
+        return;
+      }
       if (e.key === 'Enter' && !e.shiftKey && !e.altKey) {
         e.preventDefault();
         e.stopPropagation();
@@ -801,6 +809,15 @@ export function createCommand({
       const button = event.target.closest('button');
       if (!button || button.disabled || busy) return;
       const { example, command, engine, pick } = button.dataset;
+      if(command==='skills'){if(!pending){skills.hidden=!skills.hidden;showMore(false);suggest(false)}return}
+      skills.hidden=true;
+      const skill=button.dataset.skill;
+      if(skill&&!pending){
+        if(input.value==='/') input.value='';
+        if(skill==='library'){edit();return openLibrary()}
+        const snippet={review:'@设计师 请评审以下内容并提出修改建议：',setup:'给界面开发配置 iOS 开发者，用 Claude 和 Antigravity 并行',status:'查看测试进度'}[skill];
+        input.value=snippet+(input.value?' '+input.value:'');edit();input.focus();return;
+      }
       if (pick != null) return insert(choices[Number(pick)].label);
       if (command === 'mention') {
         if (!targets.hidden) {

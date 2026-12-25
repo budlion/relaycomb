@@ -23,6 +23,12 @@ from fs_team_profiles import workflows
 
 UI = Path(__file__).resolve().parents[1] / "ui" / "team"
 ASSETS = {
+    "/workspace.js": ("workspace.js", "text/javascript"),
+    "/workspace.css": ("workspace.css", "text/css"),
+    "/viewer.js": ("viewer.js", "text/javascript"),
+    "/viewer.css": ("viewer.css", "text/css"),
+    "/preferences.js": ("preferences.js", "text/javascript"),
+    "/preferences.css": ("preferences.css", "text/css"),
     "/delivery.js": ("delivery.js", "text/javascript"),
     "/delivery.css": ("delivery.css", "text/css"),
     "/marked.esm.js": ("marked.esm.js", "text/javascript"),
@@ -189,7 +195,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header(
             "Content-Security-Policy",
-            "default-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'",
+            "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; object-src 'none'; frame-src 'self' blob:; base-uri 'none'; frame-ancestors 'none'; form-action 'none'",
         )
         self.send_header("Content-Type", mime + "; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
