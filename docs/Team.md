@@ -8,6 +8,14 @@
 
 以下功能位于 Beta 3 之后的源码分支。已发布的 Beta 3 安装盘仍使用原界面。
 
+### R48 本地验证候选
+
+仅供本机可信的小型 Python 项目。开启调用，在主对话输入 `/验证 搜索忽略首尾空格，空查询返回全部结果，保留原顺序`。确认前检查提交与所有列出的文件。确认会把需求、该提交的 Python 文件（包括测试）交给本机已登录的 Codex CLI，可能产生费用。仅处理最多 50 个文件、共 120 KB，不使用未提交修改。独立项目调用仍沿用原有工具开关。
+
+工作台校验返回的修改，在临时 Git 工作树执行隔离的 Python 标准库 unittest。仅允许改动已有非测试源码。第一次测试失败时会把失败日志末尾和修改交回 Codex 再试一次。主对话显示最近一次验证及日志，可停止、重新确认、下载通过的补丁。主机重启将执行中记录标为中断，需重新确认。记录保存在项目 SQLite 中。仅处理适合共享的材料，不要包含密钥。依赖第三方包、资源文件或网络的项目暂不适用。
+
+已有集成候选也可以在集成或验收节点选择「验证候选」。这条路径只测试该补丁，不调用模型。通过只表示本次发现的测试成功，未自动纳入主分支，不代替人工批准或发布。
+
 - R47 在协作图底部显示当前需求的运行、待处理节点数和最新交接。点击状态栏展开近期消息，再点收起。提示只显示一行摘要，空间不足时保留底栏消息。已安装正式版时，在「RelayComb」菜单中按 ⇧⌘2 可打开原版监控与设备连接。
 - R46 的左栏用于对话。输入 `@` 选择成员，输入 `/` 选择技能。拖动中线可以调整宽度。右栏的第一个标签固定为协作图。点击齿轮可查看项目与执行、外观与布局、角色与技能、快捷键。
 - 选择「离线示例」并展开「执行概览」。点「示例文件」中的需求说明、评审稿、书架设计、书架原型或验收报告即可打开对应标签。在书架原型中可以切换离线状态、继续阅读、返回书架。示例文件只在离线示例中列出。
@@ -117,6 +125,10 @@
 ## English
 
 ### Source preview after Beta 3
+
+R48 local verification is opt-in for trusted, small Python projects on macOS. With execution enabled, type `/验证 trim search queries and preserve result order`. Check the commit and file list before confirming. Codex CLI receives the goal and committed Python sources including tests (50 files and 120 KB total). Calls may incur charges. Only existing non-test sources can change. A disposable Git worktree runs standard-library unittest under a macOS sandbox. One repair attempt can send the failed log tail and candidate back to Codex. No network, third-party dependencies or other assets are available to tests. Only share approved material.
+
+Review the latest attempt in chat, stop it or download a passing patch. The project database keeps evidence. Interrupted work requires confirmation after restart. The candidate verification action checks an existing integration patch without a model call. Neither path edits the original checkout, grants approval or publishes.
 
 R47 adds a bottom activity strip to the graph. Click to expand recent events. A single floating summary appears only where it clears the graph controls. Use Shift-Command-2 to open the separately installed stable monitor and device controls when available.
 

@@ -246,6 +246,13 @@ export function createWorkspace({
         ? action('current', ic('branch') + '<span>' + esc(t.title) + '</span><small>' + esc(t.id) + '</small>')
         : '<small>暂无需求</small>');
     html += '<p>' + esc(stage) + '</p>';
+    if (d.localCheck) {
+      const check = d.localCheck;
+      html += heading('最近本地验证') + '<p>' + esc(check.goal) + '</p><small>' +
+        esc(check.stage + ' · ' + (STATUS_LABELS[check.status] || check.status)) + '</small>';
+      if (check.status === 'running') html += btn('stopCheck:' + check.token, '停止验证');
+      if (check.task && check.task !== t?.id) html += btn('switch:' + check.task, '查看需求');
+    }
     if (runs.length)
       html +=
         heading('成员任务') +
@@ -315,6 +322,7 @@ export function createWorkspace({
       stage,
       runs.map((r) => [r.id, r.status]),
       d.discussion.seq,
+      d.localCheck?.updated, d.localCheck?.token,
       d.writable,
     ]);
     if (lastLog === key) return;
@@ -372,6 +380,13 @@ export function createWorkspace({
       body += btn('proposal', ic('fork') + '提出变更', 'desk-change');
     if (t) body += action('current', ic('flow') + '<b>' + esc(stage) + '</b>' + ic('next', 15));
     else if (d.writable) body += btn('new', ic('plus') + '新建需求');
+    const run = d.localCheck;
+    if (run && run.task === (t?.id ?? null) && run.rev === (t?.rev ?? null)) {
+      body += '<div class="mine">' + esc(run.goal) + '</div>' + evidence(run, esc);
+      if (run.status === 'running') body += btn('stopCheck:' + run.token, ic('stop', 15) + '停止验证');
+      else if (run.status === 'passed') body += btn('saveCheck:' + run.token, ic('page', 15) + '保存补丁');
+      else if (!run.candidate) body += btn('retryCheck:' + run.token, '重新核对并验证');
+    }
     log.innerHTML = '<div class="thread">' + body + '</div>';
     if (expanded && log.querySelector('details')) log.querySelector('details').open = true;
     log.querySelectorAll('.desk-answer').forEach((el, i) => {
@@ -560,4 +575,87 @@ export function createWorkspace({
     apply({ ...prefs, theme: dark ? 'light' : 'dark' }, true);
   }
   return { sync, inspect, chat, dismiss, preferences, theme };
+}
+
+const STATUS_LABELS = Object.freeze({
+  running: '运行中',
+  passed: '已通过',
+  failed: '未通过',
+  stopped: '已停止',
+  interrupted: '已中断',
+});
+
+function fallbackEsc(value) {
+  return String(value)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function toText(value) {
+  return value == null ? '' : String(value);
+}
+
+function countLines(text) {
+  if (!text) return 0;
+  return text.replace(/\r\n?/g, '\n').replace(/\n$/, '').split('\n').length;
+}
+
+function renderDetails(label, emptyText, content, escapeText) {
+  if (!content) {
+    return `<details><summary>${label}（无）</summary><p>${emptyText}</p></details>`;
+  }
+  const lines = countLines(content);
+  return `<details><summary>${label}（${lines} 行）</summary><pre><code>${escapeText(content)}</code></pre></details>`;
+}
+
+function evidence(run, esc) {
+  const escapeText =
+    typeof esc === 'function'
+      ? (value) => String(esc(toText(value)))
+      : (value) => fallbackEsc(toText(value));
+
+  if (!run || typeof run !== 'object') {
+    return '<section aria-label="最新本地验证"><p role="status" aria-live="polite">暂无本地验证记录。</p></section>';
+  }
+
+  const rawStatus = toText(run.status).trim();
+  const statusHtml = Object.prototype.hasOwnProperty.call(STATUS_LABELS, rawStatus)
+    ? STATUS_LABELS[rawStatus]
+    : rawStatus
+      ? escapeText(rawStatus)
+      : '未知';
+
+  const stage = toText(run.stage).trim();
+  const message = toText(run.message).trim();
+  const base = toText(run.base).trim();
+  const sha256 = toText(run.sha256).trim();
+  const patch = toText(run.patch);
+  const log = toText(run.log);
+
+  const statusLine = message
+    ? `<p role="status" aria-live="polite">本地验证 · <strong>${statusHtml}</strong> — ${escapeText(message)}</p>`
+    : `<p role="status" aria-live="polite">本地验证 · <strong>${statusHtml}</strong></p>`;
+
+  const metaItems = [];
+  if (stage) {
+    metaItems.push(`<dt>阶段</dt><dd>${escapeText(stage)}</dd>`);
+  }
+  if (base) {
+    metaItems.push(`<dt>尝试</dt><dd>第 ${escapeText(run.attempt || 1)} 次</dd>`);
+    metaItems.push(`<dt>基线</dt><dd><code>${escapeText(base.slice(0, 10))}</code></dd>`);
+  }
+  if (sha256) {
+    metaItems.push(`<dt>SHA-256</dt><dd><code>${escapeText(sha256.slice(0, 12))}</code></dd>`);
+  }
+  const metaHtml = metaItems.length > 0 ? `<dl>${metaItems.join('')}</dl>` : '';
+
+  const patchHtml = renderDetails('补丁', '暂无补丁。', patch, escapeText);
+  const prior = run.firstFailure && run.attempt > 1
+    ? renderDetails('首次失败', '', run.firstFailure.log, escapeText) : '';
+  const logHtml = renderDetails('日志', '暂无日志。', log, escapeText);
+
+  return `<section aria-label="最新本地验证">${statusLine}${metaHtml}${patchHtml}${logHtml}${prior}</section>`;
 }

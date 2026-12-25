@@ -443,3 +443,13 @@ body.modern {
 .workbench #lens {
   margin: 0;
 }
+
+.thread section[aria-label="最新本地验证"] {
+  margin: 12px 0 6px;
+  overflow-wrap: anywhere;
+  & dl { display: flex; flex-wrap: wrap; gap: 4px 8px; font-size: 12px; }
+  & dt { opacity: .72; }
+  & dd { margin: 0 6px 0 0; }
+  & summary { cursor: pointer; padding: 4px 0; }
+  & pre { max-height: 16rem; overflow: auto; font-size: 12px; white-space: pre; }
+}

@@ -1295,6 +1295,12 @@ function inspect(t, k) {
     body +=
       detail('候选 c' + t.round + ' · ' + t.candidate.slice(0, 12), t.done.integrate.patch) +
       ctl('download', '下载候选补丁', 'down');
+    if (localOwner() && data.execute && data.preview !== 'sample') {
+      body += ctl('verifyCandidate', '验证候选', 'check');
+      const check = data.localCheck;
+      if (check?.candidate === t.candidate)
+        body += note(check.stage + ' · ' + (check.message || '执行中'));
+    }
   }
   if (t.opinions[k]) body += documentDetail('工具意见 · 仍需人工核实', t.opinions[k], true);
   if (k === 'release' && t.done.release?.handoff) body += ctl('handoff', '导出发布交接单', 'down', 'tinted');
@@ -1712,6 +1718,7 @@ async function refresh(force = false) {
   if (stamp !== changed || !next) return;
   const old = taskSafe();
   const before = old?.seq;
+  const checkChanged = data?.localCheck?.updated !== next.localCheck?.updated;
   const changedProfile =
     data &&
     (data.discussion.seq !== next.discussion.seq ||
@@ -1750,7 +1757,7 @@ async function refresh(force = false) {
     chrome(task());
     return;
   }
-  if (force || !old || task()?.seq !== before || changedProfile) {
+  if (force || checkChanged || !old || task()?.seq !== before || changedProfile) {
     if (selected?.startsWith('role_') && !specOf(task(), selected)) selected = 'lead';
     if (selected === 'change' && !task()?.draft) selected = '';
     render();
@@ -2093,6 +2100,33 @@ document.addEventListener('click', async (e) => {
       busy = true;
       b.disabled = true;
       await action();
+      return;
+    }
+    if (op === 'verifyCandidate' && localOwner()) {
+      const current = task();
+      const plan = await api({op:'planCheck', ...identity(current), candidate:current.candidate,
+                              goal:'验证集成候选 ' + current.candidate.slice(0, 10)});
+      return openBox('验证当前候选', note('仅在隔离副本应用候选并运行 Python unittest，不调用模型。') +
+        '<p>' + esc(plan.base.slice(0, 8) + ' · ' + plan.paths.join(' · ')) + '</p>',
+        '开始测试', () => submit({op:'startCheck', token:plan.token}));
+    }
+    if (['saveCheck', 'stopCheck', 'retryCheck'].includes(op) && localOwner()) {
+      const run = data.localCheck;
+      if (!run || run.token !== k) return flash('验证记录已更新', true);
+      if (op === 'stopCheck') return await submit({op, token:k});
+      if (op === 'retryCheck') {
+        const plan = await api({op:'planCheck', goal:run.goal, id:run.task, rev:run.rev});
+        return openBox('重新验证', note(run.goal) + note('将以下提交中的 Python 文件和失败日志发送给 Codex，可能产生费用。仅在副本执行 unittest。') +
+          '<p>' + esc(plan.base.slice(0, 8) + ' · ' + plan.paths.join(' · ')) + '</p>',
+          '确认验证', () => submit({op:'startCheck', token:plan.token}));
+      }
+      if (run.status !== 'passed') return;
+      const url = URL.createObjectURL(new Blob([run.patch], {type:'text/plain'}));
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = 'verified-' + run.base.slice(0, 8) + '.patch';
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(url), 30000);
       return;
     }
     if (op === 'retire' && localOwner())

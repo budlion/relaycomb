@@ -11,6 +11,7 @@ from pathlib import Path
 import secrets
 import threading
 import webbrowser
+from fs_team_verify import Checks
 from fs_team_control import Control, SPECIAL, remote_allowed
 
 from fs_sync import config_dir
@@ -65,6 +66,7 @@ class Host:
 
     def __init__(self, store, transport=None):
         self.store = store
+        self.checks = Checks(store)
         self.control = Control(self)
         self.transport = transport
         if hasattr(transport, "bins"):
@@ -82,6 +84,7 @@ class Host:
 
     def close(self):
         self.closed.set()
+        self.checks.close()
         if self.control.worker:
             self.control.worker.join()
         self.wake.set()
@@ -147,6 +150,10 @@ class Host:
         require(isinstance(p,dict) and isinstance(p.get("op"),str))
         if remote:
             require(remote_allowed(p, self.control.allow_run),"请在项目主机执行这项操作")
+        if p["op"] in ("planCheck", "startCheck", "stopCheck"):
+            require(not remote and self.transport and getattr(self, "preview", "") != "sample"
+                    and not self.closed.is_set(), "仅限本机项目开启调用后使用")
+            return self.checks.command(p)
         if p["op"] in SPECIAL:
             return self.control.command(p,remote)
         if p.get("op") in ("catalog", "workflows"):
@@ -267,6 +274,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                         result["preview"] = host.preview
                     if owner and not remote:
                         result["engines"]=dict(host.control.engines)
+                        result["localCheck"] = host.checks.latest()
                     if remote or not owner:
                         result.pop("learning",None)
                         result.pop("duties", None)
@@ -329,7 +337,7 @@ def main(args):
     parser.add_argument(
         "--execute",
         action="store_true",
-        help="Allow unlimited calls to Claude Code and Antigravity with selected briefs and files. Charges may apply.",
+        help="Allow unlimited calls to Claude Code and Antigravity, plus separately confirmed Codex checks with selected briefs and files. Charges may apply.",
     )
     parser.add_argument("--port", type=int, default=0)
     parser.add_argument(

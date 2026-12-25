@@ -11,6 +11,7 @@ import {
 } from './directory.js';
 const engines = { claude: 'Claude Code', agy: 'Antigravity' };
 const operations = {
+  startCheck: '确认验证',
   create: '确认创建',
   auto: '确认调整',
   assign: '确认配置',
@@ -200,7 +201,7 @@ export function createCommand({
       '<div class="command-result" role="status" tabindex="-1"></div>' +
       '<div class="targets" id="addressees" role="listbox" aria-label="节点、角色与成员" hidden></div>' +
       '<div class="route" hidden><small role="status"></small><button type="button" data-command="dispatch">派发任务</button></div>' +
-      '<div class="wb-only skill-options" hidden><button type="button" data-skill="review">评审设计</button><button type="button" data-skill="setup">配置节点</button><button type="button" data-skill="status">查询进度</button><button type="button" data-skill="library">角色库</button></div>'+
+      '<div class="wb-only skill-options" hidden><button type="button" data-skill="verify">本地验证</button><button type="button" data-skill="review">评审设计</button><button type="button" data-skill="setup">配置节点</button><button type="button" data-skill="status">查询进度</button><button type="button" data-skill="library">角色库</button></div>'+
       '<div class="command-editor"><button type="button" class="wb-only" data-desk="pick" title="打开文件预览" aria-label="打开文件预览">'+ic('plus')+'</button><button type="button" class="wb-only" data-command="skills">/ 技能</button>' +
       '<button type="button" data-command="mention" title="选择节点、角色或成员" aria-label="选择节点、角色或成员">@</button>' +
       '<textarea name="command" rows="1" aria-label="给超级节点的指令" placeholder="提需求、配节点，或 @ 成员对话…" title="回车发送，Shift + 回车换行" aria-autocomplete="list" aria-controls="addressees"></textarea>' +
@@ -590,6 +591,28 @@ export function createCommand({
       showMore(false);
       suggest(false);
       hint.textContent = '';
+      if (/^\/验证(?:\s|$)/.test(text)) {
+        if (getData().remote || getData().preview === 'sample' || !getData().execute)
+          return notice('请在本机 Git 项目开启调用后验证。', true);
+        const goal = text.slice(3).trim();
+        if (!goal) return notice('在 /验证 后描述要修改和测试的内容。', true);
+        busy = true;
+        reflect();
+        try {
+          const plan = await api({ op: 'planCheck', goal, ...identity(getTask()) });
+          if (!current() || !sameTask() || text !== input.value.trim()) return;
+          return confirm({ op: 'startCheck', token: plan.token },
+            goal + '\n仅用提交 ' + plan.base.slice(0, 8) + '，忽略未提交修改。下列源码和测试将发给 Codex。' +
+            '在隔离副本运行 Python unittest，失败时将测试日志发回 Codex 修复一次。仅生成补丁，不改原仓库。\n' +
+            plan.paths.join(' · '), true, '核对本地验证范围');
+        } catch (error) {
+          if (current()) notice(error.message, true);
+        } finally {
+          busy = false;
+          reflect();
+        }
+        return;
+      }
       const picked = recipients();
       const intent = picked.intent;
       if (intent.kind === 'block') return notice(intent.error || picked.err, true);
@@ -815,7 +838,7 @@ export function createCommand({
       if(skill&&!pending){
         if(input.value==='/') input.value='';
         if(skill==='library'){edit();return openLibrary()}
-        const snippet={review:'@设计师 请评审以下内容并提出修改建议：',setup:'给界面开发配置 iOS 开发者，用 Claude 和 Antigravity 并行',status:'查看测试进度'}[skill];
+        const snippet={verify:'/验证 ',review:'@设计师 请评审以下内容并提出修改建议：',setup:'给界面开发配置 iOS 开发者，用 Claude 和 Antigravity 并行',status:'查看测试进度'}[skill];
         input.value=snippet+(input.value?' '+input.value:'');edit();input.focus();return;
       }
       if (pick != null) return insert(choices[Number(pick)].label);
