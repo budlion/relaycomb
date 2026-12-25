@@ -8,6 +8,10 @@
 
 以下功能位于 Beta 3 之后的源码分支。已发布的 Beta 3 安装盘仍使用原界面。
 
+- R46 的左栏用于对话。输入 `@` 选择成员，输入 `/` 选择技能。拖动中线可以调整宽度。右栏的第一个标签固定为协作图。点击齿轮可查看项目与执行、外观与布局、角色与技能、快捷键。
+- 选择「离线示例」并展开「执行概览」。点「示例文件」中的需求说明、评审稿、书架设计、书架原型或验收报告即可打开对应标签。在书架原型中可以切换离线状态、继续阅读、返回书架。示例文件只在离线示例中列出。
+- 右栏的「＋」可打开本地文件，每个文件上限 16 MiB。HTML 预览禁用脚本及联网。引用和评审先写入对话草稿。图片与 PDF 只引用文件名。切换需求或修订版会关闭文件标签。
+
 - 首页优先显示已打开的项目、队列和等待状态。项目多时可按名称搜索。返回首页再切换项目会保留原项目的进程和草稿。
 - 退出 Mac 预览版会记住仍打开的本机 Git 项目、上次选择的需求、页签和成员。下次启动只恢复原目录中的项目。关闭单个项目可将它移出恢复列表。恢复记录位于应用支持目录的 `workspace-v1.json`，只存目录、文件系统标识和视图标识。草稿、远程连接、托管和调用授权不会随应用重启恢复。
 - 选中成员只定位该行。点姓名旁的箭头或按回车展开图标，铅笔改名，清单编辑职责。悬停可查工具和按钮说明。按 Esc 收起。执行中的停止和对话按钮仍在主行。
@@ -112,6 +116,10 @@
 ## English
 
 ### Source preview after Beta 3
+
+In R46, use `@` to mention a member or `/` to select a skill in the left conversation pane. Drag the divider to resize it. The first tab on the right always returns to the graph. The gear opens project and execution settings, appearance, roles and skills, and shortcuts.
+
+In the offline sample, open the execution overview to try five example files. The bookshelf prototype lets you toggle offline mode, resume reading and return to the shelf. The plus button opens local files up to 16 MiB each. HTML runs without scripts or network access. Quote and review actions prepare drafts. For images and PDFs they reference the filename only. Switching tasks or revisions closes file tabs.
 
 The published Beta 3 disk image uses the previous interface. In the source preview, return to an open project from the home queue or search by project name. Switching projects keeps each host and draft alive. Choose a person in the graph to inspect their status. Mentioning them highlights their contact path to the coordinator. These dashed paths leave delivery dependencies unchanged.
 

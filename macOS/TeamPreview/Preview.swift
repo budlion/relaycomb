@@ -1817,6 +1817,9 @@ private struct TeamWindow: View {
         .onAppear {
             termination.workspace = workspace
             workspace.restore()
+            if !checkingSample && CommandLine.arguments.contains("--offline-demo") && workspace.sessions.isEmpty {
+                workspace.open()
+            }
         }
         .sheet(isPresented: $workspace.picking) { ProjectPicker(workspace: workspace) }
         .task {
@@ -1896,6 +1899,19 @@ private struct TeamWindow: View {
             exit(1)
         }
         let view = browser.view
+        for (index, selector) in [".viewer-md table", ".viewer-is-pdf iframe", ".viewer-image",
+                                  ".viewer-is-page iframe[sandbox]", ".viewer-is-html iframe[sandbox]"].enumerated() {
+            _ = try? await view.evaluateJavaScript("document.querySelector('[data-desk=\"example:\(index)\"]')?.click()")
+            await verify("offline example in WebKit · \(selector)") {
+                (try? await view.evaluateJavaScript("""
+                    (() => {
+                        const node = document.querySelector('#viewer \(selector)');
+                        return !!node && node.offsetWidth > 0 && (node.tagName !== 'IMG' || node.naturalWidth > 0);
+                    })()
+                    """)) as? Bool == true
+            }
+        }
+        _ = try? await view.evaluateJavaScript("document.querySelector('.viewer-graph').click()")
         await verify("all members, 13 direct contacts, Shift+Enter and keyboard mention without a sheet") {
             (try? await view.evaluateJavaScript("""
                 (() => {

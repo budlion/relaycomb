@@ -298,7 +298,7 @@ export function createViewer({ tabs, view, onGraph, onQuote, onFiles, onOpen } =
     else {
       const node = el('div', 'viewer-tab');
       const label = button('viewer-tab-label', '');
-      if (file) label.dataset.local = 'true';
+      if (file && !String(id).startsWith('example:')) label.dataset.local = 'true';
       label.setAttribute('role', 'tab');
       const shut = button('viewer-tab-close', '×');
       node.append(label, shut);
@@ -325,6 +325,13 @@ export function createViewer({ tabs, view, onGraph, onQuote, onFiles, onOpen } =
     tab.label.title = name;
     tab.shut.title = '关闭';
     tab.shut.setAttribute('aria-label', '关闭 ' + name);
+    active = id;
+    render();
+    return true;
+  }
+
+  function activate(id) {
+    if (!items.has(id)) return false;
     active = id;
     render();
     return true;
@@ -412,6 +419,7 @@ export function createViewer({ tabs, view, onGraph, onQuote, onFiles, onOpen } =
 
   return {
     open,
+    activate,
     graph,
     reset,
     pick,

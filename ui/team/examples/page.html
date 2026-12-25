@@ -1,0 +1,16 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8">
+<title>潮汐书架 · 交互样稿</title>
+<style>
+body{background:#f8f7f2;color:#193737;font:15px/1.8 system-ui;margin:0;padding:24px}header{display:flex;justify-content:space-between;align-items:center}h1{letter-spacing:-1px;margin:0;font-size:26px}small{color:#657876}
+section{margin:26px 0;display:flex;align-items:center;gap:18px}figure{flex:0 0 112px;margin:0;aspect-ratio:3/4;color:#fff;background:linear-gradient(150deg,#143339 50%,#43807e 51%,#255557 64%,#e6cb99 65%);text-align:center;padding-top:18px;border-radius:2px 8px 8px 2px;box-shadow:1px 4px 8px #19373720}
+label{display:inline-block;font-size:13px;border-radius:24px;cursor:pointer;padding:6px 13px;color:white;background:#136965}
+input{position:absolute;opacity:0}input:focus-visible+label{outline:2px solid teal}
+article,.online,.offline,#read:checked~main{display:none}
+#read:checked~article,#mode:checked~header .offline,#mode:not(:checked)~header .online{display:block}
+details{border-top:1px solid #19373722;padding:12px 0}summary{cursor:pointer}
+</style><body>
+<input id="mode" type="checkbox"><header><h1>潮汐书架</h1><label for="mode" class="online">在线</label><label for="mode" class="offline">离线 · 已缓存</label></header>
+<input id="read" type="checkbox">
+<main><section><figure>海上来信</figure><div><small>上次读到</small><h3>第七章 · 潮汐</h3><p>阅读进度 64%</p><label for="read">继续阅读 →</label></div></section>
+<details><summary>本地书签</summary>第七章 · 第 132 页</details></main>
+<article><p><label for="read">← 返回书架</label></p><small>已恢复上次阅读位置 · 64%</small><h2>第七章 · 潮汐</h2><p>潮水退到堤岸的第三级台阶，信才送到。信封的左下角画着一只小小的帆船，船头正指向岛的北面。</p></article></body></html>

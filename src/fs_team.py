@@ -23,6 +23,12 @@ from fs_team_profiles import workflows
 
 UI = Path(__file__).resolve().parents[1] / "ui" / "team"
 ASSETS = {
+    # Synthetic examples only. HTML is text until rendered in a sandboxed frame.
+    "/examples/requirement.md": ("examples/requirement.md", "text/plain"),
+    "/examples/review.pdf": ("examples/review.pdf", "application/pdf"),
+    "/examples/shelf.png": ("examples/shelf.png", "image/png"),
+    "/examples/page.html": ("examples/page.html", "text/plain"),
+    "/examples/report.html": ("examples/report.html", "text/plain"),
     "/workspace.js": ("workspace.js", "text/javascript"),
     "/workspace.css": ("workspace.css", "text/css"),
     "/viewer.js": ("viewer.js", "text/javascript"),

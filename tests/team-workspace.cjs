@@ -34,6 +34,21 @@ async function main() {
     await page.waitForSelector('#canvas .rc6g-port');
     await page.waitForSelector('#overview .deskrow');
     await shot('workbench');
+    for (const [index, kind] of ['md', 'pdf', 'image', 'page', 'html'].entries()) {
+      await page.click('[data-desk="example:' + index + '"]');
+      await page.waitForSelector('.viewer-is-' + kind);
+      if (kind === 'page') {
+        const sample = page.frameLocator('#viewer iframe');
+        await sample.locator('main label').click();
+        await sample.locator('article label').click();
+        await shot('prototype');
+      }
+    }
+    await page.click('[data-desk="example:0"]');
+    assert.equal(await page.locator('.viewer-tab').count(), 5);
+    await page.waitForSelector('#viewer table');
+    await shot('documents');
+    await page.click('.viewer-graph');
     await page.click('#top [data-act=preferences]');
     await page.click('#cp-tab-appearance');
     await shot('settings');

@@ -2,6 +2,13 @@ import { createViewer } from './viewer.js';
 import { openPreferences } from './preferences.js';
 import { bindDelivery } from './delivery.js';
 const $ = (s) => document.querySelector(s);
+const examples = [
+  ['requirement.md', '需求说明', 'Markdown', 'md'],
+  ['review.pdf', '评审稿', 'PDF', 'pdf'],
+  ['shelf.png', '书架设计', 'PNG', 'image'],
+  ['page.html', '书架原型', '交互页面', 'page'],
+  ['report.html', '验收报告', 'HTML', 'html'],
+];
 const storeKey = 'relaycomb.team.preferences.v1';
 function readPrefs() {
   let p = {};
@@ -113,6 +120,29 @@ export function createWorkspace({
     input.dispatchEvent(new Event('input', { bubbles: true }));
     input.focus();
   }
+  let pendingExample;
+  async function openExample(index) {
+    const item = examples[index];
+    if (getData().preview !== 'sample' || !item) return;
+    pendingExample?.abort();
+    const [name, title, , kind] = item;
+    const id = 'example:' + name;
+    if (viewer.activate(id)) return;
+    const request = (pendingExample = new AbortController());
+    const taskScope = scope;
+    try {
+      const response = await fetch('/examples/' + name, { signal: request.signal, credentials: 'omit' });
+      if (!response.ok) throw Error();
+      const binary = kind === 'pdf' || kind === 'image';
+      const body = binary ? { file: new File([await response.blob()], name) } : { text: await response.text() };
+      if (taskScope !== scope || request.signal.aborted || legacy) return;
+      viewer.open({ id, title: title + name.slice(name.lastIndexOf('.')), kind, ...body });
+    } catch {
+      if (!request.signal.aborted) flash('示例载入失败，请重新打开。');
+    } finally {
+      if (pendingExample === request) pendingExample = null;
+    }
+  }
   function localFiles() {
     const el = panel.querySelector('.local-files');
     if (!el) return;
@@ -129,7 +159,8 @@ export function createWorkspace({
   const viewer = createViewer({
     onFiles: localFiles,
     onOpen: () => {
-      dismiss();
+      shell.classList.remove('inspecting', 'expanded');
+      if (innerWidth < 1100) overview(false);
       shell.classList.add('show-work');
     },
     tabs: $('#tabs'),
@@ -235,6 +266,23 @@ export function createWorkspace({
           })
           .join('');
     if (files) html += heading('交付物') + files;
+    if (d.preview === 'sample') {
+      html +=
+        heading('示例文件') +
+        examples
+          .map(([, title, format, kind], index) =>
+            action(
+              'example:' + index,
+              ic(kind === 'page' ? 'side' : 'page', 15) +
+                '<span>' +
+                title +
+                '</span><small>' +
+                format +
+                '</small>',
+            ),
+          )
+          .join('');
+    }
     html += '<section class="local-files"></section>';
     const rest = d.tasks.filter((x) => x !== t);
     if (rest.length)
@@ -343,6 +391,7 @@ export function createWorkspace({
       next = JSON.stringify([d.project, t?.id, t?.rev]);
     if (scope !== next) {
       if (scope) {
+        pendingExample?.abort();
         viewer.reset();
         dismiss();
       }
@@ -404,6 +453,8 @@ export function createWorkspace({
     const button = e.target.closest('[data-desk]');
     if (!button) return;
     const [op, key] = button.dataset.desk.split(':');
+    pendingExample?.abort();
+    if (op === 'example') return openExample(Number(key));
     if (op === 'local') {
       dismiss();
       shell.classList.add('show-work');
