@@ -1,3 +1,4 @@
+import { laneEvidence } from './lanes.js';
 import { createViewer } from './viewer.js';
 import { openPreferences } from './preferences.js';
 import { bindDelivery } from './delivery.js';
@@ -384,7 +385,7 @@ export function createWorkspace({
     if (run && run.task === (t?.id ?? null) && run.rev === (t?.rev ?? null)) {
       body += '<div class="mine">' + esc(run.goal) + '</div>' + evidence(run, esc);
       if (run.status === 'running') body += btn('stopCheck:' + run.token, ic('stop', 15) + '停止验证');
-      else if (run.status === 'passed') body += btn('saveCheck:' + run.token, ic('page', 15) + '保存补丁');
+      else if (run.status === 'passed') body += btn('saveCheck:' + run.token, ic('page', 15) + '保存补丁') + btn('saveBundle:' + run.token, '下载源码与证据');
       else if (!run.candidate) body += btn('retryCheck:' + run.token, '重新核对并验证');
     }
     log.innerHTML = '<div class="thread">' + body + '</div>';
@@ -657,5 +658,6 @@ function evidence(run, esc) {
     ? renderDetails('首次失败', '', run.firstFailure.log, escapeText) : '';
   const logHtml = renderDetails('日志', '暂无日志。', log, escapeText);
 
-  return `<section aria-label="最新本地验证">${statusLine}${metaHtml}${patchHtml}${logHtml}${prior}</section>`;
+  const lanes = run.native ? laneEvidence({...run, commands: run.commands.map(c => c.join(' '))}, esc) : '';
+  return `<section aria-label="最新本地验证">${statusLine}${lanes}${metaHtml}${patchHtml}${logHtml}${prior}</section>`;
 }

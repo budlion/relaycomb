@@ -453,3 +453,22 @@ body.modern {
   & summary { cursor: pointer; padding: 4px 0; }
   & pre { max-height: 16rem; overflow: auto; font-size: 12px; white-space: pre; }
 }
+
+.thread .lane-list, .thread .lane-command-list { margin: 6px 0; padding: 0; list-style: none; }
+.thread .lane-item { display: grid; grid-template-columns: 1fr auto auto; gap: 3px 8px; align-items: baseline; padding: 6px 0; }
+.thread .lane-tool { font-weight: 550; }
+.thread .lane-status, .thread .lane-time, .thread .lane-meta { font-size: 12px; }
+.thread .lane-time, .thread .lane-meta, .thread .lane-paths { opacity: .78; }
+.thread .lane-paths, .thread .lane-msg { grid-column: 1 / -1; font-size: 12px; }
+.thread .lane-status-running .lane-status, .thread .lane-status-done .lane-status { color: var(--accent, #128177); }
+.thread .lane-status-failed .lane-status { color: var(--warn, #b86217); }
+.thread .lane-command { font-size: 12px; overflow-wrap: anywhere; }
+.lane-choice {
+  display: grid;
+  grid-template-columns: 100px minmax(0, 1fr);
+  align-items: center;
+  gap: 8px;
+  margin-block: 6px;
+  font-size: 13px;
+}
+.lane-choice select { min-width: 0; font: inherit; color: inherit; background: transparent; }

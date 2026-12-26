@@ -2,7 +2,7 @@ import { createWorkspace } from './workspace.js';
 import { createDirectory } from './directory.js';
 import { createSetup } from './setup.js';
 import { createAsk } from './ask.js';
-import { createCommand } from './command.js';
+import { createCommand, describePlan } from './command.js';
 import { createLearning } from './learning.js';
 import { bindDelivery, deliveryPreview } from './delivery.js';
 import { brief } from './brief.js';
@@ -2106,25 +2106,30 @@ document.addEventListener('click', async (e) => {
       const current = task();
       const plan = await api({op:'planCheck', ...identity(current), candidate:current.candidate,
                               goal:'验证集成候选 ' + current.candidate.slice(0, 10)});
-      return openBox('验证当前候选', note('仅在隔离副本应用候选并运行 Python unittest，不调用模型。') +
+      return openBox('验证当前候选', note('仅在隔离副本应用候选并测试，不调用模型。' + plan.commands.map(x => x.join(' ')).join(' · ')) +
         '<p>' + esc(plan.base.slice(0, 8) + ' · ' + plan.paths.join(' · ')) + '</p>',
         '开始测试', () => submit({op:'startCheck', token:plan.token}));
     }
-    if (['saveCheck', 'stopCheck', 'retryCheck'].includes(op) && localOwner()) {
+    if (['saveCheck', 'saveBundle', 'stopCheck', 'retryCheck'].includes(op) && localOwner()) {
       const run = data.localCheck;
       if (!run || run.token !== k) return flash('验证记录已更新', true);
       if (op === 'stopCheck') return await submit({op, token:k});
       if (op === 'retryCheck') {
-        const plan = await api({op:'planCheck', goal:run.goal, id:run.task, rev:run.rev});
-        return openBox('重新验证', note(run.goal) + note('将以下提交中的 Python 文件和失败日志发送给 Codex，可能产生费用。仅在副本执行 unittest。') +
-          '<p>' + esc(plan.base.slice(0, 8) + ' · ' + plan.paths.join(' · ')) + '</p>',
+        const plan = await api({op:'planCheck', goal:run.goal, id:run.task, rev:run.rev, parallel:run.parallel, resume:run.token});
+        return openBox('重新验证', note(run.goal) + note(describePlan(plan) + ' 可能产生费用。'),
           '确认验证', () => submit({op:'startCheck', token:plan.token}));
       }
       if (run.status !== 'passed') return;
-      const url = URL.createObjectURL(new Blob([run.patch], {type:'text/plain'}));
+      let blob = new Blob([run.patch], {type:'text/plain'});
+      if (op === 'saveBundle') {
+        const response = await fetch('/verified/' + k, {headers:{Authorization:'Bearer ' + token}});
+        if (!response.ok) throw Error('生成交付包失败，请重新核对提交和验证记录。');
+        blob = await response.blob();
+      }
+      const url = URL.createObjectURL(blob);
       const link = document.createElement('a');
       link.href = url;
-      link.download = 'verified-' + run.base.slice(0, 8) + '.patch';
+      link.download = 'verified-' + run.base.slice(0, 8) + (op === 'saveBundle' ? '.zip' : '.patch');
       link.click();
       setTimeout(() => URL.revokeObjectURL(url), 30000);
       return;

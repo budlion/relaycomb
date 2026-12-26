@@ -30,6 +30,7 @@ ASSETS = {
     "/examples/shelf.png": ("examples/shelf.png", "image/png"),
     "/examples/page.html": ("examples/page.html", "text/plain"),
     "/examples/report.html": ("examples/report.html", "text/plain"),
+    "/lanes.js": ("lanes.js", "text/javascript"),
     "/workspace.js": ("workspace.js", "text/javascript"),
     "/workspace.css": ("workspace.css", "text/css"),
     "/viewer.js": ("viewer.js", "text/javascript"),
@@ -256,6 +257,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
                         result = host.command(payload, remote=True)
                     return self.answer(200, result)
                 return self.answer(200, host.command(payload))
+            if self.path.startswith("/verified/"):
+                if not owner or remote:
+                    return self.answer(403, {})
+                from fs_team_parallel import bundle
+                with host.store.lock:
+                    record = host.checks.latest()
+                require(record and self.path == "/verified/" + record["token"], "验证记录已变化")
+                return self.answer(200, bundle(host.store.root, record), "application/zip")
             if self.path.startswith("/archive/"):
                 if remote:
                     return self.answer(403, {})
@@ -275,6 +284,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     if owner and not remote:
                         result["engines"]=dict(host.control.engines)
                         result["localCheck"] = host.checks.latest()
+                        if result["localCheck"]:
+                            result["localCheck"].pop("parts", None)
                     if remote or not owner:
                         result.pop("learning",None)
                         result.pop("duties", None)

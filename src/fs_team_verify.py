@@ -1,4 +1,4 @@
-"""Owner-only, opt-in Python repair. Never execute in the user's repository."""
+"""Owner-only, opt-in project verification. Never execute in the user's repository."""
 import hashlib
 import json
 import os
@@ -13,6 +13,8 @@ import tempfile
 import threading
 import time
 
+from fs_team_redaction import redact, classify
+import fs_team_parallel as engineering
 from fs_team_worker import GIT, git, head, diff
 
 LIMIT = 120_000
@@ -126,7 +128,7 @@ def verify(folder, stop):
 
     if not code and not re.search(r"Ran [1-9]\d* tests? in .*\n\s*OK(?: \(.*\))?\s*$", log):
         raise ValueError("未收到完整测试报告")
-    return code, log
+    return code, redact(log)
 
 
 def isolated(folder, *args, data=None):
@@ -245,15 +247,42 @@ class Checks:
                     raise ValueError("需求无效")
                 if not isinstance(goal, str) or not 0 < len(goal.strip()) <= 1200:
                     raise ValueError("请描述要验证的修改")
-                base, files, tests = snapshot(self.store.root)
+                parallel = p.get("parallel") is True
+                tree = engineering.tree(self.store.root, head(self.store.root))
+                native = parallel or any(file in tree for file in ("package.json", "go.mod", "Package.swift", "Cargo.toml")) or not any(file.endswith(".py") for file in tree)
+                if native:
+                    spec = engineering.plan(self.store.root, goal, parallel, bool(p.get("candidate")))
+                else:
+                    base, files, tests = snapshot(self.store.root)
+                    spec = dict(base=base, paths=list(files), tests=tests, owners={}, commands=[])
                 token = secrets.token_hex(16)
-                self.pending = {token:dict(token=token, goal=goal, base=base, task=p.get("id"),
-                                           rev=p.get("rev"), candidate=p.get("candidate"), status="running", stage="准备工作树",
-                                           started=time.time())}
-                return dict(token=token, base=base, paths=list(files), tests=tests)
+                run = dict(token=token, goal=goal, task=p.get("id"), rev=p.get("rev"),
+                           candidate=p.get("candidate"), status="running", stage="准备工作树",
+                           started=time.time(), parallel=parallel, native=native, **spec)
+                if native and p.get("resume"):
+                    prior = self.latest()
+                    if (not prior or prior["token"] != p["resume"] or
+                        any(prior.get(k) != run.get(k) for k in ("task","rev","base","goal","parallel","commands","candidate","paths"))):
+                        raise ValueError("基线或分工已变化，请重新发起")
+                    run["owners"] = prior["owners"]
+                    spec["owners"] = prior["owners"]
+                    if prior.get("status") != "passed":
+                        run["parts"] = prior.get("parts",{})
+                self.pending = {token:run}
+                return dict(token=token, native=native, choices=[x for x in spec["paths"] if engineering.writable(x)] if native else [], reused=list(run.get("parts",{})), **spec)
             run = self.pending.pop(token, None)
             if not run or p["op"] != "startCheck":
                 raise ValueError("预览已过期，请重新核对")
+            if "owners" in p:
+                owners = p["owners"]
+                if (not run["native"] or run.get("parts") or not isinstance(owners,dict)
+                        or set(owners) != set(run["owners"])
+                        or any(not isinstance(v,list) or len(v)!=1 or not isinstance(v[0],str)
+                               or v[0] not in run["paths"] or not engineering.writable(v[0])
+                               for v in owners.values())
+                        or len({v[0] for v in owners.values()}) != len(owners)):
+                    raise ValueError("分工冲突或文件越界，请重新选择独立源文件")
+                run["owners"] = owners
             if run["task"]:
                 row = self.store.db.execute("SELECT data FROM tasks WHERE id=?", (run["task"],)).fetchone()
                 if not row or json.loads(row[0])["rev"] != run["rev"]:
@@ -266,6 +295,8 @@ class Checks:
                 if task["candidate"] != run["candidate"] or task["base"] != run["base"]:
                     raise ValueError("集成候选或基线已变化，请重新核对")
                 patch = task["done"]["integrate"]["patch"]
+            if head(self.store.root) != run["base"]:
+                raise ValueError("提交已变化，请重新核对")
             self.stop.clear()
             with self.store.tx():
                 self.store.db.execute("INSERT INTO local_checks VALUES(?,?)", (token, json.dumps(run)))
@@ -280,7 +311,10 @@ class Checks:
                 self.store.db.execute("UPDATE local_checks SET data=? WHERE token=?",
                                       (json.dumps(run), run["token"]))
         try:
-            execute(self.store.root, run["base"], run["goal"], self.stop, update, patch)
+            if run.get("native"):
+                engineering.develop(self.store.root, dict(run,inputPatch=patch), self.stop, update)
+            else:
+                execute(self.store.root, run["base"], run["goal"], self.stop, update, patch)
             with self.store.lock:
                 if self.stop.is_set():
                     raise ValueError("已停止")
@@ -289,10 +323,11 @@ class Checks:
                     current = json.loads(row[0]) if row else {}
                     if current.get("rev") != run["rev"] or (patch and current.get("candidate") != run["candidate"]):
                         raise ValueError("需求或候选已变化，结果失效")
-                update(status="passed", stage="验证完成", message="仅生成补丁，原仓库未修改")
+                update(status="passed", stage="验证完成", message="可下载补丁与验证源码包，原仓库未修改")
         except Exception as error:
             message = str(error) if type(error) is ValueError else "本地验证异常，请核对 Git、工具和环境"
-            update(status="stopped" if self.stop.is_set() else "failed", message=message)
+            update(status="stopped" if self.stop.is_set() else "failed", message=redact(message),
+                   category=classify(message))
 
     def close(self):
         with self.store.lock:

@@ -8,6 +8,14 @@
 
 以下功能位于 Beta 3 之后的源码分支。已发布的 Beta 3 安装盘仍使用原界面。
 
+### R49 本机并行开发
+
+在可信的本地 Git 工程开启调用，在主对话输入 `/并行 为三个版本解析函数增加可选的 release- 前缀支持，默认行为不变`。检查自动推荐的三个文件，可在下拉列表改选。Claude Code、Codex、Antigravity 各改一个不同的已有源文件。确认前核对提交、测试命令和共享文件清单。**三家工具都可读取清单内的整个副本**，请仅使用允许共享的材料。需要已安装并登录三个 CLI，可能产生费用。文件名过滤无法识别所有敏感内容。
+
+每个项目一次验证。每路使用独立 Git 工作树，完成后检查路径和内容，逐个合并到新副本再运行测试。失败或重启后重新确认可以复用同一基线、同一需求版本的成功分工。全部分工完成后重试只复测，需重新改代码时另发指令。成功后下载补丁或源码 ZIP，在新目录解压，进入 project 后按 verification.json 中的命令复测。请人工审阅差异。不会写回原项目、自动合入或发布。
+
+仅使用已提交的受支持文件（最多 4000 个，64 MiB），跳过隐藏项、链接和部分敏感路径。测试需在 macOS 离线运行，Node 内置测试要求 Node 26+。支持发现 Go、Python、Swift Package、Cargo 和 npm 测试命令，依赖缺失、未识别测试结果或工具不可用时会停止。仅在可信项目运行。源码包不含完整仓库、依赖或可执行安装程序。
+
 ### R48 本地验证候选
 
 仅供本机可信的小型 Python 项目。开启调用，在主对话输入 `/验证 搜索忽略首尾空格，空查询返回全部结果，保留原顺序`。确认前检查提交与所有列出的文件。确认会把需求、该提交的 Python 文件（包括测试）交给本机已登录的 Codex CLI，可能产生费用。仅处理最多 50 个文件、共 120 KB，不使用未提交修改。独立项目调用仍沿用原有工具开关。
@@ -125,6 +133,8 @@
 ## English
 
 ### Source preview after Beta 3
+
+R49 adds local `/并行` for trusted Git projects on macOS. Confirm the commit, file list, test command and one distinct existing source per worker. All three signed-in CLIs (Claude Code, Codex and Antigravity) can read the entire filtered snapshot and share it with providers. Charges may apply. No filename filter can identify every secret. Only committed files are used (4000 files, 64 MiB). Each worker edits a private worktree. Changes are checked and applied to a separate test checkout. Only one verification runs per project. Reconfirm to reuse successful work on the same revision and commit, or issue a new request to regenerate edits. Download a patch or source ZIP and rerun the commands in verification.json from project/. No automatic merge or release. Node built-in tests require Node 26+. Go, unittest, Swift Package, Cargo and npm discovery require offline toolchains and dependencies. The ZIP is a filtered snapshot without installed dependencies.
 
 R48 local verification is opt-in for trusted, small Python projects on macOS. With execution enabled, type `/验证 trim search queries and preserve result order`. Check the commit and file list before confirming. Codex CLI receives the goal and committed Python sources including tests (50 files and 120 KB total). Calls may incur charges. Only existing non-test sources can change. A disposable Git worktree runs standard-library unittest under a macOS sandbox. One repair attempt can send the failed log tail and candidate back to Codex. No network, third-party dependencies or other assets are available to tests. Only share approved material.
 

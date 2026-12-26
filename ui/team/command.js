@@ -201,7 +201,7 @@ export function createCommand({
       '<div class="command-result" role="status" tabindex="-1"></div>' +
       '<div class="targets" id="addressees" role="listbox" aria-label="节点、角色与成员" hidden></div>' +
       '<div class="route" hidden><small role="status"></small><button type="button" data-command="dispatch">派发任务</button></div>' +
-      '<div class="wb-only skill-options" hidden><button type="button" data-skill="verify">本地验证</button><button type="button" data-skill="review">评审设计</button><button type="button" data-skill="setup">配置节点</button><button type="button" data-skill="status">查询进度</button><button type="button" data-skill="library">角色库</button></div>'+
+      '<div class="wb-only skill-options" hidden><button type="button" data-skill="parallel">并行开发</button><button type="button" data-skill="verify">本地验证</button><button type="button" data-skill="review">评审设计</button><button type="button" data-skill="setup">配置节点</button><button type="button" data-skill="status">查询进度</button><button type="button" data-skill="library">角色库</button></div>'+
       '<div class="command-editor"><button type="button" class="wb-only" data-desk="pick" title="打开文件预览" aria-label="打开文件预览">'+ic('plus')+'</button><button type="button" class="wb-only" data-command="skills">/ 技能</button>' +
       '<button type="button" data-command="mention" title="选择节点、角色或成员" aria-label="选择节点、角色或成员">@</button>' +
       '<textarea name="command" rows="1" aria-label="给超级节点的指令" placeholder="提需求、配节点，或 @ 成员对话…" title="回车发送，Shift + 回车换行" aria-autocomplete="list" aria-controls="addressees"></textarea>' +
@@ -591,20 +591,41 @@ export function createCommand({
       showMore(false);
       suggest(false);
       hint.textContent = '';
-      if (/^\/验证(?:\s|$)/.test(text)) {
+      if (/^\/(验证|并行)(?:\s|$)/.test(text)) {
         if (getData().remote || getData().preview === 'sample' || !getData().execute)
           return notice('请在本机 Git 项目开启调用后验证。', true);
+        const parallel = text.startsWith('/并行');
         const goal = text.slice(3).trim();
-        if (!goal) return notice('在 /验证 后描述要修改和测试的内容。', true);
+        if (!goal) return notice('在指令后描述要修改和测试的内容。', true);
         busy = true;
         reflect();
         try {
-          const plan = await api({ op: 'planCheck', goal, ...identity(getTask()) });
+          const plan = await api({ op: 'planCheck', goal, parallel, ...identity(getTask()) });
           if (!current() || !sameTask() || text !== input.value.trim()) return;
-          return confirm({ op: 'startCheck', token: plan.token },
-            goal + '\n仅用提交 ' + plan.base.slice(0, 8) + '，忽略未提交修改。下列源码和测试将发给 Codex。' +
-            '在隔离副本运行 Python unittest，失败时将测试日志发回 Codex 修复一次。仅生成补丁，不改原仓库。\n' +
-            plan.paths.join(' · '), true, '核对本地验证范围');
+          const body = { op: 'startCheck', token: plan.token };
+          confirm(body, goal + '\n' + describePlan(plan, true), true, '核对本地验证范围');
+          if (plan.native && plan.choices?.length) {
+            body.owners = plan.owners;
+            const summary = result.querySelector('.confirm-summary p');
+            for (const [key, paths] of Object.entries(body.owners)) {
+              const label = document.createElement('label');
+              label.className = 'lane-choice';
+              label.textContent = toolNames[key];
+              const select = document.createElement('select');
+              for (const name of plan.choices) select.add(new Option(name, name, false, name === paths[0]));
+              select.onchange = () => {
+                paths[0] = select.value;
+                const values = Object.values(body.owners).map(v => v[0]);
+                const duplicate = new Set(values).size !== values.length;
+                const apply = result.querySelector('[data-command=apply]');
+                apply.disabled = duplicate;
+                apply.textContent = duplicate ? '文件重复' : '确认验证';
+              };
+              label.append(select);
+              summary.before(label);
+            }
+          }
+          return;
         } catch (error) {
           if (current()) notice(error.message, true);
         } finally {
@@ -838,7 +859,7 @@ export function createCommand({
       if(skill&&!pending){
         if(input.value==='/') input.value='';
         if(skill==='library'){edit();return openLibrary()}
-        const snippet={verify:'/验证 ',review:'@设计师 请评审以下内容并提出修改建议：',setup:'给界面开发配置 iOS 开发者，用 Claude 和 Antigravity 并行',status:'查看测试进度'}[skill];
+        const snippet={parallel:'/并行 ',verify:'/验证 ',review:'@设计师 请评审以下内容并提出修改建议：',setup:'给界面开发配置 iOS 开发者，用 Claude 和 Antigravity 并行',status:'查看测试进度'}[skill];
         input.value=snippet+(input.value?' '+input.value:'');edit();input.focus();return;
       }
       if (pick != null) return insert(choices[Number(pick)].label);
@@ -910,4 +931,18 @@ export function createCommand({
     else mounted.input.focus();
   }
   return { openCommand, syncCommand, importSuggestion: (text) => mounted?.importSuggestion(text) };
+}
+
+
+const toolNames = {claude: 'Claude Code', codex: 'Codex', agy: 'Antigravity'};
+export function describePlan(plan, editable = false) {
+  const prefix = '基线 ' + plan.base.slice(0, 8) + ' · 不含未提交修改。';
+  const names = toolNames;
+  const lines = Object.entries(plan.owners || {}).map(([key, paths]) =>
+    names[key] + ' → ' + paths.join('、') + (plan.reused?.includes(key) ? '（复用）' : ''));
+  return [prefix, ...(editable ? [] : lines),
+    plan.native ? (lines.length ? '各工具可读取以下工程副本，可能将内容发给相应服务商。仅对可信、可共享的项目确认。' : '仅测试现有候选，不调用模型。') :
+      '下列 Python 源码和测试将发给 Codex。失败时会发送日志修复一次。',
+    ...(plan.commands || []).map(argv => argv.join(' ')),
+    '仅在隔离副本验证，不修改原项目。', plan.paths.join(' · ')].join('\n');
 }
