@@ -4,7 +4,7 @@
   padding: 4px 6px;
   gap: 7px;
   color: var(--cool);
-  font-size: 12px;
+  font-size: var(--type-meta);
 }
 .learning-row small {
   margin-inline-start: auto;
@@ -59,7 +59,7 @@
 }
 .learning-engines .ctrl {
   flex: auto;
-  font-size: 12px;
+  font-size: var(--type-meta);
   min-height: 34px;
   padding: 5px 9px;
   color: var(--dim);
@@ -104,7 +104,7 @@
 }
 .learning-source {
   color: var(--dim);
-  font-size: 12px;
+  font-size: var(--type-meta);
 }
 .learning-source time,
 .learning-source output {
@@ -121,7 +121,7 @@
 .learning-entry .ctrl {
   min-height: 30px;
   padding: 5px 10px;
-  font-size: 12px;
+  font-size: var(--type-meta);
 }
 .learning-entry .ctrl:first-child,
 .learning-actions small {
@@ -133,7 +133,7 @@
   color: var(--amber);
 }
 .learning-feedback {
-  font-size: 13px;
+  font-size: var(--type-control);
   padding: 10px 12px;
   background: var(--tint);
   color: var(--teal);

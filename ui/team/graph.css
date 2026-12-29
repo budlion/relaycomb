@@ -863,17 +863,9 @@
     transform: translateY(3px);
   }
 }
-@keyframes rc6g-listening {
-  to {
-    opacity: 0.63;
-  }
-}
 @media (prefers-reduced-motion: no-preference) {
   .rc6g-updated :is(.rc6g-node-status, .rc6g-slot-status) {
     animation: rc6g-progress 0.2s ease-out;
-  }
-  .rc6g [data-status='执行中'] :is(.rc6g-glyph, .rc6g-slot-ic) {
-    animation: rc6g-listening 1.4s ease-in-out infinite alternate;
   }
 }
 /* Compact advisor seats leave a gap around the lead and its mention targets. */
@@ -891,7 +883,7 @@
     padding-inline: 5px;
     gap: 3px;
   }
-  .rc6g-compact .rc6g-advisors:has(:nth-child(2)) {
+  .rc6g-compact .rc6g-advisors:has(> .rc6g-person:nth-child(2)) {
     flex-direction: column;
     gap: 54px;
     margin-top: -40px;
@@ -903,6 +895,26 @@
     max-width: 88px;
   }
 }
+/* A trio fits within the same compact rail as a pair. Full names remain accessible. */
+.rc6g-trio .rc6g-person {
+  max-width: 70px;
+  gap: 2px;
+  padding-inline: 4px;
+}
+.rc6g-compact .rc6g-trio .rc6g-person {
+  max-width: 56px;
+  padding-inline: 3px;
+  gap: 2px;
+}
+.rc6g-compact .rc6g-trio.rc6g-advisors {
+  flex-direction: row;
+  margin-top: 0;
+  gap: 2px;
+}
+.rc6g-compact .rc6g-trio.rc6g-advisors .rc6g-person {
+  max-width: 46px;
+}
+.rc6g-compact .rc6g-trio.rc6g-advisors .rc6g-person svg { display: none; }
 .rc6g-activity {
   flex: none;
   margin: 0;
@@ -929,3 +941,71 @@
 .rc6g-activity small {display:block;color:var(--rc6g-dim);font-size:11px;margin-bottom:3px}
 .rc6g-message .rc6g-route time,.workbench.inspecting .rc6g-message {display:none}
 .rc6g-message:not(.rc6g-visible){transition:none}
+
+.rc6g-node.rc6g-running, .rc6g-slot.rc6g-running {
+  --rc6g-facet: light-dark(#b5f0e6, #16524e);
+  --rc6g-ice: light-dark(#eafffa, #23635d);
+  --rc6g-rim: #00a98c;
+  filter: drop-shadow(0 0 6px #00ac913d);
+}
+.rc6g-running :is(.rc6g-node-status,.rc6g-slot-status) {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  background: #006e60;
+  color: white !important;
+  padding: 3px 4px;
+  border-radius: 12px;
+  font-weight: 600;
+  font-size: 10px;
+}
+.rc6g-running :is(.rc6g-node-status,.rc6g-slot-status)::before {
+  content: '';
+  width: 7px;
+  height: 7px;
+  border: 1.5px solid #ffffff63;
+  border-top-color: #fff;
+  border-right-color: #fff;
+  border-radius: 50%;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .rc6g-running :is(.rc6g-node-status,.rc6g-slot-status)::before {
+    animation: rc6g-spin 900ms linear infinite;
+  }
+}
+html.team-occluded *, html.team-occluded *::before, html.team-occluded *::after,
+.rc6g-running.offscreen :is(.rc6g-node-status,.rc6g-slot-status)::before {
+  animation-play-state: paused !important;
+}
+@keyframes rc6g-spin { to { transform:rotate(360deg); } }
+.rc6g-elapsed { font: 10px/1.2 ui-monospace,monospace; }
+.rc6g-compact .rc6g-slot .rc6g-elapsed { display: none; }
+.rc6g-action {
+  position: absolute;
+  transform: translate(-50%,-50%);
+  z-index: 6;
+  display: inline-flex;
+  gap: 3px;
+  align-items: center;
+  padding: 0 9px;
+  min-height: 24px;
+  border-radius: 16px;
+  border: 1px solid var(--rc6g-line);
+  background: var(--rc6g-clear);
+  color: var(--rc6g-teal);
+  box-shadow: var(--rc6g-elev);
+  white-space: nowrap;
+  font-size: 11px;
+  font-weight: 600;
+}
+.rc6g-action.rc6g-nodeRetry { color: var(--rc6g-amber); border-color: #dc943caa; }
+.rc6g-action:hover { border-color: currentColor; }
+
+.rc6g .rc6g-nodeRetry:focus-visible { outline-offset: 2px; }
+@media (prefers-reduced-motion: no-preference) {
+  .rc6g .rc6g-nodeRetry { transition: background-color 120ms, border-color 120ms; }
+}
+.rc6g .rc6g-nodeRetry:is(:hover, :focus-visible) {
+  background: light-dark(#fff4df, #412e17);
+  border-color: currentColor;
+}

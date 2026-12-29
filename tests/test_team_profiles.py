@@ -199,7 +199,7 @@ class Profiles(unittest.TestCase):
         view = self.store.view()
         self.assertEqual(set(ROLES), set(view["templates"]))
         names = view["people"]
-        self.assertEqual({f"{k}.{tool}" for k in ROLES for tool in ("claude", "agy")}, set(names))
+        self.assertEqual({f"{k}.{tool}" for k in ROLES for tool in ("claude", "agy", "codex")}, set(names))
         self.assertEqual(len(names), len({name.lower() for name in names.values()}))
         self.command("ask", "@team", roles=ROLES, text="progress?")
         for role in ROLES:
@@ -355,7 +355,7 @@ class Profiles(unittest.TestCase):
                 self.assertEqual(b"", git(self.root, "status", "--porcelain").stdout)
 
     def test_single_installed_cli_covers_default_roles_and_rejects_unavailable_member(self):
-        for tool, absent in (("claude", "agy"), ("agy", "claude")):
+        for tool, absent in (("claude", "agy"), ("agy", "claude"), ("codex", "agy")):
             with self.subTest(tool=tool):
                 Host(self.store, SimpleNamespace(bins={tool: "fake", absent: None}))
                 self.assertEqual([tool], self.store.view()["available"])

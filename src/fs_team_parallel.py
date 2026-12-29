@@ -6,13 +6,14 @@ import os
 from pathlib import Path
 import re
 import shutil
+import subprocess
 import tempfile
 import threading
 import time
 import uuid
 
 from fs_team_scope import SENSITIVE, SKIP
-from fs_team_worker import git, head
+from fs_team_worker import git, head, MODEL_TIMEOUT, RETRY_DELAY, transient_failure
 
 TOOLS = ("claude", "codex", "agy")
 LABEL = {"claude": "Claude Code", "codex": "Codex", "agy": "Antigravity"}
@@ -138,19 +139,23 @@ def agent(tool, folder, goal, paths, stop):
         args=[binary,"exec","--ephemeral","--ignore-user-config","--sandbox","workspace-write",
               "--disable","shell_tool","--disable","unified_exec","-"]
     elif tool=="claude":
-        args=[binary,"--session-id",str(uuid.uuid4()),"--model","claude-fable-5-2","--effort","high",
+        args=[binary,"--session-id",str(uuid.uuid4()),
               "--safe-mode","--strict-mcp-config","--permission-mode","acceptEdits",
               "--tools","Read,Edit,Write,Glob,Grep","-p"]
     else:
         args=[binary,"--mode","accept-edits","--sandbox","--disable-slash-commands",
-              "--input-format","stream-json","--output-format","stream-json","--print-timeout","280s","-p",""]
+              "--input-format","stream-json","--output-format","stream-json","--print-timeout",f"{MODEL_TIMEOUT}s","-p",""]
         data=(json.dumps(dict(event="user",message=dict(role="user",content=prompt)))+"\n").encode()
-    code, text=invoke(args,folder,stop,300,env,data)
+    code, text=invoke(args,folder,stop,MODEL_TIMEOUT,env,data)
     if code or tool=="agy" and not re.search(r'"status"\s*:\s*"SUCCESS"',text):
         if re.search("401|unauthorized|not logged|sign in|login required",text,re.I):
             raise ValueError("工具未登录")
         if re.search("quota|rate limit|429",text,re.I):
             raise ValueError("服务商限流")
+        if re.search("403|permission denied|forbidden",text,re.I):
+            raise ValueError("工具权限不足")
+        if re.search("timeout|timed out|overloaded|service unavailable|bad gateway",text,re.I):
+            raise ValueError("服务暂不可用")
         if re.search("network|connection|connect to",text,re.I):
             raise ValueError("网络连接失败")
         raise ValueError("工具执行失败，请检查 CLI 版本和授权")
@@ -195,6 +200,22 @@ def validate(folder, original, assigned):
     return changed
 
 
+def source_digest(folder, paths, archive=None):
+    """Hash the sorted path and bytes of every tracked verification input, including tests."""
+    digest = hashlib.sha256()
+    root = folder.resolve()
+    for name in sorted(paths):
+        path = folder / name
+        if (not NAME.fullmatch(name) or not path.is_file() or path.is_symlink()
+                or not path.resolve().is_relative_to(root) or path.stat().st_size > 64*1024*1024):
+            raise ValueError("文件范围已变化")
+        content = path.read_bytes()
+        digest.update(name.encode() + b"\0" + hashlib.sha256(content).digest())
+        if archive is not None:
+            archive.writestr("project/" + name, content)
+    return digest.hexdigest()
+
+
 def develop(root, spec, stop, update):
     """Each editable checkout has private Git metadata. Persist only validated patches."""
     from fs_team_verify import isolated
@@ -232,13 +253,24 @@ def develop(root, spec, stop, update):
                     return
                 if stop.is_set() or head(root)!=base:
                     raise ValueError("已停止或基线变化")
-                work=tmp/tool
-                # Detached private worktree; agents have no reference to the source repository.
-                private=tmp/(tool+"-base")
-                shutil.copytree(source,private)
-                isolated(private,"worktree","add","--detach",str(work),"HEAD")
-                record(tool,"running",started=time.time())
-                agent(tool,work,spec["goal"],assigned,stop)
+                for attempt in (1, 2):
+                    # Never reuse the failed process's partially edited tree or index.
+                    work=tmp/f"{tool}-{attempt}"
+                    private=tmp/f"{tool}-{attempt}-base"
+                    with git_lock:
+                        shutil.copytree(source,private,ignore=lambda path,names: ["worktrees"] if Path(path)==source/".git" else [])
+                    isolated(private,"worktree","add","--detach",str(work),"HEAD")
+                    record(tool,"running",started=time.time(),attempt=attempt,
+                           message="正在自动重试 · 1/1" if attempt == 2 else "")
+                    try:
+                        agent(tool,work,spec["goal"],assigned,stop)
+                        break
+                    except ValueError as error:
+                        if attempt == 2 or not transient_failure(error):
+                            raise
+                        record(tool,"running",message=f"{error}，{RETRY_DELAY} 秒后自动重试")
+                        if stop.wait(RETRY_DELAY) or head(root)!=base:
+                            raise ValueError("已停止或基线变化")
                 changed=validate(work,before,assigned)
                 # Never trust Git configuration or the index from the worker.
                 clean=tmp/(tool+"-diff")
@@ -250,7 +282,7 @@ def develop(root, spec, stop, update):
                 patch=isolated(clean,"diff","--no-ext-diff","--binary","--",*changed).decode()
                 if not patch or len(patch.encode())>300000:
                     raise ValueError("无有效差异或补丁过大")
-                record(tool,"done",patch,seconds=round(time.monotonic()-start,1),ended=time.time())
+                record(tool,"done",patch,message="",seconds=round(time.monotonic()-start,1),ended=time.time())
             except Exception as exc:
                 reason=str(exc) if type(exc) is ValueError else "工具或工作树异常"
                 record(tool,"stopped" if stop.is_set() else "failed",message=reason,
@@ -277,13 +309,33 @@ def develop(root, spec, stop, update):
         validate(check,before,flat if owners else [n for n in before if Path(n).suffix in SOURCE
                                                  and not TEST.search(n) and Path(n).name not in PROTECTED])
         update(stage="独立复测",patch=patch,sha256=hashlib.sha256(patch.encode()).hexdigest())
+        fingerprint = source_digest(check, before)
         verify_project(check,spec["commands"],stop,update)
+        if source_digest(check, before) != fingerprint:
+            raise ValueError("测试期间源码已变化，请重新验证")
+        update(sourceSha256=fingerprint)
         if stop.is_set() or head(root)!=base:
             raise ValueError("已停止或基线变化，验证失效")
 
 
+def swift_profile(profile):
+    # Foundation stages atomic replacements outside TMPDIR. Allow writes
+    # only to Swift's randomized staging folders, without directory listing.
+    try:
+        system_temp = subprocess.check_output(
+            ["/usr/bin/getconf", "DARWIN_USER_TEMP_DIR"], env={}, text=True, timeout=5
+        ).strip()
+        root = str(Path(system_temp).resolve())
+    except (OSError, subprocess.SubprocessError, RuntimeError, ValueError) as error:
+        raise ValueError("无法定位 Swift 临时目录") from error
+    if not re.fullmatch(r"/private/var/folders/[A-Za-z0-9_-]+/[A-Za-z0-9_-]+/T", root):
+        raise ValueError("Swift 临时目录不在预期的系统路径内")
+    pattern = "^" + root + "/TemporaryItems/NSIRD_swift-(test|driver)_" + "[A-Za-z0-9]" * 6 + "(/[^/]+)?$"
+    return profile + '\n(allow file-write-create file-write-data file-write-mode file-write-unlink (regex #"' + pattern + '"))'
+
+
 def verify_project(check,commands,stop,update):
-    from fs_team_verify import invoke
+    from fs_team_verify import invoke, selected_xcode
     from fs_team_redaction import redact
     import sys
     if sys.platform != "darwin":
@@ -293,20 +345,50 @@ def verify_project(check,commands,stop,update):
         home=str(Path(tmp).resolve())
         cwd=str(check.resolve())
         roots=[cwd,home,"/System","/usr","/opt/homebrew","/private/etc","/dev","/bin","/sbin",
-               "/Library/Developer","/Applications/Xcode.app","/private/var/db/dyld","/private/preboot"]
+               "/Library/Developer","/private/var/db/dyld","/private/preboot"]
+        if any(argv[0] == "swift" for argv in commands):
+            roots.append("/Library/Apple/System/Library/PrivateFrameworks")
+        xcode = selected_xcode() if any(argv[0] in ("swift", "cargo", "go") for argv in commands) else None
+        if xcode:
+            roots.extend([str(xcode), "/Library/Preferences/com.apple.dt.Xcode.plist"])
         profile="""(version 1)(allow default)(deny network*)(deny file-write*)(deny file-read-data)
 (allow file-read-data (literal "/") %s)
 (allow file-write* (literal "/dev/null") (subpath %s) (subpath %s))
 (deny file-write* (subpath %s))"""%(
             " ".join("(subpath "+json.dumps(p)+")" for p in roots),json.dumps(home),json.dumps(cwd),
             json.dumps(cwd+"/.git"))
-        env=dict(HOME=home,TMPDIR=home,LANG="en_US.UTF-8",PATH="/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin",
+        env=dict(HOME=home,TMPDIR=home+"/",LANG="en_US.UTF-8",PATH="/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin",
                  GOCACHE=home+"/cache",GOPATH=home+"/go",GOPROXY="off",GOSUMDB="off",
                  CARGO_HOME=home+"/cargo",npm_config_offline="true")
+        if xcode:
+            developer = xcode / "Contents/Developer"
+            tools = developer / "Toolchains/XcodeDefault.xctoolchain/usr/bin"
+            sdk = developer / "Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk"
+            env.update(DEVELOPER_DIR=str(developer), SDKROOT=str(sdk.resolve()), xcrun_nocache="1",
+                       PATH=str(tools) + ":" + env["PATH"])
         for argv in commands:
             exe=shutil.which(argv[0],path=env["PATH"])
             if not exe:
                 raise ValueError("未安装工具 "+argv[0])
+            command_profile = profile
+            if argv[0] == "swift":
+                command_profile = swift_profile(profile)
+                env.update(CLANG_MODULE_CACHE_PATH=home+"/clang", SWIFTPM_MODULECACHE_OVERRIDE=home+"/modules",
+                           CFFIXED_USER_HOME=home, XDG_CACHE_HOME=home+"/cache")
+                # macOS rejects nested sandbox_apply. Keep the host's outer
+                # sandbox-exec policy for SwiftPM and every child process.
+                # The native backend respects our private scratch directory.
+                argv = [*argv, "--disable-sandbox", "--build-system", "native",
+                        "--scratch-path", home+"/build", "--cache-path", home+"/swift-cache",
+                        "--config-path", home+"/config",
+                        "--security-path", home+"/security"]
+                if xcode:
+                    frameworks = str(developer / "Platforms/MacOSX.platform/Developer/Library/Frameworks")
+                    libs = str(developer / "Platforms/MacOSX.platform/Developer/usr/lib")
+                    argv += ["-Xswiftc", "-I" + libs, "-Xlinker", "-L" + libs,
+                             "-Xlinker", "-rpath", "-Xlinker", libs,
+                             "-Xswiftc", "-F" + frameworks, "-Xlinker", "-F" + frameworks,
+                             "-Xlinker", "-rpath", "-Xlinker", frameworks]
             if argv[0]=="node":
                 # Require the runtime that gates networking too. Do not grant worker,
                 # child process, native addon, filesystem write or network permission.
@@ -315,7 +397,7 @@ def verify_project(check,commands,stop,update):
                     raise ValueError("本地验证需要 Node 26 或更高版本")
                 command=[exe, "--permission","--allow-fs-read="+cwd,*argv[1:]]
             else:
-                command=["/usr/bin/sandbox-exec","-p",profile,exe,*argv[1:]]
+                command=["/usr/bin/sandbox-exec","-p",command_profile,exe,*argv[1:]]
             code,log=invoke(command,check,stop,180,env)
             logs.append(redact(log))
             update(log="\n".join(logs)[-16000:],exitCode=code)
@@ -351,16 +433,20 @@ def bundle(root, record):
             materialize(root,record["base"],work)
         else:
             for name in record["paths"]:
+                if not NAME.fullmatch(name):
+                    raise ValueError("文件范围已变化")
                 dest=work/name
                 dest.parent.mkdir(parents=True,exist_ok=True)
                 dest.write_bytes(git(root,"show",record["base"]+":"+name))
-        isolated(work,"apply","--no-index","-",data=record["patch"].encode())
-        for name in record["paths"]:
-            dest=work/name
-            if not dest.is_file() or dest.is_symlink():
-                raise ValueError("文件范围已变化")
-            archive.write(dest,"project/"+name)
-        evidence={key:record.get(key) for key in ("base","sha256","commands","exitCode","log","lanes","updated")}
+        # Even --no-index can inherit a parent repository's subdirectory prefix and
+        # silently skip the entire patch when TMPDIR is inside a checkout.
+        isolated(work, "init", "-q", "--template=")
+        isolated(work, "apply", "-", data=record["patch"].encode())
+        actual = source_digest(work, record["paths"], archive)
+        # Historical records have only the patch digest. Do not invent proof for them.
+        if "sourceSha256" in record and actual != record["sourceSha256"]:
+            raise ValueError("导出源码与已验证文件不一致，请重新验证")
+        evidence={key:record.get(key) for key in ("base","sha256","sourceSha256","commands","exitCode","log","lanes","updated")}
         if not record.get("native"):
             evidence["commands"]=[["python3","-B","-m","unittest","discover","-v"]]
         archive.writestr("verification.json", json.dumps(evidence,ensure_ascii=False,indent=2))

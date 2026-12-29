@@ -61,7 +61,7 @@ class _Problem(Exception):
         self.message = message
 
 
-def _api(path, *, put=False):
+def _api(path, *, put=False, dispatch=None):
     """The API only receives constructed relative paths and fixed, typed settings."""
     executable = shutil.which("gh")
     if not executable or not os.path.isabs(executable):
@@ -73,13 +73,15 @@ def _api(path, *, put=False):
         "github.com",
         "--include",
         "--method",
-        "PUT" if put else "GET",
+        "POST" if dispatch else "PUT" if put else "GET",
         "--header",
         "Accept: application/vnd.github+json",
         "--header",
         "X-GitHub-Api-Version: 2026-03-10",
         path,
     ]
+    if dispatch:
+        args += ["--raw-field", "ref=" + dispatch]
     if put and path.endswith("/actions/permissions"):
         # Leave allowed_actions, pinning and selected actions untouched.
         args += ["--field", "enabled=true"]
@@ -119,6 +121,8 @@ def _api(path, *, put=False):
     headers, sep, body = result.stdout.replace(b"\r\n", b"\n").partition(b"\n\n")
     status = re.match(rb"HTTP/[\d.]+ (\d{3})\b", headers)
     code = int(status[1]) if status else 0
+    if dispatch and code in (400, 401, 403, 404, 422, 429):
+        raise _Problem(f"GitHub 拒绝触发工作流（HTTP {code}），请核对权限、标签和工作流参数。", "rejected")
     if code == 404 and "/actions/workflows/" in path:
         raise _Problem("未找到所选工作流。请确认它已提交至默认分支，且当前账号有权读取。", "missing")
     if code in (403, 422):

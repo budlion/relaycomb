@@ -26,7 +26,7 @@ class Preview(unittest.TestCase):
     @contextlib.contextmanager
     def launch(self, *args):
         with subprocess.Popen(
-            [sys.executable, "-IB", str(ENTRY), *args], env=self.env,
+            [sys.executable, "-ISB", str(ENTRY), *args], env=self.env,
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, cwd=self.home,
         ) as child:
             try:
@@ -46,13 +46,13 @@ class Preview(unittest.TestCase):
                     raise
                 self.assertEqual(child.returncode, 0)
 
-    def request(self, cmd=None):
+    def request(self, cmd=None, path="/state"):
         conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
         with contextlib.closing(conn):
             if cmd:
                 conn.request("POST", "/command", json.dumps(cmd), self.headers)
             else:
-                conn.request("GET", "/state", headers=self.headers)
+                conn.request("GET", path, headers=self.headers)
             response = conn.getresponse()
             self.assertEqual(response.status, 200)
             return json.loads(response.read())
@@ -93,6 +93,58 @@ class Preview(unittest.TestCase):
             self.assertNotIn("remaining", state)
             self.assertNotIn("freeCalls", state)
 
+    def test_three_provider_cli_barrier_and_rediscovery(self):
+        self.init_project()
+        self.env["PATH"] = str(self.home) + os.pathsep + "/usr/bin:/bin"
+        script = """#!/bin/sh
+set -eu
+read_payload=$(cat)
+test -n "$read_payload"
+name=${0##*/}
+pwd > "$HOME/$name.ready"
+for i in $(seq 1 60); do
+  if [ -f "$HOME/claude.ready" ] && [ -f "$HOME/agy.ready" ] && [ -f "$HOME/codex.ready" ]; then
+    case "$name" in
+      claude) echo '{"type":"result","result":"Claude report"}' ;;
+      agy) echo '{"event":"result","result":{"status":"SUCCESS","response":"Agy report"}}' ;;
+      codex)
+        case "$*" in *"--sandbox read-only"*"--json -"*) ;; *) exit 22;; esac
+        echo '{"type":"thread.started","thread_id":"fixture"}'
+        echo '{"type":"item.completed","item":{"type":"reasoning","text":"never display"}}'
+        echo '{"type":"item.completed","item":{"type":"agent_message","text":"Codex report"}}'
+        echo '{"type":"turn.completed"}'
+        ;;
+    esac
+    exit 0
+  fi
+  sleep 0.05
+done
+exit 21
+"""
+        def install(name):
+            path = self.home / name
+            path.write_text(script)
+            path.chmod(0o700)
+        install("codex")
+        with self.launch(str(self.home), "--execute"):
+            self.assertEqual(["codex"], self.request()["defaults"]["pm"])
+            install("claude")
+            install("agy")
+            self.assertCountEqual(["claude", "agy", "codex"], self.request(dict(op="detectTools"))["available"])
+            plan = self.request(dict(op="intent", text="给产品经理配置 Claude、Codex 和 Antigravity 并行"))
+            self.assertCountEqual(["claude", "agy", "codex"], plan["body"]["tools"])
+            self.request(dict(plan["body"], request="setup"))
+            self.request(dict(op="create", goal="搜索条", flow=1, request="create", auto=True))
+            for _ in range(80):
+                task = self.request()["tasks"][0]
+                if task["choices"].get("pm"):
+                    break
+                time.sleep(.1)
+            self.assertCountEqual(["Claude report", "Agy report", "Codex report"],
+                                  [c["text"] for c in task["choices"].get("pm", [])])
+            self.assertEqual(3, len({p.read_text() for p in self.home.glob("*.ready")}))
+            self.assertNotIn("never display", str(self.request()))
+
     def test_execute_enables_only_an_explicit_project_and_starts_idle(self):
         self.init_project()
         stub = self.home / "claude"
@@ -107,12 +159,41 @@ class Preview(unittest.TestCase):
             self.assertNotIn("remaining", state)
             self.assertNotIn("freeCalls", state)
 
+    def test_enable_after_local_registration_claims_once(self):
+        self.init_project()
+        for name in ("claude", "agy"):
+            stub = self.home / name
+            stub.write_text('#!/bin/sh\necho called >> "$HOME/invoked"\nexit 1\n')
+            stub.chmod(0o700)
+        self.env["PATH"] = str(self.home) + os.pathsep + "/usr/bin:/bin"
+        with self.launch(str(self.home), "0"):
+            self.request(dict(op="create", goal="支持搜索", flow=1, request="first", autoOnEnable=True))
+            self.request(dict(op="create", goal="手动登记", flow=1, request="manual"))
+            self.assertFalse(self.request()["execute"])
+            self.assertEqual(self.request()["pendingCalls"], 1)
+            plan = self.request(path="/call-preview")
+            self.assertEqual(plan["count"], 1)
+            job, = plan["jobs"]
+            self.assertEqual({k: job[k] for k in ("id", "rev", "roles", "title", "tools")},
+                             dict(id="T-1", rev=1, roles="产品经理", title="支持搜索", tools=["claude"]))
+            self.assertFalse(self.request()["runs"])
+        with self.launch(str(self.home), "--execute"):
+            self.assertTrue(self.request()["execute"])
+            for _ in range(80):
+                if (self.home / "invoked").exists():
+                    break
+                time.sleep(.05)
+            self.assertEqual((self.home / "invoked").read_text().splitlines(), ["called"])
+        with self.launch(str(self.home), "0"):
+            self.assertFalse(self.request()["execute"])
+            self.assertEqual(len(self.request()["runs"]), 1)
+
     def test_numeric_grants_cannot_enable_execution_or_fall_back_to_sample(self):
         self.init_project()
         for grant in ("1", "100", "101"):
             with self.subTest(grant=grant):
                 result = subprocess.run(
-                    [sys.executable, "-IB", str(ENTRY), str(self.home), grant],
+                    [sys.executable, "-ISB", str(ENTRY), str(self.home), grant],
                     env=self.env, cwd=self.home, stdin=subprocess.DEVNULL, capture_output=True, timeout=10,
                 )
                 self.assertEqual(b"project", result.stdout.strip())

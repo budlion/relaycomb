@@ -1,5 +1,6 @@
 """Offline contract checks for per-node agents and parallel sibling runs. Synthetic data only."""
 
+from io import BytesIO
 import json
 from pathlib import Path
 import subprocess
@@ -7,6 +8,7 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest.mock import patch
 import uuid
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
@@ -47,6 +49,23 @@ def reply(stage, ctx):
 
 
 class Agents(unittest.TestCase):
+    def test_codex_turn_requires_final_message(self):
+        from fs_team_worker import decode_reply, ToolFailure
+
+        def parse(*events):
+            return decode_reply("codex", "\n".join(json.dumps(e) for e in events).encode(), BytesIO(), 0)
+
+        def message(phase):
+            return {"type": "item.completed", "item": {
+                "type": "agent_message", "phase": phase, "text": phase}}
+
+        note, final = message("commentary"), message("final_answer")
+        done = {"type": "turn.completed"}
+        self.assertEqual(parse(note, final, done), ("final_answer", ""))
+        for invalid in ((note, done), (final,), (final, done, final, done), (final, {"type": "turn.failed"})):
+            with self.assertRaises(ToolFailure):
+                parse(*invalid)
+
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
@@ -108,6 +127,27 @@ class Agents(unittest.TestCase):
         self.assertEqual(["claude", "agy"], [a["seat"], b["seat"]])
         self.assertIsNone(self.store.reserve())
         return a, b
+
+    def test_upgrade_keeps_staff_and_codex_assignment_uses_isolated_seat(self):
+        before = self.store.view()["people"]
+        with self.store.tx():
+            profile = json.loads(self.store.db.execute("SELECT data FROM team_profile").fetchone()[0])
+            profile["people"] = {k: v for k, v in before.items() if not k.endswith(".codex")}
+            self.store.db.execute("UPDATE team_profile SET data=?", (json.dumps(profile),))
+        self.store.db.close()
+        self.store = Store(self.root, self.store.path.parent)
+        self.addCleanup(self.store.db.close)
+        upgraded = self.store.view()["people"]
+        for member, name in profile["people"].items():
+            self.assertEqual(name, upgraded[member])
+        self.assertEqual(len(upgraded), len(set(upgraded.values())))
+        self.assertEqual(upgraded, self.store.view()["people"])
+        self.cmd("agents", step="pm", tools=["claude", "agy", "codex"])
+        self.create()
+        self.send("ask", members=["pm.claude", "pm.codex", "pm.agy"], parallel=True, text="ideas?")
+        runs = [self.claim() for _ in range(3)]
+        self.assertEqual({"claude", "agy", "codex"}, {r["seat"] for r in runs})
+        self.assertIsNone(self.store.reserve())
 
     def test_defaults_persist_snapshot_and_legacy_fallback(self):
         self.assertEqual(["claude"], self.store.view()["defaults"]["pm"])
@@ -343,6 +383,119 @@ class Agents(unittest.TestCase):
         self.send("choose", step="core", run=a["id"])
         self.assertEqual(2, self.t()["rev"])
         self.assertEqual(1, self.t()["done"]["core"]["revision"])
+
+    def test_ordinary_core_three_processes_same_js_snapshot(self):
+        # Each fixture process must observe both other processes before returning.
+        source = self.root / "search.js"
+        source.write_text("export const initial = true")
+        git(self.root, "add", "search.js")
+        git(self.root, "commit", "-m", "JS fixture")
+        self.id = self.cmd("create", title="search", items=["A"], flow=1,
+                           core=["search.js"], ui=["b.html"])
+        self.plan()
+        tools = ["claude", "codex", "agy"]
+        self.send("assign", step="core", tools=tools)
+        transport = fs_team.Transport(timeout=10)
+        for name in tools:
+            binary = self.root.parent / name
+            binary.write_text("#!" + sys.executable + """
+import sys,json,time,pathlib
+me=pathlib.Path(sys.argv[0])
+assert 'export const initial = true' in sys.stdin.read()
+me.with_suffix('.ready').write_text(str(pathlib.Path.cwd()))
+for _ in range(100):
+    if len(list(me.parent.glob('*.ready'))) == 3:
+        break
+    time.sleep(.05)
+else:
+    sys.exit(2)
+body=json.dumps({'files':{'search.js':'export const provider = ' + json.dumps(me.name)},'summary':me.name})
+if me.name=='claude':
+    print(json.dumps({'type':'result','result':body}))
+elif me.name=='codex':
+    print(json.dumps({'type':'item.completed','item':{'type':'agent_message','text':body}}))
+    print(json.dumps({'type':'turn.completed'}))
+else:
+    print(json.dumps({'event':'result','result':{'status':'SUCCESS','response':body}}))
+""")
+            binary.chmod(0o700)
+            transport.bins[name] = str(binary)
+        host = fs_team.Host(self.store, transport)
+        host.start()
+        self.addCleanup(host.close)
+        self.send("run", step="core")
+        host.wake.set()
+        until = time.monotonic() + 12
+        while "core" not in self.task()["choices"] and time.monotonic() < until:
+            time.sleep(.05)
+        choices = self.task()["choices"]["core"]
+        self.assertEqual(tools, [item["text"] for item in choices])
+        self.assertEqual(3, len({p.read_text() for p in self.root.parent.glob("*.ready")}))
+        self.send("choose", step="core", run=choices[1]["id"])
+        self.assertEqual('export const provider = "codex"', self.t()["done"]["core"]["files"]["search.js"])
+        self.assertEqual("export const initial = true", source.read_text())
+
+    def test_restart_uses_original_member_snapshot_and_fences_old_result(self):
+        self.create()
+        self.plan()
+        self.send("assign", step="core", tools=["claude", "codex", "agy"])
+        members = ["core.claude", "core.codex", "core.agy"]
+        self.send("run", step="core", members=members, directive="keep API",
+                  addressed=[self.store.view()["people"][m] for m in members])
+        a, b, c = self.claim(), self.claim(), self.claim()
+        self.ok(a)
+        self.ok(c)
+        self.store.db.close()
+        self.store = Store(self.root, self.store.path.parent)
+        self.addCleanup(self.store.db.close)
+        self.store.recover(execute=True)
+        self.assertIsNone(self.store.reserve())
+        run = next(r for r in self.store.view()["runs"] if r["id"] == b["id"])
+        self.assertTrue(run["canResume"])
+        with self.assertRaises(ValueError):
+            self.send("resumeInterrupted", run=b["id"])
+        with patch("fs_team_store.os.killpg", return_value=None), self.assertRaisesRegex(ValueError, "旧进程"):
+            self.send("resumeInterrupted", run=b["id"], confirmed=True)
+        with patch("fs_team_store.os.killpg", side_effect=ProcessLookupError):
+            self.send("resumeInterrupted", run=b["id"], confirmed=True)
+        self.assertFalse(self.ok(b))
+        with self.assertRaises(ValueError):
+            self.send("resumeInterrupted", run=b["id"], confirmed=True)
+        replacement = self.claim()
+        self.assertNotEqual(replacement["id"], b["id"])
+        self.assertEqual(replacement["input"], b["input"])
+        self.assertIsNone(self.store.reserve())
+        self.ok(replacement)
+        self.assertEqual([a["id"], replacement["id"], c["id"]], [x["id"] for x in self.task()["choices"]["core"]])
+
+    def test_interrupt_rejects_stale_baseline_and_manual_stop(self):
+        self.create()
+        a, b = self.pair("pm")
+        self.send("stop", run=a["id"])
+        self.assertFalse(self.store.interrupt(a["id"]))
+        self.assertTrue(self.store.interrupt(b["id"]))
+        self.store.recover()
+        with self.assertRaises(ValueError):
+            self.send("resumeInterrupted", run=a["id"], confirmed=True)
+        git(self.root, "commit", "--allow-empty", "-m", "moved")
+        with self.assertRaisesRegex(ValueError, "基线"):
+            self.send("resumeInterrupted", run=b["id"], confirmed=True)
+        self.assertIsNone(self.store.reserve())
+
+    def test_resume_carries_answered_peer_checkpoint(self):
+        self.create()
+        self.send("run", step="pm")
+        job = self.claim()
+        self.store.consult(job, "design", "Where?")
+        child = self.claim()
+        self.store.finish(child["id"], "home")
+        self.store.recover()
+        with patch("fs_team_store.os.killpg", side_effect=ProcessLookupError):
+            self.send("resumeInterrupted", run=job["id"], confirmed=True)
+        replacement = self.claim()
+        self.assertEqual({"role":"design","question":"Where?","answer":"home"},
+                         json.loads(replacement["input"])["peer_reply"])
+        self.assertIsNone(self.store.reserve())
 
     def test_scheduler_returns_both_candidates_and_chat_uses_primary(self):
         self.cmd("agents", step="pm", tools=["agy", "claude"])

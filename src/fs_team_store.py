@@ -3,6 +3,7 @@
 import contextlib
 import hashlib
 import json
+import os
 from pathlib import Path
 import re
 import sqlite3
@@ -12,6 +13,7 @@ import uuid
 
 from fs_team_model import dependencies, dry_run, parse_policy, ready, validate_paths
 import fs_team_profiles as prof
+import fs_team_plugins as plugins
 import fs_team_learning as learning
 import fs_team_skills as skills
 from fs_team_scope import plan
@@ -22,7 +24,7 @@ DEVELOPMENT = ("core", "ui")
 ROLES = ("pm", "design", "tech", "core", "ui", "qa")
 MODEL_STEPS = ("pm", "design", "tech", "core", "handoff", "ui")
 REVIEW = ("qa", "review")
-SUPPORTED = tuple(sorted(set(TOOLS.values())))
+SUPPORTED = prof.TOOLS_AVAILABLE
 UNFINISHED = ("failed", "cancelled", "stale")
 
 
@@ -60,10 +62,10 @@ def team(p, valid=prof.GUIDES):
         isinstance(step, str)
         and step in valid
         and isinstance(names, list)
-        and 1 <= len(names) <= 2
+        and 1 <= len(names) <= len(SUPPORTED)
         and all(isinstance(n, str) and n in SUPPORTED for n in names)
         and len(set(names)) == len(names),
-        "每个节点选择 1–2 个不同的可用工具",
+        "每个节点选择 1–3 个不同的可用工具",
     )
     return step, names
 
@@ -134,6 +136,8 @@ def chat_history(t, run):
     members = [m["role"] for m in messages if m["group"] == current["group"]]
     speakers = [m.get("speaker", m["role"]) for m in messages if m["group"] == current["group"]]
     history = []
+    if current.get("peer"):
+        return dict(members=members, speakers=speakers, history=[])
     for m in messages:
         if m == current:
             break
@@ -192,11 +196,16 @@ class Store:
         self.db.row_factory = sqlite3.Row
         self.db.executescript("""
             PRAGMA journal_mode=WAL;
+            CREATE TABLE IF NOT EXISTS private_drafts(project TEXT PRIMARY KEY, version INTEGER, entries TEXT);
             CREATE TABLE IF NOT EXISTS tasks(id TEXT PRIMARY KEY, data TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS policy(version INTEGER PRIMARY KEY, mode TEXT, words TEXT);
             INSERT OR IGNORE INTO policy VALUES(1,'serial','质量通过后设计复核');
             CREATE TABLE IF NOT EXISTS events(seq INTEGER PRIMARY KEY, task TEXT, rev INTEGER,
                 at INTEGER, text TEXT, detail TEXT);
+            CREATE TABLE IF NOT EXISTS flow_log(seq INTEGER PRIMARY KEY, task TEXT NOT NULL, rev INTEGER NOT NULL,
+                event_id TEXT NOT NULL, payload TEXT NOT NULL, UNIQUE(task,event_id));
+            CREATE INDEX IF NOT EXISTS flow_by_task ON flow_log(task,seq);
+            CREATE INDEX IF NOT EXISTS flow_by_revision ON flow_log(task,rev,seq);
             CREATE TABLE IF NOT EXISTS runs(id TEXT PRIMARY KEY, task TEXT, stage TEXT, rev INTEGER,
                 base TEXT, tool TEXT, seat TEXT, status TEXT, pid INTEGER, session TEXT,
                 queued INTEGER, started INTEGER, ended INTEGER, input TEXT, result TEXT);
@@ -204,10 +213,18 @@ class Store:
             CREATE UNIQUE INDEX IF NOT EXISTS seats ON runs(seat)
                 WHERE status IN ('reserved','running','stopping','unknown');
             CREATE TABLE IF NOT EXISTS requests(id TEXT PRIMARY KEY, result TEXT);
+            CREATE TABLE IF NOT EXISTS workflow_plugins(id TEXT PRIMARY KEY, manifest TEXT);
             CREATE TABLE IF NOT EXISTS agents(step TEXT PRIMARY KEY, tools TEXT NOT NULL);
         """)
         with self.db:
             prof.config(self.db)
+            # Import each pre-upgrade snapshot once, preserving the original event
+            # IDs and marking the limits of the older, already shortened data.
+            for row in self.db.execute(
+                "SELECT id,data FROM tasks WHERE NOT EXISTS (SELECT 1 FROM flow_log WHERE task=tasks.id)"
+            ):
+                for event in json.loads(row["data"]).get("flows", []):
+                    self._archive_flow(row["id"], dict(event, legacy=True))
         self.available = set(SUPPORTED)
         self.version = uuid.uuid4().hex
 
@@ -219,13 +236,92 @@ class Store:
                 yield
             self.version = uuid.uuid4().hex
 
+    def private_drafts(self, value=None, *, write=False):
+        # Separate from task events, exports, worker context and remote state.
+        # Do not change the shared task ETag when the operator types.
+        info = self.root.stat()
+        project = f"{info.st_dev}-{info.st_ino}"
+        with self.lock, self.db:
+            row = self.db.execute(
+                "SELECT version,entries FROM private_drafts WHERE project=?", (project,)
+            ).fetchone()
+            version = row["version"] if row else 0
+            if not write:
+                return dict(version=version, entries=json.loads(row["entries"]) if row else [])
+            require(isinstance(value, dict) and value.get("version") == version, "本机草稿已变化")
+            entries = value.get("entries")
+            require(isinstance(entries, list) and len(entries) <= 4096)
+            for item in entries:
+                require(isinstance(item, list) and len(item) == 3 and
+                        all(isinstance(x, str) for x in item) and
+                        item[0] in ("main", "form", "ask", "review", "snooze") and len(item[1]) <= 4096)
+            content = encode(entries)
+            require(len(content.encode()) <= 2 * 1024 * 1024)
+            self.db.execute("INSERT OR REPLACE INTO private_drafts VALUES(?,?,?)", (project, version + 1, content))
+            return dict(version=version + 1)
+
+    def _hold(self, r):
+        # Old / manually stopping runs remain reconcilable, never silently restart them.
+        marker = encode({"interrupted": True}) if r["status"] != "stopping" and r["stage"] != "chat" else None
+        self.db.execute("UPDATE runs SET status='unknown',result=? WHERE id=?", (marker, r["id"]))
+        self.log(self.get(r["task"]), "启动记录待核实，保留席位", r["id"])
+
+    def interrupt(self, key):
+        """Checkpoint a node interrupted by host shutdown, distinct from an explicit stop."""
+        with self.tx():
+            run = self.db.execute("SELECT * FROM runs WHERE id=?", (key,)).fetchone()
+            if not run or run["stage"] == "chat" or run["status"] not in ("reserved", "running"):
+                return False
+            self._hold(run)
+            return True
+
+    def _restart_member(self, t, old):
+        # A third-party CLI may have received an interrupted request. A human must attest
+        # that the previous work has stopped. Also refuse while its process group exists.
+        stage, tool = old["stage"], old["tool"]
+        require(old["status"] == "unknown" and old["result"] == encode({"interrupted": True})
+                and stage != "chat" and stage in allowed(t), "仅可续跑当前节点中断的成员")
+        require(tool in self.available and tool in assigned(t, stage), "请先核对成员和已安装工具")
+        require(old["rev"] == t["rev"] and old["base"] == t["base"] and self.on_baseline(t["base"]),
+                "版本或 Git 基线已变化，请重新核对")
+        if old["pid"] and old["pid"] > 0:
+            try:
+                os.killpg(old["pid"], 0)
+            except ProcessLookupError:
+                pass
+            except OSError:
+                raise ValueError("无法确认旧进程状态，暂不能续跑") from None
+            else:
+                raise ValueError("旧进程组仍在运行，请先核实")
+        ctx = json.loads(old["input"])
+        require(stage not in REVIEW or ctx.get("candidate") == t["candidate"], "复核候选已更新")
+        for msg in t["messages"]:
+            if msg.get("parentRun") != old["id"]:
+                continue
+            require(not any(r["id"] == msg["id"] for r in self.live(t["id"], "chat")),
+                    "请先处理该节点未完成的补问")
+            if msg.get("answer"):
+                ctx["peer_reply"] = dict(role=msg["role"], question=msg["question"], answer=msg["answer"])
+        # Replace this member only. A fresh ID fences late results; preserving the input
+        # retains targeted instructions and any replies even if the role was later edited.
+        new = uuid.uuid4().hex
+        batch = t.get("batch", {}).get(stage)
+        if batch:
+            require(batch.get(tool) == old["id"])
+            batch[tool] = new
+        now = int(time.time())
+        self.db.execute("UPDATE runs SET status='cancelled',ended=? WHERE id=?", (now, old["id"]))
+        self.db.execute("""INSERT INTO runs(id,task,stage,rev,base,tool,seat,status,queued,input)
+                           VALUES(?,?,?,?,?,?,?,'queued',?,?)""",
+                        (new, t["id"], stage, t["rev"], t["base"], tool, old["seat"], now, encode(ctx)))
+        self.log(t, "核实中断，按原输入续跑 · " + stage + " · " + tool, dict(previous=old["id"], run=new))
+
     def recover(self, execute=False):
         with self.tx():
             for r in self.db.execute(
                 "SELECT * FROM runs WHERE status IN ('reserved','running','stopping')"
             ).fetchall():
-                self.db.execute("UPDATE runs SET status='unknown' WHERE id=?", (r["id"],))
-                self.log(self.get(r["task"]), "启动记录待核实，保留席位", r["id"])
+                self._hold(r)
             self.db.execute("UPDATE runs SET status='paused' WHERE status='queued'")
             for row in self.db.execute("SELECT data FROM tasks").fetchall():
                 t = json.loads(row[0])
@@ -286,8 +382,12 @@ class Store:
 
     def defaults(self):
         out = {**{k: [v] for k, v in TOOLS.items()}, **prof.config(self.db)["advisors"]}
-        if len(self.available) == 1:
-            out = {k: sorted(self.available) for k in out}
+        # Fall back only for built-in defaults. Never silently replace an explicit assignment.
+        if self.available:
+            fallback = next(tool for tool in SUPPORTED if tool in self.available)
+            for role in prof.GUIDES:
+                if not set(out[role]) <= self.available:
+                    out[role] = [fallback]
         for r in self.db.execute("SELECT step,tools FROM agents").fetchall():
             if r["step"] in out:
                 out[r["step"]] = json.loads(r["tools"])
@@ -332,15 +432,47 @@ class Store:
             t.get("rework", {}).pop(stage, None)
         t["problems"].pop(stage, None)
 
+    def _archive_flow(self, task, event):
+        self.db.execute(
+            "INSERT INTO flow_log(task,rev,event_id,payload) VALUES(?,?,?,?)",
+            (task, event["rev"], event["id"], encode(event)),
+        )
+
+    def flow_page(self, task, rev=0, before=0):
+        """Newest first. Cursor excludes new arrivals and never crosses projects."""
+        require(task == prof.TEAM or re.fullmatch(r"T-[0-9]+", task))
+        require(0 <= rev < 2**63 and 0 <= before < 2**63)
+        query = "SELECT seq,payload FROM flow_log WHERE task=?"
+        args = [task]
+        if rev:
+            query += " AND rev=?"
+            args.append(rev)
+        if before:
+            query += " AND seq<?"
+            args.append(before)
+        with self.lock:
+            require(self.db.execute("SELECT 1 FROM tasks WHERE id=?", (task,)).fetchone(), "未找到需求")
+            # A long response occupies a page by itself. Never split its Markdown.
+            items, size, cursor = [], 0, None
+            for row in self.db.execute(query + " ORDER BY seq DESC LIMIT 21", args):
+                if len(items) == 20 or (items and size + len(row["payload"]) > 128_000):
+                    return dict(task=task, rev=rev, items=items, before=cursor)
+                items.append(json.loads(row["payload"]))
+                size += len(row["payload"])
+                cursor = row["seq"]
+            return dict(task=task, rev=rev, items=items, before=None)
+
     def flow(self, t, src, dest, label, text, member=None):
         if not text:
             return
         event = dict(id=uuid.uuid4().hex, rev=t["rev"], at=int(time.time()), label=label,
-                     text=" ".join(text.split())[:180], member=member, to=dest)
+                     text=text.strip()[:600] + ("…" if len(text.strip()) > 600 else ""), member=member, to=dest)
         event["from"] = src
+        # Store full content in the same transaction as the bounded UI preview.
+        self._archive_flow(t["id"], dict(event, text=text))
         t["flows"] = (t.get("flows", []) + [event])[-60:]
 
-    def queue(self, t, stage, role=None, question=None, tool=None, directive=None):
+    def queue(self, t, stage, role=None, question=None, tool=None, directive=None, peer=None):
         ctx = snapshot(t, stage, role, question)
         if stage == "chat":
             # Freeze the role's progress at send time, even if the reply lands in a later revision.
@@ -364,7 +496,9 @@ class Store:
             ctx["task_instruction"] = directive
             self.flow(t, "lead", stage, "派发", directive, member)
         if stage == "chat":
-            self.flow(t, "lead", role, "代问", question, member)
+            self.flow(t, peer or "lead", role, "补问" if peer else "代问", question, member)
+            if peer:
+                ctx["asking_role"] = peer
         else:
             parents = dependencies(t["mode"]).get(ctx.get("before", stage), [])
             sources = [k for k in parents if k in ctx["materials"]]
@@ -396,6 +530,35 @@ class Store:
         )
         return run
 
+    def consult(self, run, target, question):
+        """The coordinator routes a bounded question through the normal chat seat."""
+        with self.tx():
+            t = self.get(run["task"])
+            stage = run["stage"]
+            require(self.current_call(t, run) and stage != target
+                    and (target in TOOLS or any(x["id"] == target for x in t.get("extra", []))))
+            tool = assigned(t, target)[0]
+            require(tool in self.available)
+            member = target + "." + tool
+            child = self.queue(t, "chat", target, clean(question, 360), tool, peer=stage)
+            t["messages"].append(dict(id=child, group=child, meeting=True, parallel=False,
+                peer=stage, parentRun=run["id"], role=target, member=member, rev=t["rev"],
+                speaker=prof.config(self.db)["people"][member], question=question))
+            self.log(t, "节点补问 · " + stage + " → " + target, child)
+            return child
+
+    def current_call(self, t, run):
+        return (run["rev"] == t["rev"] and run["base"] == t["base"]
+                and run["stage"] in allowed(t) and self.on_baseline(run["base"])
+                and self.db.execute("SELECT status FROM runs WHERE id=?", (run["id"],)).fetchone()[0] == "running")
+
+    def continue_call(self, run, child, pid):
+        with self.tx():
+            t = self.get(run["task"])
+            require(self.current_call(t, run))
+            self.db.execute("UPDATE runs SET pid=? WHERE id=?", (pid, run["id"]))
+            self.log(t, ("已补充上下文 · " if child else "自动重试 · ") + run["stage"], child)
+
     def schedule(self, t):
         if not t["auto"]:
             return
@@ -413,8 +576,8 @@ class Store:
 
     def create(self, p):
         preset = p.get("developmentTemplate", "default")
-        if preset not in ("default", "godot"):
-            raise ValueError("无效的开发模板")
+        plugin = None if preset == "default" else plugins.resolve(self.db, preset, p.get("templateDigest"))
+        godot = bool(plugin and plugin["scope"] == "godot")
         policy = self.policy()
         require(p.get("flow") == policy["version"])
         n = self.db.execute("SELECT COUNT(*) FROM tasks WHERE id!=?", (prof.TEAM,)).fetchone()[0] + 1
@@ -426,7 +589,7 @@ class Store:
             require(isinstance(p.get("picks", {}), dict))
             if p.get("picks") and any(p["picks"].values()):
                 require(p.get("base") == base, "项目提交已变化，请重新选择文件")
-            paths = plan(self.root, base, "T-" + str(n), goal, p.get("picks"), godot=preset == "godot")
+            paths = plan(self.root, base, "T-" + str(n), goal, p.get("picks"), godot=godot)
             p = dict(p, title=goal.splitlines()[0][:60], items=p.get("items") or [goal[:300]])
         require(
             all(
@@ -467,13 +630,13 @@ class Store:
         )
         if p.get("autoOnEnable") is True:
             t["resumeAuto"] = True
-        if preset == "godot":
-            prof.apply_godot(self.db, t)
-        platform = skills.infer_platform(t["goal"]) if preset == "default" else None
+        platform = None if godot else skills.infer_platform(t["goal"])
         if platform:
             for node, chosen in (("ui", platform), ("design", skills.PLATFORM[platform])):
                 if t["templates"][node] == prof.template(node):
                     t["templates"][node]["skill"] = chosen
+        if plugin:
+            plugins.apply(t, plugin)
         self.schedule(t)
         self.log(t, "超级节点已登记需求", dict(items=t["items"], base=base, flow=t["flow"]))
         return t["id"]
@@ -495,6 +658,10 @@ class Store:
             if prior:
                 return json.loads(prior[0])
             require(execute or not p.get("auto"), "请在本机明确开启执行")
+            if execute and op in ("agents", "assign", "addRole") and p.get("tools"):
+                require(isinstance(p["tools"], list) and all(
+                    isinstance(tool, str) and tool in self.available for tool in p["tools"]
+                ), "请先安装所选工具并重新检测")
             if op == "learn":
                 role, src = clean(p.get("role"), 50), clean(p.get("source"), 40)
                 scope = self.get(src) if src != prof.TEAM else prof.config(self.db)
@@ -631,8 +798,8 @@ class Store:
             group = uuid.uuid4().hex
             independent = p.get("parallel") is True
             if independent:
-                require(len(members) == 2 and len({m.split(".")[0] for m in members}) == 1,
-                        "并行征询需要同一节点的两名不同成员")
+                require(2 <= len(members) <= len(SUPPORTED) and len({m.split(".")[0] for m in members}) == 1,
+                        "并行征询需要同一节点的两至三名不同成员")
             addressed = {m.split(".")[0] for m in members}
             if len(addressed) == 1:
                 learning.observe(self.db, next(iter(addressed)), re.sub(r"^[@＠][\w-]+\s*", "", question), key)
@@ -831,12 +998,16 @@ class Store:
             done["release"]["handoff"] = prof.handoff(t)
             self.flow(t, "release", "lead", "决定已记录", done["release"]["text"])
             self.log(t, "记录用户决定，未触发发布", done["release"])
-        elif op in ("stop", "reconcile", "resume"):
+        elif op in ("stop", "reconcile", "resume", "resumeInterrupted"):
             r = self.db.execute(
                 "SELECT * FROM runs WHERE id=? AND task=?", (clean(p.get("run"), 40), key)
             ).fetchone()
             require(r)
             state = r["status"]
+            if op == "resumeInterrupted":
+                require(execute and p.get("confirmed") is True, "请开启调用并确认旧进程已结束")
+                self._restart_member(t, r)
+                return
             if op == "reconcile":
                 require(state == "unknown" and p.get("confirmed") is True)
                 state = "cancelled"
@@ -979,9 +1150,14 @@ class Store:
             if state == "returned":
                 if stage == "chat":
                     msg = next(m for m in t["messages"] if m["id"] == run)
-                    self.flow(t, msg["role"], "lead", "回复", result["text"], msg.get("member"))
+                    self.flow(t, msg["role"], msg.get("peer", "lead"), "答复" if msg.get("peer") else "回复",
+                              result["text"], msg.get("member"))
                 else:
                     self.flow(t, stage, "lead", "候选返回" if member else "已返回", result["text"], stage + "." + r["tool"])
+            elif stage == "chat":
+                msg = next(m for m in t["messages"] if m["id"] == run)
+                if msg.get("peer"):
+                    self.flow(t, msg["role"], msg["peer"], "补问中断", error or "已停止", msg["member"])
             elif stage != "chat" and state in ("failed", "cancelled") and r["rev"] == t["rev"]:
                 self.flow(t, stage, "lead", "失败" if state == "failed" else "已停止",
                           t["problems"].get(stage) or "本次执行已停止", stage + "." + r["tool"])
@@ -1002,6 +1178,63 @@ class Store:
             )
             return state
 
+    def call_plan(self, enabled, tasks=None):
+        """Read-only preview of work affected by restarting this local project."""
+        with self.lock:
+            rows = self.db.execute(
+                "SELECT id,task,stage,status,started,rev,base,tool FROM runs WHERE ended IS NULL ORDER BY rowid"
+            ).fetchall()
+            by_task = {}
+            for row in rows:
+                by_task.setdefault(row["task"], []).append(row)
+            jobs = []
+            baseline = None
+            if tasks is None:
+                tasks = (json.loads(row[0]) for row in self.db.execute("SELECT data FROM tasks ORDER BY rowid"))
+            for t in tasks:
+                runs = by_task.get(t["id"], [])
+                affected = []
+                if enabled:
+                    affected = [r for r in runs if r["status"] in ("queued", "running", "reserved", "stopping")]
+                    steps = [r["stage"] for r in affected]
+                else:
+                    if not t.get("resumeAuto") or "release" in t["done"] or any(r["status"] == "unknown" for r in runs):
+                        continue
+                    if baseline is None:
+                        try:
+                            baseline = head(self.root)
+                        except (ValueError, OSError, TimeoutError):
+                            baseline = ""
+                    if t["base"] != baseline:
+                        continue
+                    steps = []
+                    for step in allowed(t):
+                        if not automatic(step) or step in t["problems"]:
+                            continue
+                        prior = [r for r in runs if r["stage"] == step]
+                        if prior:
+                            paused = [r for r in prior if r["status"] == "paused" and r["started"] is None
+                                      and r["rev"] == t["rev"] and r["base"] == baseline
+                                      and r["tool"] in self.available]
+                            if not paused:
+                                continue
+                            affected.extend(paused)
+                        elif step in t.get("batch", {}) or not set(assigned(t, step)) <= self.available:
+                            continue
+                        steps.append(step)
+                if steps:
+                    names = {k: v[0] for k, v in prof.GUIDES.items()}
+                    names.update({x["id"]: x["title"] for x in t.get("extra", [])})
+                    # Paused jobs retain their original seats, even if assignments changed.
+                    members = [(r["stage"], r["tool"]) for r in affected]
+                    reserved = {step for step, _ in members}
+                    members.extend((step, tool) for step in steps if step not in reserved for tool in assigned(t, step))
+                    roles = "、".join(dict.fromkeys(names.get(k, "团队讨论") for k in steps))
+                    jobs.append(dict(id=t["id"], rev=t["rev"], title=t.get("title", "团队讨论")[:96],
+                                     roles=roles, tools=sorted({tool for _, tool in members}),
+                                     version=fingerprint([t["base"], t["seq"], members, [r["id"] for r in affected]])))
+            return dict(count=len(jobs), jobs=jobs)
+
     def summary(self):
         """Only counts cross project windows. Cache until the next transaction."""
         with self.lock:
@@ -1009,25 +1242,30 @@ class Store:
                 counts = dict(self.db.execute(
                     "SELECT status,COUNT(*) FROM runs WHERE ended IS NULL GROUP BY status"
                 ).fetchall())
-                total = waiting = 0
+                total = waiting = publishing = 0
                 busy = {r[0] for r in self.db.execute(
                     "SELECT DISTINCT task FROM runs WHERE ended IS NULL AND stage!='chat'"
                 )}
                 for row in self.db.execute("SELECT id,data FROM tasks WHERE id!=?", (prof.TEAM,)):
                     total += 1
                     task = json.loads(row["data"])
-                    if ("release" not in task["done"] and
+                    receipt = task["done"].get("release", {}).get("receipt", {})
+                    if receipt.get("state") in ("failed", "unknown", "unverified"):
+                        waiting += 1
+                    elif receipt.get("state") in ("waiting", "checking"):
+                        publishing += 1
+                    elif ("release" not in task["done"] and
                             (row["id"] not in busy or task["problems"] or task.get("choices"))):
                         waiting += 1
                 self._counts = dict(
                     total=total, waiting=waiting, queued=counts.get("queued", 0),
-                    running=sum(counts.get(k, 0) for k in ("running", "reserved", "stopping")),
+                    running=publishing + sum(counts.get(k, 0) for k in ("running", "reserved", "stopping")),
                     paused=counts.get("paused", 0) + counts.get("unknown", 0),
                 )
                 self._count_version = self.version
             return dict(self._counts)
 
-    def view(self):
+    def view(self, *, local_files=False):
         with self.lock:
             tasks = []
             settings = prof.config(self.db)
@@ -1051,7 +1289,10 @@ class Store:
                 }
                 for key in DEVELOPMENT:
                     if key in t["done"]:
-                        t["done"][key].pop("files", None)
+                        files = t["done"][key].pop("files", None)
+                        if local_files and files:
+                            # Only accepted text snapshots. Never resolve paths against the checkout.
+                            t["done"][key]["attachments"] = files
                 t["events"] = []
                 for e in self.db.execute(
                     "SELECT * FROM events WHERE task=? ORDER BY seq DESC LIMIT 100", (t["id"],)
@@ -1062,6 +1303,9 @@ class Store:
                         evidence = info.get("evidence", info)
                         event["note"] = evidence.get("text") or "\n".join(info.get("items", []))
                         event["reviewer"] = evidence.get("reviewer")
+                        event["candidate"] = evidence.get("candidate") or info.get("handoff", {}).get("candidate")
+                        if info.get("done"):
+                            event["hasDocuments"] = True
                         archived = info.get("done", {}).get("integrate")
                         if archived:
                             event["archived"] = archived["text"]
@@ -1070,8 +1314,10 @@ class Store:
             runs = [
                 dict(r)
                 for r in self.db.execute("""SELECT id,task,rev,stage,tool,seat,status,queued,
-                started,ended,session,pid FROM runs WHERE ended IS NULL OR id IN
-                (SELECT id FROM runs ORDER BY rowid DESC LIMIT 150) ORDER BY rowid DESC""")
+                started,ended,session,pid,(status='unknown' AND result IS ?) AS canResume
+                FROM runs WHERE ended IS NULL OR id IN
+                (SELECT id FROM runs ORDER BY rowid DESC LIMIT 150) ORDER BY rowid DESC""",
+                (encode({"interrupted": True}),))
             ]
             return dict(
                 project=self.root.name,
@@ -1088,6 +1334,18 @@ class Store:
                 runs=runs,
                 version=self.version,
             )
+
+    def archived_documents(self, seq):
+        with self.lock:
+            row = self.db.execute("SELECT task,rev,detail FROM events WHERE seq=?", (seq,)).fetchone()
+            require(row)
+            info = json.loads(row["detail"])
+            require(isinstance(info, dict))
+            done = info.get("done", {})
+            require(done)
+            return dict(task=row["task"], rev=row["rev"],
+                        documents={k: v["text"] for k,v in done.items() if v.get("text") and k != "approve"},
+                        patch=done.get("integrate", {}).get("patch"))
 
     def archived_patch(self, seq):
         with self.lock:

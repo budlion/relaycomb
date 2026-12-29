@@ -1,3 +1,4 @@
+import { deliveryPreview, renderFlow } from './delivery.js';
 const SVG_NS = 'http://www.w3.org/2000/svg';
 const CANVAS_W = 760;
 
@@ -30,6 +31,7 @@ const STAGES = [
 const TOOLS = new Map([
   ['claude', 'Claude Code'],
   ['agy', 'Antigravity'],
+  ['codex', 'Codex'],
 ]);
 
 // The dependency map, its labels and the roster use one coordinate system.
@@ -270,9 +272,9 @@ function roundedRoute(points) {
   return d + ' L' + path.at(-1).join(' ');
 }
 
-const URGENT_RE = /需核对|待核实|需返工|返工|失败|驳回|阻断|阻塞|异常|冲突|待你|待确认|待签收|等回执|待决定/;
+const URGENT_RE = /待核对|需核对|待核实|需返工|返工|失败|驳回|阻断|阻塞|异常|冲突|待你|待确认|待签收|等回执|待决定/;
 const ACTIVE_RE =
-  /进行中|开发中|执行中|处理中|评审中|复核中|验收中|测试中|运行中|监听中|工作中|已就绪|可集成/;
+  /构建中|发布中|回执重连中|等待发布回执|等待外部执行|进行中|开发中|执行中|处理中|评审中|复核中|验收中|测试中|运行中|监听中|工作中|已就绪|可集成/;
 const DONE_RE =
   /已通过|已批准|已完成|已交付|已确认|已签收|已发布|已合并|已集成|已定义|已归档|方案|Codex|通过|完成/;
 const LATER_RE =
@@ -476,8 +478,7 @@ function attachPan(port) {
   let activePointer = null;
   let startX = 0;
   let startY = 0;
-  let startLeft = 0;
-  let startTop = 0;
+  let origin;
 
   port.addEventListener('pointerdown', (event) => {
     if (event.pointerType !== 'mouse' || event.button !== 0) return;
@@ -490,8 +491,7 @@ function attachPan(port) {
     activePointer = event.pointerId;
     startX = event.clientX;
     startY = event.clientY;
-    startLeft = port.scrollLeft;
-    startTop = port.scrollTop;
+    origin = graphOffset(port);
     port.classList.add('rc6g-panning');
     if (typeof port.setPointerCapture === 'function') {
       port.setPointerCapture(event.pointerId);
@@ -500,8 +500,11 @@ function attachPan(port) {
 
   port.addEventListener('pointermove', (event) => {
     if (event.pointerId !== activePointer) return;
-    port.scrollLeft = startLeft - (event.clientX - startX);
-    port.scrollTop = startTop - (event.clientY - startY);
+    // A compact layout can change the scroll origin during a gesture.
+    positionGraph(port, {
+      x: origin.x - (event.clientX - startX),
+      y: origin.y - (event.clientY - startY),
+    });
   });
 
   const endPan = (event) => {
@@ -676,6 +679,7 @@ function roster(doc, canvas, stage, tools, st, onMember, onSelect) {
   if (!tools.length) return;
   const strip = el(doc, 'div', 'rc6g-roster');
   strip.setAttribute('role', 'group');
+  if (tools.length === 3) strip.classList.add('rc6g-trio');
   if (stage.id === 'impact' || stage.id === 'art') strip.classList.add('rc6g-advisors');
   strip.setAttribute('aria-label', stage.title + '成员');
   locate(strip, { x: stage.x, y: stage.y + { slot: 40, master: 77, hex: 70 }[stage.kind] });
@@ -734,7 +738,10 @@ export function drawGraph(host, states, selected, impacted, select, onMember) {
   const names = new Map(stages.map((stage) => [stage.id, stage.title]));
   const flows = messages(host, st, names);
   const prevPort = host.querySelector('.rc6g-port');
-  const offset = prevPort && flows.sameScope ? graphOffset(prevPort) : undefined;
+  // Keep the pointer-capturing element connected while live status changes.
+  // Switching tasks replaces the viewport and ends its gesture.
+  const reuse = prevPort && flows.sameScope;
+  const offset = reuse ? graphOffset(prevPort) : undefined;
   if (prevPort) portResize.unobserve(prevPort);
   const activeEl = doc.activeElement;
   const prevFocusKey =
@@ -748,16 +755,20 @@ export function drawGraph(host, states, selected, impacted, select, onMember) {
     tones[stage.id] = classifyStatus(labels[stage.id]);
   }
 
-  const root = el(doc, 'div', `rc6g rc6g-mode-${mode}`);
+  const root = reuse ? prevPort.parentElement : doc.createElement('div');
+  root.className = `rc6g rc6g-mode-${mode}`;
   root.setAttribute('role', 'region');
   root.setAttribute(
     'aria-label',
     mode === 'serial' ? '团队协作流程图（先质量后设计）' : '团队协作流程图（设计与质量并行）',
   );
 
-  const port = el(doc, 'div', 'rc6g-port');
-  port.setAttribute('tabindex', '-1');
-  attachPan(port);
+  const port = reuse ? prevPort : el(doc, 'div', 'rc6g-port');
+  if (!reuse) {
+    port.setAttribute('tabindex', '-1');
+    attachPan(port);
+    root.appendChild(port);
+  }
 
   const canvas = el(doc, 'div', 'rc6g-canvas');
   canvas.style.height = height + 'px';
@@ -834,6 +845,23 @@ export function drawGraph(host, states, selected, impacted, select, onMember) {
       prevPort && prevPort.querySelector('[data-stage="' + stage.id + '"]')?.dataset.status !== statusText;
     function markProgress(button) {
       button.dataset.status = statusText;
+      const info = st.nodeActions?.[stage.id];
+      const live = info?.started || ['执行中','并行中','构建中','自动化测试中','发布中'].includes(statusText);
+      if (live) {
+        button.classList.add('rc6g-running');
+        if (info?.started) button.dataset.since = String(info.started);
+      }
+      if (info?.retry) {
+        const slot = stage.kind === 'slot';
+        const chip = el(doc, 'button', 'rc6g-action rc6g-nodeRetry', '重试');
+        chip.type = 'button';
+        chip.dataset.act = 'nodeRetry:' + stage.id;
+        chip.dataset.focusKey = chip.dataset.act;
+        chip.title = stage.title + ' · 重试失败的任务';
+        chip.setAttribute('aria-label', chip.title);
+        locate(chip, { x:stage.x + (slot ? (compact ? 40 : 63) : 34), y:stage.y - (slot ? 29 : 39) });
+        canvas.appendChild(chip);
+      }
       if (changed) button.classList.add('rc6g-updated');
     }
     const tone = tones[stage.id];
@@ -923,7 +951,7 @@ export function drawGraph(host, states, selected, impacted, select, onMember) {
     btn.appendChild(el(doc, 'b', 'rc6g-node-title', stage.title));
     btn.appendChild(el(doc, 'small', 'rc6g-node-status', statusText));
 
-    if (isUrgent && !isMaster) {
+    if (isUrgent && !isMaster && !st.nodeActions?.[stage.id]?.retry) {
       const bang = el(doc, 'span', 'rc6g-bang', '!');
       bang.setAttribute('aria-hidden', 'true');
       btn.appendChild(bang);
@@ -936,16 +964,31 @@ export function drawGraph(host, states, selected, impacted, select, onMember) {
     roster(doc, canvas, stage, tools, st, onMember, onSelect);
   }
 
+  for (const node of canvas.querySelectorAll('.rc6g-running[data-since]')) {
+    const time = el(doc, 'time', 'rc6g-elapsed');
+    time.dataset.start = node.dataset.since;
+    node.querySelector('.rc6g-node-status,.rc6g-slot-status').append(time);
+  }
   // The primary roles come before the optional dependency details in Tab order.
   canvas.appendChild(tagFrag);
   const space = el(doc, 'div', 'rc6g-space');
   space.appendChild(canvas);
-  port.appendChild(space);
-  root.appendChild(port);
+  port.replaceChildren(space);
+  while (port.nextSibling) port.nextSibling.remove();
   root.appendChild(makeLegend(doc, mode, port, hostId, compact));
   flows.activity(root, tones, selectedStage);
 
-  host.replaceChildren(root);
+  if (!reuse) host.replaceChildren(root);
+  const running = root.querySelectorAll('.rc6g-running');
+  if (running.length) {
+    const observer = new IntersectionObserver(entries => {
+      for (const entry of entries) entry.target.classList.toggle('offscreen', !entry.isIntersecting);
+    });
+    running.forEach(node => observer.observe(node));
+    const inbox = inboxes.get(host);
+    const dispose = inbox.dispose;
+    inbox.dispose = () => { observer.disconnect(); dispose(); };
+  }
 
   positionGraph(port, offset);
   portResize.observe(port);
@@ -979,6 +1022,8 @@ function messages(host, st, names) {
   const queue = sameScope ? previous.queue : [];
   const current = { scope: st.flowScope, seen, queue };
   const resume = sameScope && previous.open;
+  // Capture only the flag. Retaining previous in activity() chains every detached canvas.
+  const resumeBar = sameScope && !!previous.bar?.open;
   previous?.dispose?.();
   inboxes.set(host, current);
   for (const item of Array.isArray(st.flows) ? st.flows : []) {
@@ -1011,24 +1056,33 @@ function messages(host, st, names) {
     const items = (st.flows || []).filter(f => f && names.has(f.from) && names.has(f.to) && f.text);
     const bar = el(doc, 'details', 'rc6g-activity');
     const toggle = el(doc, 'summary');
-    const count = Object.keys(tones).filter(k => /执行中|进行中|运行中|处理中|开发中|评审中|复核中|测试中|验收中/.test(st[k])).length;
+    const count = Object.keys(tones).filter(k => /构建中|发布中|执行中|进行中|运行中|处理中|开发中|评审中|复核中|测试中|验收中/.test(st[k])).length;
     const urgent = Object.values(tones).filter(t => t === 'urgent').length;
     const label = [count && count + ' 运行中', urgent && urgent + ' 待处理'].filter(Boolean).join(' · ');
     const state = el(doc, 'b', urgent ? 'attention' : '', label || '动态');
     summary = el(doc, 'span');
     summary.setAttribute('role', 'status');
-    const describe = f => names.get(f.from) + ' → ' + names.get(f.to) + '　' + (f.label || '') + ' · ' + f.text;
+    const describe = f => names.get(f.from) + ' → ' + names.get(f.to) + '　' + (f.label || '') + ' · ' + deliveryPreview(f.text);
     latest = items.length ? describe(items.at(-1)) : [names.get(selected), st[selected]].filter(Boolean).join(' · ') || '等待任务';
     summary.textContent = latest;
     toggle.append(state, summary, makeStrokeIcon(doc, 'next', 13));
+    if (items.length && host.closest('.shell')) {
+      const link = el(doc, 'button', 'rc6g-jump', '查看交接');
+      link.type = 'button';
+      link.dataset.desk = 'handoff:' + items.at(-1).id;
+      link.addEventListener('click', event => event.preventDefault());
+      toggle.insertBefore(link, toggle.lastChild);
+    }
     const list = el(doc, 'ol');
     for (const f of items.slice(-60).reverse()) {
       const row = el(doc, 'li');
-      row.append(el(doc,'small','',[f.time,names.get(f.from)+' → '+names.get(f.to),f.label].filter(Boolean).join('　')),el(doc,'div','',f.text));
+      const copy = el(doc, 'div');
+      renderFlow(copy, f.text);
+      row.append(el(doc,'small','',[f.time,names.get(f.from)+' → '+names.get(f.to),f.label].filter(Boolean).join('　')), copy);
       list.appendChild(row);
     }
     if (!items.length) list.appendChild(el(doc,'li','',latest));
-    bar.open = sameScope && !!previous.bar?.open;
+    bar.open = resumeBar;
     current.bar = bar;
     bar.append(toggle,list);
     container.appendChild(bar);
@@ -1066,10 +1120,10 @@ function messages(host, st, names) {
       el(doc, 'b', '', names.get(item.to)),
       el(doc, 'time', '', item.time || ''),
     );
-    if (kind !== 'auto') summary.textContent = names.get(item.from)+' → '+names.get(item.to)+'　'+item.text;
+    if (kind !== 'auto') summary.textContent = names.get(item.from)+' → '+names.get(item.to)+'　'+deliveryPreview(item.text);
     const content = el(doc, 'p');
     if (item.label) content.append(el(doc, 'b', '', item.label + ' · '));
-    content.append(el(doc, 'span', '', item.text));
+    content.append(el(doc, 'span', '', deliveryPreview(item.text)));
     bubble.replaceChildren(line, content);
     bubble.setAttribute('aria-hidden', 'false');
     button.setAttribute('aria-describedby', bubble.id);
@@ -1095,7 +1149,13 @@ function messages(host, st, names) {
     cleanup = new AbortController();
     const options = { signal: cleanup.signal };
     port.addEventListener('scroll', move, options);
-    window.addEventListener('resize', move, options);
+    // Never display stale coordinates while a split or window resize reflows the graph.
+    const resizeMessage = () => {
+      bubble.classList.remove('rc6g-visible');
+      bubble.setAttribute('aria-hidden', 'true');
+      move();
+    };
+    window.addEventListener('resize', resizeMessage, options);
     const resize = new ResizeObserver(move);
     resize.observe(port);
     cleanup.signal.addEventListener('abort', () => resize.disconnect(), { once: true });
@@ -1235,8 +1295,9 @@ function positionMessage(port, bubble, anchors) {
   const horizontal = anchor ? anchor.width / 2 + 9 : 8;
   // Never trade a covered control for a shorter distance. Search beside the
   // anchor, then along free edges. Dense maps keep the text in the status row.
-  if (width+12>bounds.width || height+6>floor || port.closest('.workbench.inspecting')) return false;
-  const avoid = [...port.querySelectorAll('[data-stage], [data-member], .rc6g-tag')]
+  // Very narrow ports leave less than one node beside the bubble. Keep the status row only.
+  if (bounds.width < 360 || width+12>bounds.width || height+6>floor || port.closest('.workbench.inspecting')) return false;
+  const avoid = [...port.querySelectorAll('[data-stage], [data-member], .rc6g-tag, .rc6g-action')]
     .map(node => node.getBoundingClientRect())
     .filter(r => r.right>bounds.left && r.left<bounds.right && r.bottom>bounds.top && r.top<bounds.bottom);
   const choices = [[x-width/2,y+vertical],[x-width/2,y-height-vertical],

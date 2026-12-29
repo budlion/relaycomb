@@ -1,10 +1,14 @@
+import {approvalHint} from './review-insights.js';
+import { releasePanel, releaseAction, releaseLabel } from './release.js';
+import { draftMap, loadDrafts, flushDrafts, hasJournal } from './drafts.js';
 import { createWorkspace } from './workspace.js';
 import { createDirectory } from './directory.js';
 import { createSetup } from './setup.js';
 import { createAsk } from './ask.js';
+import { workflowPlugins } from './plugins.js';
 import { createCommand, describePlan } from './command.js';
 import { createLearning } from './learning.js';
-import { bindDelivery, deliveryPreview } from './delivery.js';
+import { bindDelivery, deliveryPreview, renderFlow } from './delivery.js';
 import { brief } from './brief.js';
 import { drawGraph, graphOffset, highlightContacts, positionGraph } from './graph.js';
 const svg = (id, size = 20, cls = '') =>
@@ -165,7 +169,7 @@ const completed = {
   integrate: '已集成',
   qa: '已通过',
   review: '已通过',
-  release: '已记录',
+  release: '决定已记录',
 };
 const upstream = {
   pm: ['lead'],
@@ -193,7 +197,9 @@ let data,
   timer,
   changed = 0,
   lastScreen = '';
-const drafts = new Map();
+const drafts = draftMap('form');
+window.relayCombFlushDrafts = async () => !busy && !modal.open && await flushDrafts();
+window.relayCombHasFormDrafts = () => modal.open || [...drafts.values()].some(Boolean);
 const views = new Map();
 const remember = () => {
   const port = $('#canvas .rc6g-port');
@@ -214,7 +220,8 @@ let edgeSelection = null,
 new ResizeObserver(([entry]) => {
   const width = entry.contentRect.width;
   if (!width || !data || tab !== 'graph' || !$('#canvas .rc6g-port')) return;
-  if (!!$('#canvas .rc6g-compact') !== width < 680) render();
+  // A width change must not replace the focused disclosure between keydown and keyup.
+  if (!!$('#canvas .rc6g-compact') !== (width < 680)) render({ resizeOnly: true });
 }).observe($('#canvas'));
 const task = () => data.tasks.find((t) => t.id === id);
 const modeName = (m) => (m === 'parallel' ? '并行复核' : '质量通过后设计复核');
@@ -253,7 +260,7 @@ const stepNow = (t) =>
     ? 'change'
     : t.ready.find((k) => human[k]) || t.ready.find((k) => t.problems[k]) || t.ready[0] || 'release';
 
-const tools = { claude: 'Claude Code', agy: 'Antigravity' };
+const tools = { claude: 'Claude Code', agy: 'Antigravity', codex: 'Codex' };
 const kinds = { git: 'Git CI/CD', local: '本地打包', custom: '自定义交接' };
 const members = (t, k) => (t?.agents || data.defaults)[k] || [];
 const peopleFor = (t, k) => members(t, k).map((tool) => k + '.' + tool);
@@ -366,9 +373,17 @@ function openLibrary() {
           }
         }
       : null,
+    titles[k],
   );
 }
+const openPlugins = workflowPlugins({ api, refresh, openBox, modal, esc, ic, flash, getData: () => data });
+// CSS follows both settings. Use the same policy for imperative animation.
+const reduced = () => document.documentElement.classList.contains('quiet') ||
+  matchMedia('(prefers-reduced-motion: reduce)').matches;
 const { openCommand, syncCommand, importSuggestion } = createCommand({
+  reduced,
+  openPlugins,
+  openTemplate,
   ...extras,
   submit,
   focus,
@@ -396,6 +411,8 @@ const { openCommand, syncCommand, importSuggestion } = createCommand({
   },
 });
 const quickAsk = createAsk({
+  onOpen: () => desk.closeOverview(),
+  reduced,
   root: $('#team-ask'),
   modal, ic, esc, openBox, localOwner, importSuggestion,
   context: () => {
@@ -517,8 +534,8 @@ function nodeSettings(t, k, context) {
     badge(t ? t.id + ' · r' + t.rev : '团队设置', 'dim') +
     '</div>' +
     (canWork() ? ctl('chat:' + k, '联系' + titles[k], 'chat', 'text') : '') +
-    (members(t, k).length === 2 && canWork()
-      ? ctl('consult:' + k, '分别征询两位成员', 'group', 'text')
+    (members(t, k).length > 1 && canWork()
+      ? ctl('consult:' + k, members(t, k).length === 2 ? '分别征询两位成员' : '分别征询三位成员', 'group', 'text')
       : '') +
     (canEdit(t, k) ? ctl('setup:' + k, locked(t, k) ? '修改默认成员' : '配置成员', 'group', 'text') : '') +
     (canEdit(t, k)
@@ -542,9 +559,14 @@ function nodeSettings(t, k, context) {
   );
 }
 
+function outputLink(k) {
+  const count = desk.documents(k).length;
+  return count ? ctl('outputs:' + k, '查看交付物 · ' + count, '', 'text') : '';
+}
+
 function delivery(t, k) {
   const record = t?.done[k];
-  if (!record) return '';
+  if (!record) return outputLink(k);
   const prior = record.revision && record.revision !== t.rev ? '沿用 r' + record.revision : '';
   const label = '交付记录' + (prior ? ' · ' + prior : '');
   const excerpt = deliveryPreview(record.text);
@@ -564,7 +586,7 @@ function delivery(t, k) {
     '</span>' +
     '<span class="full-label">交付记录</span><span class="fold">' +
     ic('next', 13) +
-    '</span></summary><div class="details"></div></details>'
+    '</span></summary>' + outputLink(k) + '<div class="details"></div></details>'
   );
 }
 
@@ -573,7 +595,7 @@ function nodeSummary(t, k, inline) {
   const manual = !providers[k];
   const people = peopleFor(t, k);
   const label =
-    (manual ? '协作顾问' : '执行成员') + (people.length > 1 ? (manual ? ' · 两人' : ' · 并行') : '');
+    (manual ? '协作顾问' : '执行成员') + (people.length > 1 ? (manual ? ' · ' + people.length + ' 人' : ' · 并行') : '');
   return (
     '<div class="node-overview" role="group" aria-label="' +
     label +
@@ -590,9 +612,11 @@ function nodeSummary(t, k, inline) {
         (canWork() ? ctl('meet', '召集讨论', 'chat', 'text') : '') +
         '</div>'
       : '') +
-    (k === 'release'
+    (k === 'release' && !t?.done.release?.receipt
       ? note(
-          (spec.target ? spec.target + ' · ' : '') + '两项复核通过后，确认并导出发布交接单。分发需单独授权。',
+          (spec.target ? spec.target + ' · ' : '') +
+          (t?.done.release ? '决定已记录，尚未执行分发。'
+            : '两项复核通过后，确认并导出发布交接单。分发需单独授权。'),
         )
       : '') +
     (manual && k !== 'lead' && t?.ready.includes(k)
@@ -625,7 +649,7 @@ function options(list, selectedValue) {
     )
     .join('');
 }
-function toolPicker(current) {
+function toolPicker(current, role = '') {
   return (
     '<div class="pickers">' +
     Object.keys(tools)
@@ -637,8 +661,9 @@ function toolPicker(current) {
           (current.includes(key) ? 'checked' : '') +
           '>' +
           svg(key, 22) +
-          tools[key] +
-          (!data.available.includes(key) ? ' · 未安装' : '') +
+          '<span>' + tools[key] +
+          (role ? '<small>' + esc(who(role + '.' + key)) + '</small>' : '') +
+          '<small data-found="' + key + '">' + (!data.available.includes(key) ? '未安装' : '') + '</small></span>' +
           '</label>',
       )
       .join('') +
@@ -648,7 +673,16 @@ function toolPicker(current) {
 function pickedTools() {
   const choices = Array.from(modal.querySelectorAll('[name=agents]:checked'), (x) => x.value);
   if (!choices.length) throw Error('请选择至少一个工具。');
+  const missing = choices.filter(key => !data.available.includes(key));
+  if (data.execute && missing.length)
+    throw Error(missing.map(key => tools[key]).join('、') + ' 未安装，请更换成员或重新检测工具。');
   return choices;
+}
+async function openTemplate(k) {
+  const current = task();
+  if (!canEdit(current, k) || !specOf(current, k)) throw Error('这个节点需要在项目主机上配置。');
+  const workflows = k === 'release' ? (await api({ op: 'workflows' })).workflows : [];
+  if (current?.id === task()?.id && !modal.open && canEdit(task(), k)) configure(task(), k, true, workflows);
 }
 function configure(t, k, isTemplate, workflows = [], suggested) {
   const scope = () => (data.remote ? t : modal.querySelector('[name=scope]')?.value === 'current' ? t : null);
@@ -673,6 +707,7 @@ function configure(t, k, isTemplate, workflows = [], suggested) {
   };
   openBox(
     titles[k] + (isTemplate ? '模板' : '成员'),
+    '<small>' + esc(data.project + ' · ' + titles[k]) + '</small>' +
     scopeOption(t, k) + '<div class="config-form"></div>',
     '保存',
     save,
@@ -682,12 +717,32 @@ function configure(t, k, isTemplate, workflows = [], suggested) {
       box = modal.querySelector('.config-form');
     if (!isTemplate) {
       box.innerHTML =
-        toolPicker(members(scope(), k)) +
+        '<small>' + (scope() ? '从本需求下次调用生效' : '仅在新建需求时生效') + '</small>' +
+        toolPicker(members(scope(), k), k) +
+        (data.preview === 'project' && !data.remote
+          ? '<div><button type="button" class="ctrl text" data-probe>重新检测工具</button><small role="status">登录状态在执行时验证</small></div>'
+          : '') +
         note(
           providers[k]
-            ? '同时选择两位后，分别占用一次调用。两人完成后由你选择结果。'
+            ? '可选 1–3 位成员。多人并行时每人调用一次，完成后由你选用结果。'
             : '审批与发布由你确认。可选择多位成员提供独立意见。',
         );
+      const probe = box.querySelector('[data-probe]');
+      if (probe) probe.onclick = async () => {
+        const status = probe.nextElementSibling;
+        probe.disabled = true;
+        try {
+          const { available } = await api({ op: 'detectTools' });
+          data.available = available;
+          for (const el of box.querySelectorAll('[data-found]'))
+            el.textContent = available.includes(el.dataset.found) ? '' : '未安装';
+          status.textContent = '检测到 ' + available.length + ' 个工具 · 登录状态在执行时验证';
+        } catch (error) {
+          status.textContent = error.message;
+        } finally {
+          probe.disabled = false;
+        }
+      };
       return;
     }
     const release = k === 'release';
@@ -709,6 +764,7 @@ function configure(t, k, isTemplate, workflows = [], suggested) {
             s.target,
           ) +
           '</select></label>' +
+          '<div class="workflow-example"><button type="button" data-act="workflowExample">下载构建、测试与发布工作流</button></div>' +
           '<label class="target">交接目标（可选）<input name="target" maxlength="160" value="' +
           esc(s.kind === 'git' ? '' : s.target) +
           '"></label>'
@@ -717,7 +773,7 @@ function configure(t, k, isTemplate, workflows = [], suggested) {
       field('instructions', '职责与交付要求', s.instructions) +
       note(
         release
-          ? '从当前提交中选择工作流。模板仅生成交接内容，不会发起推送或运行脚本。'
+          ? '选择已提交的工作流。发布前需确认仓库和标签。示例使用项目内的 scripts/release-build.sh 和 scripts/release-test.sh。'
           : '在节点执行或代问时使用。模板不会改变工具权限。',
       );
     bindSkillPicker(box);
@@ -726,7 +782,7 @@ function configure(t, k, isTemplate, workflows = [], suggested) {
     if (release) {
       function update() {
         const kind = input('kind').value;
-        box.querySelector('.workflow').hidden = kind !== 'git';
+        box.querySelector('.workflow').hidden = box.querySelector('.workflow-example').hidden = kind !== 'git';
         box.querySelector('.target').hidden = kind === 'git';
       }
       input('kind').onchange = () => {
@@ -878,6 +934,7 @@ function state(t, k) {
   if (k === 'lead') return '统筹中';
   if ((k === 'impact' || k === 'art') && !t.draft) return '待命';
   if (k === 'change') return '评审变更';
+  if (k === 'release' && t.done.release) return releaseLabel(t);
   if (t.done[k]) return completed[k] || '已交付';
   const list = active(t).filter((r) => r.stage === k);
   const run = list.find((r) => r.status === 'running') || list[0];
@@ -893,11 +950,11 @@ function explain(t) {
   if (busy.length)
     return [...new Set(busy.map((r) => titles[r.stage] + ' · ' + state(t, r.stage)))].join(' / ');
   const ready = t.ready;
-  if (!ready.length) return '决定已记录';
+  if (!ready.length) return releaseLabel(t);
   return ready.map((k) => titles[k] + ' · ' + state(t, k)).join('  /  ');
 }
 function seats() {
-  return ['claude', 'agy', 'chat', 'change']
+  return ['claude', 'agy', 'codex', 'chat', 'change']
     .map((k) => {
       const run = data.runs.find(
         (r) => r.seat === k && ['reserved', 'running', 'unknown', 'stopping'].includes(r.status),
@@ -905,6 +962,7 @@ function seats() {
       return row(
         {
           agy: 'Antigravity',
+          codex: 'Codex',
           claude: 'Claude Code',
           chat: '讨论席位',
           change: '变更核对',
@@ -955,13 +1013,72 @@ function ticketState(t) {
     const live = runs.some((r) => r.status === 'running');
     return status(titles[k] + ' · ' + state(t, k), live ? 'wave' : 'queue', live ? 'live' : 'quiet');
   }
-  if (!ready.length) return status('决定已记录', 'check');
+  if (!ready.length) {
+    const receipt = t.done.release?.receipt;
+    if (['failed', 'unknown', 'unverified'].includes(receipt?.state)) return status(releaseLabel(t),'warn','wait');
+    if (['waiting', 'checking'].includes(receipt?.state)) return status(releaseLabel(t),'wave','live');
+    return status(releaseLabel(t), 'check');
+  }
   if (ready.length > 1) return status(ready.length + ' 个阶段可领取', 'flow');
   const k = ready[0];
   return status(titles[k] + ' · ' + state(t, k), 'play');
 }
 
 const taskProgress = (t) => '已完成 ' + progressOf(t) + ' 步';
+
+// Native home reads only this compact, ephemeral projection. Never copy the
+// transcript, input drafts, failure body or underlying files into the queue.
+function pendingTicket(t) {
+  const paused = active(t).find(r => r.stage !== 'chat' && ['unknown', 'paused'].includes(r.status));
+  const problem = t.ready.find(k => t.problems[k]);
+  const choice = t.ready.find(k => t.choices?.[k]?.length);
+  const decision = t.ready.find(k => human[k]);
+  const needsReceipt = ['failed','unknown','unverified'].includes(t.done.release?.receipt?.state);
+  if (!needsReceipt && !t.draft && !paused && !problem && !choice && !decision &&
+    (t.done.release || !t.ready.length || active(t).some(r => r.stage !== 'chat'))) return null;
+  const stage = t.draft ? 'change' : paused?.stage || problem || choice || decision || stepNow(t);
+  const reason = t.draft ? '修订待处理' : paused ? statuses[paused.status] :
+    problem ? '执行失败，需核对' : choice ? '待选择方案' : decision ? human[decision] : state(t, stage);
+  const responsible = human[stage] && !problem && !paused && !choice || stage === 'change'
+    ? '你' : peopleFor(t, stage).map(who).filter(Boolean).join('、') || '未分配';
+  return { id: t.id, rev: t.rev, stage, title: t.title.slice(0, 96),
+    owner: responsible.slice(0, 64), reason: (titles[stage] || stage) + ' · ' + reason };
+}
+
+window.relayCombPending = () => {
+  if (!data) return null;
+  const item = data.tasks.find(t => ticketState(t).tone === 'wait') || data.tasks.find(pendingTicket);
+  return item ? pendingTicket(item) : null;
+};
+window.relayCombShowPending = (expected) => {
+  if (!data || modal.open || busy) return;
+  const t = expected && data.tasks.find(x => x.id === expected.id);
+  const item = t ? pendingTicket(t) : window.relayCombPending();
+  // Never jump to another task if the row changed while the user clicked.
+  if (!item || (expected && (item.id !== expected.id || item.rev !== expected.rev || item.stage !== expected.stage))) {
+    $('#top [data-act=tasks]')?.click();
+    return;
+  }
+  if (item.id !== id) switchTask(item.id);
+  focus(item.stage);
+};
+
+function switchTask(k) {
+  desk.dismiss();
+  remember();
+  const saved = views.get(k);
+  lastScreen = '';
+  id = k;
+  selected = saved?.selected || '';
+  person = saved?.person || '';
+  edgeSelection = saved?.edgeSelection || null;
+  tab = saved?.tab || 'graph';
+  if (selected?.startsWith('role_') && !specOf(task(), selected)) selected = 'lead';
+  if (selected === 'change' && !task()?.draft) selected = '';
+  modal.close();
+  render();
+  if (saved?.offset && tab === 'graph') positionGraph($('#canvas .rc6g-port'), saved.offset);
+}
 
 function tickets(picker = false) {
   return (
@@ -1067,7 +1184,7 @@ function railFooter(open = false) {
   const check = data.writable
     ? railTool('initialize', setupLabel, setupAttention ? 'warn' : 'inspect', setupAttention)
     : '';
-  return `<div class="railfoot"><details class="resource" ${open ? 'open' : ''}><summary>执行席位 ${count}/4</summary>${seats()}</details>
+  return `<div class="railfoot"><details class="resource" ${open ? 'open' : ''}><summary>执行席位 ${count}/5</summary>${seats()}</details>
  <div class="rail-tools">${check}${railTool('library', '角色库', 'memory')}</div></div>`;
 }
 
@@ -1093,7 +1210,7 @@ function chrome(t) {
         : data.execute
           ? '调用已开启'
           : '调用已关闭';
-  $('#top').innerHTML =
+  if (!document.body.classList.contains('modern')) $('#top').innerHTML =
     `<div class="toolbar"><div class="title">${tiny('tasks', '选择需求', 'menu')}<div><h1>${esc(t?.title || '团队工作台')}</h1><small>${t ? taskProgress(t) : project}</small></div></div>
  <div class="switch">${[
    ['graph', '协作图', 'flow'],
@@ -1106,6 +1223,7 @@ function chrome(t) {
   syncCommand();
   quickAsk.sync();
   desk.sync(t,access);
+  updateExchanges(t);
 }
 function conditions(t) {
   return group(
@@ -1138,7 +1256,8 @@ function execution(t, k, inline = new Map()) {
   if (data.execute && unavailable.length)
     return note('主机缺少 ' + unavailable.map((t) => tools[t]).join('、') + '，请安装或更换成员。', 'amber');
   const problem = t.problems[k];
-  const legacy = problem === '输出格式、文件范围或签收不符' && ['pm', 'tech', 'design', 'art'].includes(k);
+  const legacy = problem?.startsWith('工具未完成，请检查本机登录、服务状态或超时设置 · ') ||
+    (problem === '输出格式、文件范围或签收不符' && ['pm', 'tech', 'design', 'art'].includes(k));
   // A disabled retry and a separate activation banner repeat the same instruction.
   if (disabledRetry(t, k)) {
     return note(legacy ? '旧版未记录原因。开启调用后可重试。' : '开启调用后可重试。' + problem, 'amber retry-hint');
@@ -1166,11 +1285,13 @@ function runInfo(r) {
 }
 function runLine(r) {
   const can = canWork() && pending(r) && (!data.remote || r.status !== 'unknown') && r.status !== 'stopping';
-  const control = r.status === 'paused' ? ctl('resume:' + r.id, '继续', '', '', !data.execute) : '';
+  const control = r.status === 'paused' ? ctl('resume:' + r.id, '继续', '', '', !data.execute) :
+    r.status === 'unknown' && r.canResume && localOwner() && data.execute
+      ? ctl('resumeInterrupted:' + r.id, '核实并续跑') : '';
   const op = r.status === 'unknown' ? ctl('reconcile:' + r.id, '核实') : ctl('stop:' + r.id, '停止');
   return row(
     (who(r.stage + '.' + r.tool) || titles[r.stage]) + ' · ' + statuses[r.status],
-    (r.tool === 'agy' ? 'Antigravity' : 'Claude Code') +
+    (tools[r.tool] || '未识别工具') +
       '\n' +
       runInfo(r) +
       (r.status === 'unknown' ? ' · ' + (r.pid ? '此前 PID ' + r.pid : '未记录进程号') : ''),
@@ -1199,8 +1320,11 @@ function inspect(t, k) {
   if (!specOf(t, k)) return '';
   let context = '';
   const inline = inlineCalls(t, k);
-  let body = nodeSummary(t, k, inline) + (t && k !== 'lead' ? execution(t, k, inline) : '');
-  const recent = (t || data.discussion).messages.filter((m) => m.role === k).slice(-2);
+  const exchanges = peerMessages(t, k);
+  let body = nodeSummary(t, k, inline) +
+    (exchanges.length ? ctl('peers:' + k, '节点沟通 · ' + exchanges.length, '', 'text') : '') +
+    (t && k !== 'lead' ? execution(t, k, inline) : '');
+  const recent = (t || data.discussion).messages.filter((m) => !m.peer && m.role === k).slice(-2);
   if (recent.length)
     context += detail(
       '最近代问 · ' + recent.length,
@@ -1259,7 +1383,7 @@ function inspect(t, k) {
   }
   if (k === 'approve') {
     const review =
-      documentDetail('产品定义', t.done.pm?.text || '待交付') + documentDetail('设计稿', t.done.design?.text || '待交付');
+      documentDetail('产品定义', t.done.pm?.text || '待交付') + documentDetail('设计稿', t.done.design?.text || '待交付', needsAction);
     if (needsAction) body += review;
     else context += review;
   }
@@ -1288,8 +1412,7 @@ function inspect(t, k) {
     if (k === 'integrate') body += main('integrate', '组装候选补丁', 'nodes');
     if (k === 'release')
       body +=
-        note('两项复核已记录。此处只保存决定，不执行分发。') +
-        main('decision', '记录我的决定', 'checkCircle');
+        main('decision', '审核发布决定', 'checkCircle');
   }
   if (t.candidate && ['integrate', 'qa', 'review', 'release'].includes(k)) {
     body +=
@@ -1303,7 +1426,7 @@ function inspect(t, k) {
     }
   }
   if (t.opinions[k]) body += documentDetail('工具意见 · 仍需人工核实', t.opinions[k], true);
-  if (k === 'release' && t.done.release?.handoff) body += ctl('handoff', '导出发布交接单', 'down', 'tinted');
+  if (k === 'release' && t.done.release?.handoff) body += releasePanel(t, {note,ctl,owner:localOwner() && data.preview === 'project'});
   if (localOwner() && ['qa', 'review'].includes(k) && t.ready.includes(k)) {
     body += ctl('pass:' + k, '登记人工复核通过', 'checkCircle') + ctl('reject:' + k, '退回开发');
   }
@@ -1334,9 +1457,74 @@ function inspect(t, k) {
   }
   return nodeSettings(t, k, context) + body;
 }
+function flowLogLink(t) {
+  return localOwner() && t.flows?.length ? ctl('flowLog:' + t.id, '完整协作历史', 'memory', 'text') : '';
+}
+
+// Keep the full journal out of the polling render and out of remote sessions.
+// A modal owns just the displayed page. Old responses never target a new view.
+function showFlowLog(key) {
+  const item = key === data.discussion.id ? data.discussion : task();
+  if (!localOwner() || item?.id !== key) return;
+  openBox('协作历史 · ' + (item.title || '项目讨论'),
+    '<div class="wrap"><select aria-label="修订版本"></select><small role="status"></small></div>' +
+    '<div data-journal></div><div class="wrap" data-pages></div>');
+  const journal = modal.querySelector('[data-journal]');
+  const pages = modal.querySelector('[data-pages]');
+  const status = modal.querySelector('[role=status]');
+  const select = modal.querySelector('select');
+  select.add(new Option('所有版本', '0'));
+  for (let r = item.rev; r >= 1; r--) select.add(new Option('r' + r, String(r)));
+  if (item === data.discussion) select.hidden = true;
+  let serial = 0;
+  function button(label, callback) {
+    const el = document.createElement('button');
+    el.type = 'button';
+    el.className = 'ctrl';
+    el.textContent = label;
+    el.onclick = callback;
+    pages.append(el);
+  }
+  async function load(cursors) {
+    const request = ++serial;
+    const rev = Number(select.value);
+    const valid = () => request === serial && modal.open && journal.isConnected && localOwner();
+    status.textContent = '正在读取…';
+    journal.replaceChildren();
+    pages.replaceChildren();
+    try {
+      const page = await api(null, true, '/flow-log/' + key + '/' + rev + '/' + cursors.at(-1));
+      if (!valid() || page.task !== key || page.rev !== rev) return;
+      status.textContent = page.items.length ? '第 ' + cursors.length + ' 页 · 本页 ' + page.items.length + ' 条' : '该版本暂无协作记录';
+      for (const f of page.items) {
+        const entry = document.createElement('details');
+        const summary = document.createElement('summary');
+        summary.textContent = [when(f.at), 'r' + f.rev, (titles[f.from] || f.from) + ' → ' + (titles[f.to] || f.to),
+          f.label, who(f.member) || f.member, f.legacy ? '旧版快照，可能不完整' : ''].filter(Boolean).join(' · ');
+        entry.className = 'handoff-entry';
+        const body = document.createElement('div');
+        body.className = 'details flow-content';
+        entry.append(summary, body);
+        bindDelivery(entry, f.text);
+        journal.append(entry);
+      }
+      if (cursors.length > 1) button('上一页', () => load(cursors.slice(0,-1)));
+      if (page.before) button('下一页', () => load([...cursors,page.before]));
+      button('回到最新', () => load([0]));
+      modal.querySelector('.sheet-body').scrollTop = 0;
+      if (document.activeElement === document.body) (journal.querySelector('summary') || pages.firstChild).focus();
+    } catch {
+      if (!valid()) return;
+      status.textContent = '历史读取失败，请检查主机连接。';
+      button('重试', () => load(cursors));
+    }
+  }
+  select.onchange = () => load([0]);
+  load([0]);
+}
 function history(t) {
   const project = () =>
-    heading('项目讨论') +
+    heading('项目讨论') + flowLogLink(data.discussion) +
     group(
       ...data.discussion.messages
         .slice()
@@ -1347,30 +1535,22 @@ function history(t) {
   if (!t) return project();
   return (
     heading('项目记忆', t.id + ' · r' + t.rev + ' · ' + t.base.slice(0, 10)) +
+    flowLogLink(t) + '<h3>关键决定</h3><ol class="journal">' +
+    t.events.filter(e => e.hasDocuments || e.note || /批准|复核|退回|搁置|决定|发布|工作流|选用/.test(e.text))
+      .map(
+        (e) =>
+          `<li><small>${when(e.at)} · r${e.rev}</small>${esc(e.text)}${e.note ? detail(e.reviewer || '依据', e.note) : ''}${e.rev === t.rev && /批准方案/.test(e.text) ? ctl('outputs:pm', '需求说明', 'page') + ctl('outputs:design', '设计交付', 'page') : ''}${e.rev === t.rev && e.candidate === t.candidate && t.candidate ? ctl('download','核准补丁','down') : ''}${e.hasDocuments && !data.remote ? ctl('oldDocs:' + e.seq, '查看当时的交付物', 'page') : ''}${e.archived && !data.remote ? ctl('archive:' + e.seq, '下载已退回的 ' + e.archived, 'down') : ''}</li>`,
+      )
+      .join('') +
+    '</ol>' +
     conditions(t) +
     (t.flows?.length
-      ? detail(
-          '近期交接 · ' + t.flows.length,
-          [...t.flows]
-            .reverse()
-            .map(
-              (f) =>
-                when(f.at) +
-                ' · r' +
-                f.rev +
-                ' · ' +
-                titles[f.from] +
-                ' → ' +
-                titles[f.to] +
-                ' · ' +
-                f.label +
-                ' ' +
-                who(f.member) +
-                '\n' +
-                f.text,
-            )
-            .join('\n\n'),
-        )
+      ? '<details><summary>近期交接 · ' + t.flows.length + '</summary><div class="details">' +
+        [...t.flows].reverse().map(f =>
+          '<section class="handoff-entry" tabindex="-1" data-flow="' + esc(f.id) + '"><small>' + esc([when(f.at), 'r' + f.rev, titles[f.from] + ' → ' + titles[f.to],
+            f.label, who(f.member)].filter(Boolean).join(' · ')) +
+          '</small><div class="flow-content">' + esc(f.text) + '</div></section>'
+        ).join('') + '</div></details>'
       : '') +
     '<h3>代问和讨论</h3>' +
     (t.messages.length
@@ -1397,16 +1577,11 @@ function history(t) {
             ),
         )
       : note('暂无消息')) +
-    '<h3>调用记录</h3>' +
-    group(...data.runs.filter((r) => r.task === id).map(runLine)) +
-    '<h3>关键决定</h3><ol class="journal">' +
-    t.events
-      .map(
-        (e) =>
-          `<li><small>${when(e.at)} · r${e.rev}</small>${esc(e.text)}${e.note ? detail(e.reviewer || '记录', e.note) : ''}${e.archived && !data.remote ? ctl('archive:' + e.seq, '下载已退回的 ' + e.archived, 'down') : ''}</li>`,
-      )
-      .join('') +
-    '</ol>' +
+    '<details><summary>全部事件 · ' + t.events.length + '</summary><ol class="journal">' +
+    t.events.map(e => '<li><small>' + when(e.at) + ' · r' + e.rev + '</small>' + esc(e.text) + '</li>').join('') +
+    '</ol></details>' +
+    '<details><summary>调用记录</summary>' +
+    group(...data.runs.filter((r) => r.task === id).map(runLine)) + '</details>' +
     (data.discussion.messages.length ? project() : '')
   );
 }
@@ -1425,7 +1600,7 @@ function recipe() {
           ),
         )
       : '') +
-    heading('让超级节点编排复核', '当前默认 v' + data.policy.version + ' · ' + modeName(data.policy.mode)) +
+    heading('新需求的复核顺序', '已有需求保持原顺序 · v' + data.policy.version + ' · ' + modeName(data.policy.mode)) +
     (localOwner()
       ? '<label>流程要求<textarea id="rule" maxlength="240">' +
         esc(drafts.get('rule') ?? '设计和质量并行复核') +
@@ -1433,7 +1608,6 @@ function recipe() {
         '<div class="wrap">' +
         ctl('sample:parallel', '并行复核') +
         ctl('sample:serial', '串行复核') +
-        ctl('sample:deny', '试试越权') +
         '</div>' +
         main('trial', '核对并试跑', 'play')
       : '') +
@@ -1536,11 +1710,33 @@ function restoreView(view) {
   if (selected && peopleFor(t, selected).includes(view.person)) person = view.person;
 }
 
-function render() {
+function peerMessages(t, step) {
+  return (t?.messages || []).filter(m => m.peer && m.rev === t.rev && [m.role, m.peer].includes(step));
+}
+function exchangeBody(t, step) {
+  return peerMessages(t, step).slice().reverse().map(m => {
+    const status = statuses[data.runs.find(r => r.id === m.id)?.status] || '未收到答复';
+    return documentDetail(titles[m.peer] + ' → ' + titles[m.role] + ' · 补问', m.question, true) +
+      documentDetail('@' + m.speaker + ' → ' + titles[m.peer] + ' · ' + (m.answer ? '答复' : status),
+        m.answer || status, true);
+  }).join('');
+}
+function updateExchanges(t) {
+  const step = modal.dataset.peer;
+  if (!step || !modal.open || !modal.querySelector('.peer-thread')) return;
+  if (modal.dataset.scope !== JSON.stringify([t?.id,t?.rev])) return modal.close();
+  const thread = modal.querySelector('.peer-thread');
+  const body = exchangeBody(t, step);
+  if (body === thread.lastBody) return;
+  thread.lastBody = body;
+  thread.innerHTML = body;
+  thread.querySelectorAll('.review-document').forEach(mountDocument);
+}
+function render({ resizeOnly = false } = {}) {
   const t = task();
   const k = selected || (t ? stepNow(t) : 'lead');
   if (person && !peopleFor(t, k).includes(person)) person = '';
-  chrome(t);
+  if (!resizeOnly) chrome(t);
   const doc = $('#document'),
     graph = $('#canvas');
   doc.hidden = tab === 'graph';
@@ -1548,6 +1744,7 @@ function render() {
   $('#maptop').hidden = graph.hidden;
   if (graph.hidden) {
     doc.innerHTML = '<div class="doc">' + (tab === 'history' ? history(t) : recipe()) + '</div>';
+    doc.querySelectorAll('.flow-content').forEach(node => renderFlow(node, node.textContent));
   } else {
     const canChange = t?.done.tech && !t.candidate && localOwner();
     $('#maptop').innerHTML =
@@ -1575,6 +1772,18 @@ function render() {
     const running = new Set((t ? active(t) : [])
       .filter((r) => r.status === 'running')
       .map((r) => r.stage + '.' + r.tool));
+    states.nodeActions = {};
+    if (t) for (const step of Object.keys(states.assignments)) {
+      const live = active(t).filter(r => r.stage === step);
+      const started = live.find(r => r.status === 'running')?.started;
+      const failed = t.problems[step] && !live.length && t.ready.includes(step) && providers[step];
+      const batch = t.batch?.[step];
+      const retry = failed && canWork() && data.execute && !t.opinions[step] &&
+        (batch ? Object.keys(batch).some(tool => data.available.includes(tool) &&
+          !(t.choices?.[step] || []).some(c => c.tool === tool)) :
+          members(t, step).every(tool => data.available.includes(tool)));
+      if (started || retry) states.nodeActions[step] = { started, retry: !!retry };
+    }
     states.flows = ((t || data.discussion).flows || [])
       .filter((f) => f.rev === (t?.rev || 1))
       .map((f) => ({
@@ -1590,6 +1799,7 @@ function render() {
     const key = JSON.stringify([id, states, k, affected, graph.clientWidth < 680]);
     if (graphKey !== key) {
       drawGraph(graph, states, k, affected, focus, (key) => focus(key.split('.')[0], null, key));
+      desk.tick();
       showContacts();
       graphKey = key;
     }
@@ -1603,12 +1813,13 @@ function render() {
         port.scrollTo({
           top: port.scrollTop + a.top + a.height / 2 - b.top - b.height / 2,
           left: port.scrollLeft + a.left + a.width / 2 - b.left - b.width / 2,
-          behavior: first || matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth',
+          behavior: first || reduced() ? 'instant' : 'smooth',
         });
     }
     lastStep = k;
     lastScreen = id;
   }
+  if (resizeOnly) return;
   const lens = $('#lens');
   const same = lens.dataset.node === id + '|' + k + '|' + tab;
   const scroll = same ? lens.scrollTop : 0;
@@ -1639,19 +1850,20 @@ function render() {
         note('调整复核顺序只影响新需求。') +
         group(...data.tasks.map((a) => row(a.id + ' · ' + a.title, modeName(a.mode), badge('v' + a.flow))))
       : inspect(t, k) +
-        (t && !data.execute && !disabledRetry(t, k)
+        (t && k !== 'release' && !data.execute && !disabledRetry(t, k)
           ? note(
               data.remote
                 ? '当前可登记和查看需求。如需执行，请主机开启调用并重新授权邀请。'
                 : data.preview === 'project'
                   ? window.relayCombRestoredView
                     ? '已恢复进度。开启调用后，待领取的自动任务会继续。'
-                    : '需要执行任务时，点顶部「开启调用」。'
+                    : '需要执行任务时，点播放键「开启模型调用」。'
                   : '工具执行已关闭。在本机启动工作台时使用 --execute 开启。',
             )
           : '') +
         (showOptions && !resumePending(t) ? '' : autoControl(t))) +
     '</div>';
+  lens.classList.toggle('review-wide', ['approve', 'design', 'art', 'change'].includes(k));
   for (const d of lens.querySelectorAll('details')) {
     const key = disclosureKey(d);
     if (expanded.has(key)) d.open = expanded.get(key);
@@ -1714,7 +1926,7 @@ async function api(payload, force = false, path = '/state') {
 }
 async function refresh(force = false) {
   const stamp = ++changed;
-  const next = await api(null, force);
+  const next = await api(null, force || pendingReviews.size > 0);
   if (stamp !== changed || !next) return;
   const old = taskSafe();
   const before = old?.seq;
@@ -1726,6 +1938,11 @@ async function refresh(force = false) {
       JSON.stringify([data.people, data.duties, data.defaults, data.templates, data.learning]) !==
         JSON.stringify([next.people, next.duties, next.defaults, next.templates, next.learning]));
   const firstLoad = !data;
+  if (firstLoad && next.draftStore && next.preview === 'project' && !next.remote && next.writable) {
+    const count = await loadDrafts(token, flash);
+    if (stamp !== changed) return;
+    if (count) flash('本机草稿已恢复，未自动发送。');
+  }
   data = next;
   const restored = firstLoad && localOwner() && data.preview === 'project' && window.relayCombRestoredView;
   if (firstLoad && localOwner() && data.preview !== 'sample' && !restored) {
@@ -1747,6 +1964,13 @@ async function refresh(force = false) {
   }
   if (restored) restoreView(restored);
   id = task()?.id || data.tasks[0]?.id;
+  for (const [key, pending] of pendingReviews) {
+    // Only a read begun after the POST finished can resolve an uncertain receipt.
+    if (stamp <= pending.after) continue;
+    const current = data.tasks.find(t => t.id === key);
+    if (!pending.accepted || !sameReview(current, pending)) pendingReviews.delete(key);
+  }
+  updateReviewGuard();
   const focused = document.activeElement;
   const panel = focused?.closest('#rail,#bar,#lens,#dock,#document,#maptop,header');
   const key = focused?.dataset.act;
@@ -1790,15 +2014,88 @@ async function poll() {
     }
   }
   polling = false;
-  if (!document.hidden) timerForPoll = setTimeout(poll, 1800);
+  if (!document.hidden) timerForPoll = setTimeout(poll, data?.runs.some(r => ['queued', 'reserved', 'running', 'stopping'].includes(r.status)) ? 500 : 1800);
 }
 const field = (name, label, value = '', short = false) =>
   `<label>${label}${short ? ' <input name="' + name + '" maxlength="120" value="' + esc(value) + '">' : '<textarea name="' + name + '" maxlength="3000">' + esc(value) + '</textarea>'}</label>`;
 const check = (name, s, checked = false) =>
   `<label class="check"><input type="checkbox" name="${name}" ${checked ? 'checked' : ''}>${s}</label>`;
+let returnFocus;
+modal.addEventListener('close', () => {
+  if (modal.open || document.querySelector('dialog[open]')) return;
+  // A queued close event must not take focus from a newly edited field.
+  if (document.activeElement !== document.body && document.activeElement !== returnFocus) {
+    returnFocus = null;
+    return;
+  }
+  if (returnFocus?.isConnected && returnFocus.getClientRects().length) returnFocus.focus({preventScroll:true});
+  else if (document.activeElement === document.body) $('#dock textarea')?.focus({preventScroll:true});
+  returnFocus = null;
+});
+// Review the exact document snapshot the user opened. The service independently
+// enforces id + revision + sequence and deduplicates requests.
+const pendingReviews = new Map();
+let openReview;
+function sameReview(t, snapshot) {
+  return t?.id === snapshot.id && t.rev === snapshot.rev && t.seq === snapshot.seq;
+}
+function reviewable(t) {
+  return localOwner() && t?.ready.includes('approve') && !t.done.approve;
+}
+function updateReviewGuard() {
+  if (!modal.open || !openReview) return;
+  const current = task();
+  const pending = pendingReviews.get(openReview.id);
+
+  const confirm = modal.querySelector('footer [data-act=confirm], footer [data-act=reviewLatest]');
+  if (!confirm) return;
+  if (!pending && sameReview(current, openReview) && reviewable(current)) {
+    if (confirm.dataset.waiting) {
+      delete confirm.dataset.waiting;
+      confirm.disabled = false;
+      modal.querySelector('#fail').textContent = '尚未批准，请核对后重试。';
+    }
+    return;
+  }
+  if (pending) confirm.dataset.waiting = 'true';
+  const sameTask = current?.id === openReview.id;
+  const revisit = !pending && sameTask && reviewable(current);
+  const message = pending ? '正在核对审批结果，请勿重复提交。'
+    : !sameTask ? '当前需求已切换，请返回原需求核对。'
+    : current.rev !== openReview.rev ? '已有 r' + current.rev + '，当前版本仅供查阅。'
+    : current.done.approve ? '本版方案已批准，无需重复提交。'
+    : '需求状态已更新，请重新核对。';
+  const alert = modal.querySelector('#fail');
+  if (alert.textContent !== message) alert.textContent = message;
+  confirm.disabled = !revisit;
+  confirm.dataset.act = revisit ? 'reviewLatest' : 'confirm';
+  confirm.textContent = revisit ? '查看 r' + current.rev : '确认';
+}
 function openBox(title, body, yes, fn) {
-  action = fn;
+  openReview = null;
+  if (!modal.open) returnFocus = document.activeElement;
   modal.innerHTML = `<div class="split">${svg('logo', 28)}${tiny('close', '关闭', 'close')}</div><h2 id="modalTitle">${esc(title)}</h2><div class="sheet-body">${body}</div><div id="fail" role="alert"></div>${yes ? '<footer>' + ctl('close', '取消') + main('confirm', yes) + '</footer>' : ''}`;
+  // Recover text only. Re-select files, tools and authority separately.
+  const journalFields = new Map();
+  if (hasJournal()) {
+    const t = taskSafe();
+    const key = modal.querySelector('[data-draft]')?.dataset.draft;
+    const scope = modal.querySelector('.brief') ? 'project' : [t?.id, t?.rev, t?.round];
+    for (const field of modal.querySelectorAll('textarea')) {
+      if (!key && !['goal','items','text','instruction','duty'].includes(field.name)) continue;
+      const id = key || JSON.stringify([scope, title, yes, field.name]);
+      journalFields.set(field, id);
+      if (drafts.has(id)) {
+        field.value = drafts.get(id);
+        if (field.closest('details')) field.closest('details').open = true;
+      }
+      field.addEventListener('input', () => drafts.set(id, field.value));
+    }
+  }
+  action = async () => {
+    await fn();
+    for (const [field, id] of journalFields) if (drafts.get(id) === field.value) drafts.delete(id);
+  };
   modal.querySelectorAll('.review-document').forEach(mountDocument);
   if (!modal.open) modal.showModal();
   modal
@@ -1814,13 +2111,17 @@ modal.addEventListener('cancel', saveDraft);
 function dialogFor(op, k) {
   const t = task(),
     flow = data.policy.version;
-  const identity = t ? { id: t.id, rev: t.rev, seq: t.seq, candidate: t.candidate } : {};
-  const send = (op, extra = {}) => submit({ op, ...identity, ...extra });
+  if (op === 'approve') {
+    if (pendingReviews.has(t?.id)) return flash('正在核对审批结果，请勿重复提交。');
+    if (!reviewable(t)) return flash('当前方案已更新，请重新核对。');
+  }
+  const snapshot = t ? { ...identity(t), candidate: t.candidate } : {};
+  const send = (op, extra = {}) => submit({ op, ...snapshot, ...extra });
   const value = (name) => modal.querySelector('[name="' + name + '"]').value.trim();
   const checked = (name) => modal.querySelector('[name="' + name + '"]')?.checked === true;
   const items = () => lines(value('items'));
   const requirements = () => field('items', '验收要求 · 每行一项', t.items.join('\n'));
-  if (op === 'new') return brief({ api, submit, openBox, esc, ic, flow, remote: data.remote, execute: data.execute });
+  if (op === 'new') return brief({ plugins: data.workflowPlugins, api, submit, openBox, esc, ic, flow, remote: data.remote, execute: data.execute, sample: data.preview === 'sample' });
   if (op === 'addRole') return addRole(t);
   if (op === 'setup') return configure(t, k, false);
   if (op === 'duty' && localOwner()) {
@@ -1848,6 +2149,34 @@ function dialogFor(op, k) {
       '保存',
       () => submit({ op: 'rename', member: k, name: value('alias') }),
     );
+  if (op === 'outputs' || op === 'artifact') {
+    const [stage, index] = k.split('.');
+    const docs = desk.documents(stage);
+    if (!docs.length) return;
+    if (op === 'outputs' && docs.length > 1)
+      return openBox(titles[stage] + ' · 交付物', docs.map((doc,i) =>
+        ctl('artifact:' + stage + '.' + i, doc.title, 'page')).join(''));
+    if (modal.open) modal.close();
+    if (docs[index || 0]) desk.openDocument(docs[index || 0]);
+    return;
+  }
+  if (op === 'peers' && peerMessages(t,k).length) {
+    modal.dataset.peer = k;
+    modal.dataset.scope = JSON.stringify([t.id,t.rev]);
+    openBox(titles[k] + ' · 节点沟通', '<div class="peer-thread"></div>');
+    updateExchanges(t);
+    return;
+  }
+  if (op === 'nodeRetry' && t && data.execute && canWork() && t.problems[k] &&
+      t.ready.includes(k) && !active(t).some(r => r.stage === k)) {
+    const missing = Object.keys(t.batch?.[k] || {}).filter(tool =>
+      data.available.includes(tool) && !(t.choices?.[k] || []).some(c => c.tool === tool));
+    if (missing.length > 1)
+      return openBox('选择重试成员', missing.map(tool =>
+        ctl('retry:' + k + '.' + tool, '重试 ' + who(k + '.' + tool), 'run')).join(''));
+    if (t.batch?.[k] && !missing.length) return;
+    return missing.length ? dialogFor('retry', k + '.' + missing[0]) : dialogFor('run', k);
+  }
   if (['chat', 'meet', 'roster', 'consult'].includes(op)) return directory(t, op, k);
   if (op === 'choose' || op === 'retry') {
     const [step, key] = k.split('.');
@@ -1948,10 +2277,11 @@ function dialogFor(op, k) {
         }),
     );
   }
-  if (op === 'decision')
+  if (op === 'decision') {
+    const next = localOwner() && data.preview === 'project' && ['git','local'].includes(t.templates.release.kind);
     return openBox(
       '记录候选决定',
-      note('候选 c' + t.round + ' · ' + t.candidate.slice(0, 12) + '　保存决定后仅导出交接单。') +
+      note('候选 c' + t.round + ' · ' + t.candidate.slice(0, 12) + (next ? '　保存决定后核对范围，确认前不会执行。' : '　保存决定后仅导出交接单。')) +
         detail(
           '交接目标',
           (kinds[t.templates.release.kind] || '') + ' · ' + (t.templates.release.target || '默认目标'),
@@ -1964,12 +2294,17 @@ function dialogFor(op, k) {
           )
           .join('') +
         field('text', '决定与依据'),
-      '保存并导出交接单',
+      next ? '批准并核对范围' : '保存并导出交接单',
       async () => {
         await send(op, { text: value('text') });
-        if (task()?.id === t.id && task()?.done.release?.handoff) exportHandoff(task());
+        const current = task();
+        if (current?.id !== t.id || current.rev !== t.rev || !current.done.release?.handoff) return;
+        if (next && !current.done.release.receipt)
+          return releaseAction('releasePlan', current, { api, refresh, openBox, modal, field, note, identity, flash });
+        exportHandoff(current);
       },
     );
+  }
   const captions = {
     run: [
       '调用 ' + toolText(t, k) + '？',
@@ -1977,11 +2312,12 @@ function dialogFor(op, k) {
     ],
     approve: [
       '批准 r' + t.rev + '？',
-      '确认需求与交互稿。' + (t.auto ? '批准后将自动推进技术交接和开发。' : '仍需手动领取后续工作。'),
+      '确认需求与交互稿。' + approvalHint(t,data) + '。',
     ],
     defer: ['搁置本次变更？', '保留原有工作和提案历史。'],
     integrate: ['组装候选？', '生成补丁供审查，项目文件保持原状。'],
     stop: ['停止这次工作？', '停止确认前保留席位。'],
+    resumeInterrupted: ['确认旧进程已结束，续跑这位成员？', '将按原任务快照重新调用这位成员，可能再次计费。已完成的成员不会重跑。'],
     reconcile: ['已在主机核实原进程结束？', '确认后才允许释放旧席位。不能确定时请取消。'],
     auto: !data.execute && resumePending(t)
       ? ['取消自动领取？', '此需求将在开启调用后继续等待。']
@@ -1989,7 +2325,7 @@ function dialogFor(op, k) {
       ? ['暂停自动领取？', '已启动的工作继续完成。']
       : [
           '开启自动领取？',
-          '将按本需求的流程传递材料并自动调用 Claude Code 和 Antigravity。仅发送分支对应的已选文件，仍需明确批准方案。',
+          '将按本需求的流程传递材料并自动调用 ' + [...new Set(Object.values(t.agents).flat())].map(key => tools[key]).join('、') + '。仅发送分支对应的已选文件，仍需明确批准方案。',
         ],
     resume: ['继续上次领取？', '会向对应工具发送原任务快照。'],
   };
@@ -2014,14 +2350,15 @@ function dialogFor(op, k) {
           ? { auto: data.execute && !t.auto }
           : op === 'run'
             ? { step: k }
-            : { run: k, confirmed: op === 'reconcile' },
+            : { run: k, confirmed: op === 'reconcile' || op === 'resumeInterrupted' },
       ),
   );
+  if (op === 'approve') openReview = snapshot;
 }
 function exportHandoff(t) {
   const a = document.createElement('a');
   a.href = URL.createObjectURL(
-    new Blob([JSON.stringify(t.done.release.handoff, null, 2)], { type: 'application/json' }),
+    new Blob([JSON.stringify({ ...t.done.release.handoff, ...(t.done.release.receipt ? {receipt:t.done.release.receipt, state:t.done.release.receipt.state, published:t.done.release.receipt.state==='published'} : {}) }, null, 2)], { type: 'application/json' }),
   );
   a.download = t.id + '-handoff.json';
   a.click();
@@ -2029,13 +2366,29 @@ function exportHandoff(t) {
 }
 let retryable;
 async function submit(body, { inline = false } = {}) {
+  if (body.op === 'approve' &&
+      (pendingReviews.has(body.id) || !sameReview(task(), body) || !reviewable(task())))
+    throw Error('审批状态已变化，请核对最新方案。');
   const key = JSON.stringify(body);
   const request = retryable?.key === key ? retryable.request : crypto.randomUUID();
   let result;
   try {
     result = await api({ ...body, request });
+    if (body.op === 'approve')
+      pendingReviews.set(body.id, { ...body, after: changed, accepted: true });
     retryable = null;
   } catch (error) {
+    if (body.op === 'approve') {
+      retryable = {key, request};
+      pendingReviews.set(body.id, { ...body, after: changed, accepted: false });
+      updateReviewGuard();
+      try {
+        await refresh(true);
+      } catch {
+        throw Error('连接中断，恢复后将自动核对审批结果。');
+      }
+      throw Error('审批未确认，请核对后重试。' + error.message);
+    }
     if (error instanceof TypeError) retryable = { key, request };
     throw error;
   }
@@ -2048,7 +2401,10 @@ async function submit(body, { inline = false } = {}) {
     edgeSelection = null;
   }
   if (body.op === 'retireRole' && !task()) selected = 'lead';
-  if (body.op === 'policy') trial = null;
+  if (body.op === 'policy') {
+    trial = null;
+    drafts.delete('rule');
+  }
   if (!inline && body.op === 'ask' && !selected) tab = 'history';
   if (body.op === 'addRole' && (body.id || !task())) {
     selected = result.id;
@@ -2096,10 +2452,31 @@ document.addEventListener('click', async (e) => {
       modal.close();
       return;
     }
+    if (op === 'reviewLatest') {
+      if (openReview?.id === task()?.id) {
+        dialogFor('approve');
+        const title = modal.querySelector('#modalTitle');
+        title.tabIndex = -1;
+        title.focus({preventScroll:true});
+      }
+      return;
+    }
     if (op === 'confirm') {
+      // A double-click on “查看新版” must not accept the newly opened revision.
+      if (openReview && e.detail > 1) return;
       busy = true;
       b.disabled = true;
       await action();
+      return;
+    }
+    if (op === 'workflowExample') {
+      const response = await fetch('/relaycomb-release.yml');
+      if (!response.ok) throw Error('无法读取发布工作流示例');
+      const link = document.createElement('a');
+      link.href = URL.createObjectURL(await response.blob());
+      link.download = 'relaycomb-release.yml';
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(link.href), 30000);
       return;
     }
     if (op === 'verifyCandidate' && localOwner()) {
@@ -2143,14 +2520,14 @@ document.addEventListener('click', async (e) => {
       );
     if (op === 'learning') return openLearning(k);
     if (op === 'chat') {desk.chat();return openCommand(k);}
-    if (op === 'library') return openLibrary();
-    if (op === 'initialize') return openSetup();
-    if (op === 'template') {
-      const current = task();
-      const result = k === 'release' ? await api({ op: 'workflows' }) : {};
-      if (current?.id === task()?.id) configure(current, k, true, result.workflows);
+    if (['releasePlan','releaseStatus','releaseBundle'].includes(op) && localOwner()) {
+      busy = true;
+      await releaseAction(op, task(), { api, refresh, openBox, modal, field, note, identity, flash });
       return;
     }
+    if (op === 'library') return openLibrary();
+    if (op === 'initialize') return openSetup();
+    if (op === 'template') return await openTemplate(k);
     if (op === 'jump') {
       modal.close();
       focus(k);
@@ -2163,24 +2540,8 @@ document.addEventListener('click', async (e) => {
     }
     if (op === 'tasks')
       return openBox('项目需求', '<div class="listing">' + tickets(true) + '</div>' + railFooter());
-    if (op === 'switch') {
-      desk.dismiss();
-      remember();
-      const saved = views.get(k);
-      lastScreen = '';
-      id = k;
-      selected = saved?.selected || '';
-      person = saved?.person || '';
-      edgeSelection = saved?.edgeSelection || null;
-      tab = saved?.tab || 'graph';
-      if (selected?.startsWith('role_') && !specOf(task(), selected)) selected = 'lead';
-      if (selected === 'change' && !task()?.draft) selected = '';
-      modal.close();
-      render();
-      if (saved?.offset && tab === 'graph') positionGraph($('#canvas .rc6g-port'), saved.offset);
-      return;
-    }
-    if (op === 'ask-panel') {desk.dismiss();return quickAsk.toggle();}
+    if (op === 'switch') return switchTask(k);
+    if (op === 'ask-panel') return quickAsk.toggle();
     if(op === 'preferences') return desk.preferences();
     if (op === 'theme') {
       desk.theme();
@@ -2209,7 +2570,6 @@ document.addEventListener('click', async (e) => {
         {
           parallel: '设计和质量并行复核',
           serial: '质量通过后设计复核',
-          deny: '设计和QA并行，跳过用户评审，自动发布',
         }[k],
       );
       trial = null;
@@ -2226,6 +2586,19 @@ document.addEventListener('click', async (e) => {
       }
       if ($('#rule')?.value === text) $('#trial').innerHTML = preview();
       else trial = null;
+      return;
+    }
+    if (op === 'flowLog') return showFlowLog(k);
+    if (op === 'oldDocs') {
+      const record = await api(null, true, '/archive/' + k);
+      if (record.task !== task()?.id || !task().events.some(e => e.seq === Number(k))) return;
+      const docs = desk.archived(record, k);
+      openBox('历史交付 · r' + record.rev, docs.map((doc,i) =>
+        '<button class="ctrl" data-old="' + i + '">' + ic('page') + esc(doc.title) + '</button>').join(''));
+      for (const b of modal.querySelectorAll('[data-old]')) b.onclick = () => {
+        modal.close();
+        if (record.task === task()?.id) desk.openDocument(docs[b.dataset.old]);
+      };
       return;
     }
     if (op === 'download' || op === 'archive' || op === 'handoff') {
@@ -2249,10 +2622,11 @@ document.addEventListener('click', async (e) => {
   } finally {
     busy = false;
     b.disabled = false;
+    updateReviewGuard();
   }
 });
-const desk = createWorkspace({ic,svg,esc,btn,tiny,titles,statuses,task,active,who,focus,flash,explain,stepNow,taskProgress,peopleFor,memberStatus,openSetup,openLibrary,localOwner,
- importSuggestion, getData:()=>data, getTab:()=>tab, navigate: (where)=>{tab=where;render()}, quickAsk});
+const desk = createWorkspace({ic,svg,esc,btn,tiny,autoControl,titles,statuses,task,active,who,focus,flash,explain,stepNow,taskProgress,peopleFor,memberStatus,openSetup,openLibrary,localOwner,
+ importSuggestion, loadArchive:key=>api(null,true,'/archive/'+key), getData:()=>data, getTab:()=>tab, navigate: (where)=>{tab=where;render()}, quickAsk});
 let timerForPoll,
   polling = false;
 document.addEventListener('visibilitychange', () => {
@@ -2278,3 +2652,54 @@ document.addEventListener('keydown', (e) => {
     openCommand();
   }
 });
+
+// A single, non-interactive hint above both the workspace and modal dialogs.
+function installIconHints() {
+  const tip = document.createElement('div');
+  tip.id = 'team-icon-tip';
+  tip.setAttribute('role', 'tooltip');
+  tip.hidden = true;
+  let anchor, timer, original;
+  const removal = new MutationObserver(() => { if (!anchor?.isConnected) hide(); });
+  function hide() {
+    clearTimeout(timer);
+    removal.disconnect();
+    tip.hidden = true;
+    if (anchor && original && !anchor.hasAttribute('title')) anchor.title = original;
+    anchor = null;
+  }
+  function show(event) {
+    const target = event.target.closest?.('button,summary,[role="button"]');
+    if (!target || target === anchor || target.closest('#canvas') ||
+        !target.matches('[aria-label],[title]') || target.textContent.trim().length > 2) return;
+    hide();
+    anchor = target;
+    removal.observe(document.body, { childList: true, subtree: true });
+    original = target.getAttribute('title');
+    const text = original || target.getAttribute('aria-label');
+    if (original) target.removeAttribute('title');
+    timer = setTimeout(() => {
+      if (!target.isConnected || !target.getClientRects().length) return hide();
+      (target.closest('dialog[open]') || document.body).append(tip);
+      tip.textContent = text;
+      tip.hidden = false;
+      const r = target.getBoundingClientRect();
+      const parent = tip.offsetParent?.getBoundingClientRect();
+      const x = Math.max(6, Math.min(innerWidth - tip.offsetWidth - 6, r.left + (r.width - tip.offsetWidth) / 2));
+      const y = r.bottom + 6 + tip.offsetHeight < innerHeight ? r.bottom + 6 : r.top - tip.offsetHeight - 6;
+      tip.style.left = x - (parent?.left || 0) + 'px';
+      tip.style.top = y - (parent?.top || 0) + 'px';
+    }, event.type === 'focusin' ? 0 : 330);
+  }
+  document.addEventListener('pointerover', e => { if (e.pointerType !== 'touch') show(e); });
+  document.addEventListener('focusin', e => { if (e.target.matches(':focus-visible')) show(e); });
+  for (const event of ['pointerout', 'focusout']) document.addEventListener(event, e => {
+    if (anchor?.contains(e.target) && (!(e.relatedTarget instanceof Node) || !anchor.contains(e.relatedTarget))) hide();
+  });
+  document.addEventListener('keydown', e => { if (e.key === 'Escape') hide(); });
+  document.addEventListener('pointerdown', hide, true);
+  document.addEventListener('scroll', e => { if (anchor && e.target.contains(anchor)) hide(); }, true);
+  window.addEventListener('resize', hide);
+  window.addEventListener('blur', hide);
+}
+installIconHints();

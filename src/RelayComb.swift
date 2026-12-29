@@ -1148,6 +1148,25 @@ private struct WindowModeReader: NSViewRepresentable {
 }
 
 #if TEAM_PREVIEW
+struct TeamModePicker: View {
+    let monitoring: Bool
+    let switchMode: () -> Void
+
+    var body: some View {
+        Picker("切换工作台与监控", selection: Binding(get: { monitoring }, set: {
+            if $0 != monitoring { switchMode() }
+        })) {
+            Text("工作台").tag(false)
+            Text("监控").tag(true)
+        }
+        .labelsHidden()
+        .pickerStyle(.segmented)
+        .fixedSize()
+        .help(monitoring ? "返回团队工作台 (⌘1)" : "查看监控，工作台会继续运行 (⌘2)")
+
+    }
+}
+
 extension View {
     func trackTeamFullscreen(_ value: Binding<Bool>) -> some View {
         background { WindowModeReader(fullScreen: value) }
@@ -1171,10 +1190,7 @@ struct Studio:View {
     #if TEAM_PREVIEW
     let returnToTeam: () -> Void
     private var workbenchButton: some View {
-        Button("工作台", systemImage: "rectangle.3.group", action: returnToTeam)
-            .labelStyle(.titleAndIcon)
-            .keyboardShortcut("1")
-            .help("返回团队工作台 (⌘1)")
+        TeamModePicker(monitoring: true, switchMode: returnToTeam)
     }
     #endif
     @State private var fullScreen = false
@@ -1191,6 +1207,14 @@ struct Studio:View {
     @Environment(\.colorSchemeContrast) private var contrast
     private var solidBar: Bool { reduceTransparency || contrast == .increased }
     private var inspector:Bool {bridge.mode == .inspector}
+    private var windowDetail: String {
+        let detail = inspector ? "检查器" : bridge.subtitle
+        #if TEAM_PREVIEW
+        return detail.isEmpty ? m.status : m.status + " · " + detail
+        #else
+        return detail
+        #endif
+    }
     private var surface:some View {
         ZStack {
             if inspector && !m.url.isEmpty {
@@ -1304,7 +1328,7 @@ struct Studio:View {
                 navigationButton
                 VStack(alignment: .leading, spacing: 1) {
                     Text(bridge.headline).font(.headline)
-                    Text(bridge.subtitle).font(.caption).foregroundStyle(.secondary)
+                    Text(windowDetail).font(.caption).foregroundStyle(.secondary)
                 }
                 .lineLimit(1)
                 .truncationMode(.tail)
@@ -1369,7 +1393,7 @@ struct Studio:View {
     var body:some View {
         windowContent
             .navigationTitle(inspector ? "RelayComb" : bridge.headline)
-            .navigationSubtitle(inspector ? "检查器" : bridge.subtitle)
+            .navigationSubtitle(windowDetail)
             .animation(reduceMotion ? nil : .easeOut(duration:0.16),value:inspector)
             .toolbar(canvasBar ? .hidden : .automatic, for: .windowToolbar)
             .toolbar {

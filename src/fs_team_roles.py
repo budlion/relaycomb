@@ -93,8 +93,8 @@ def preview(text, tool, transport, stop=None):
     """Only a caller-supplied transport may contact a CLI. Never start or retry one here."""
     if transport is None:
         return local(text)
-    if tool not in ("claude", "agy"):
-        raise ValueError("请选择 Claude Code 或 Antigravity，或使用离线提取")
+    if tool not in ("claude", "agy", "codex"):
+        raise ValueError("请选择 Claude Code、Codex 或 Antigravity，或使用离线提取")
     stop = stop if stop is not None else threading.Event()
     if stop.is_set():
         raise ValueError("已取消角色提取")

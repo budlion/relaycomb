@@ -1,0 +1,61 @@
+.wf-plugins {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  color: var(--ink);
+  font-size: var(--type-control);
+  overflow-wrap: anywhere;
+}
+.wf-plugins .wf-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.wf-plugins .wf-row > :first-child {
+  flex: 1;
+  min-width: 0;
+}
+.wf-plugins .wf-row + .wf-row,
+.wf-plugins details {
+  border-top: 1px solid var(--line);
+  padding-top: 8px;
+}
+.wf-plugins button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 30px;
+  min-width: 30px;
+  padding: 4px 8px;
+  color: var(--teal);
+  background: var(--tint);
+  font-size: var(--type-meta);
+  border-radius: 8px;
+  font-weight: 550;
+}
+.wf-plugins :is([data-wf=remove], [data-wf=export], [data-wf=edit]) {
+  background: transparent;
+  color: var(--dim);
+}
+.wf-plugins button:hover { background: var(--low); color: var(--teal); }
+.wf-plugins [data-wf=remove]:hover, .wf-plugins [role=alert] { color: var(--amber); }
+.wf-plugins [role=alert]:empty { display: none; }
+.wf-plugins small {
+  display: block;
+  font-size: var(--type-meta);
+  line-height: 1.6;
+  color: var(--dim);
+}
+.wf-plugins p { margin: 8px 0; color: var(--dim); font-size: inherit; }
+.wf-plugins details { margin: 8px 0; }
+.wf-plugins summary { cursor: pointer; font-weight: 550; }
+.wf-plugins details p { white-space: pre-wrap; color: var(--ink); }
+.wf-plugins #wf-json {
+  min-width: 0;
+  width: 100%;
+  min-height: 100px;
+  height: min(32vh, 220px);
+  padding: 8px;
+  border-radius: 10px;
+  font: 12px/1.6 ui-monospace, monospace;
+}

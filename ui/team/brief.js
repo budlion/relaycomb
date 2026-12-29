@@ -1,5 +1,6 @@
 // The default brief never requests a catalogue or sends existing file paths.
-export function brief({ api, submit, openBox, esc, ic, flow, remote = false, execute = false }) {
+export function brief({ plugins = [], api, submit, openBox, esc, ic, flow, remote = false, execute = false, sample = false }) {
+  const installed = plugins.filter(p => p.installed);
   const selected = new Map();
   let base;
   const section = (name, icon, title, hint, body) => `
@@ -10,13 +11,13 @@ export function brief({ api, submit, openBox, esc, ic, flow, remote = false, exe
   openBox(
     '新建需求',
     `<div class="brief">
-      <label class="brief-template">开发模板
+      <label class="brief-template" ${installed.length ? '' : 'hidden'}>开发模板
         <select name="developmentTemplate">
           <option value="default">项目默认</option>
-          <option value="godot">Godot 游戏开发</option>
+           ${installed.map(p => `<option value="${esc(p.id)}">${esc(p.name)} · ${esc(p.version)}</option>`).join('')}
         </select>
       </label>
-      <small class="brief-preset-note" hidden>仅用于本次需求 · 14 个节点 · 默认新建 GDScript · 本地交接</small>
+      <small class="brief-preset-note" hidden></small>
       <label>想让团队完成什么？
         <textarea name="goal" autofocus required maxlength="3000" rows="3"
           placeholder="例如，为任务看板加上搜索，支持按角色筛选"></textarea>
@@ -44,9 +45,9 @@ export function brief({ api, submit, openBox, esc, ic, flow, remote = false, exe
               )
         }
       </div>
-      <p class="brief-note">${ic('lock', 15)}<span>${execute ? '创建后团队将自动领取，向所选工具发送需求和选定文件，可能产生费用。' : remote ? '仅登记需求。执行需要主机授权。' : '先登记，开启模型调用后自动领取。'}</span></p>
+      <p class="brief-note">${ic('lock', 15)}<span>${sample ? '仅在离线示例中模拟，不发送文件，不调用模型。' : execute ? '创建后团队将自动领取，向所选工具发送需求和选定文件，可能产生费用。' : remote ? '仅登记需求。执行需要主机授权。' : '先登记，开启模型调用后自动领取。'}</span></p>
     </div>`,
-    execute ? '创建并执行' : '创建需求',
+    sample ? '创建并模拟' : execute ? '创建并执行' : '创建需求',
     () => {
       const goal = target.value.trim();
       if (!goal) {
@@ -65,7 +66,7 @@ export function brief({ api, submit, openBox, esc, ic, flow, remote = false, exe
       }
       const picks = { core: [], ui: [] };
       for (const [file, lane] of selected) picks[lane].push(file);
-      return submit({ op: 'create', goal, items, ...(preset.value === 'godot' ? { developmentTemplate: 'godot' } : {}), ...(execute ? { auto: true } : remote ? {} : { autoOnEnable: true }), ...(selected.size ? { picks, base } : {}), flow });
+      return submit({ op: 'create', goal, items, ...(preset.value !== 'default' ? { developmentTemplate: preset.value, templateDigest: installed.find(p => p.id === preset.value).digest } : {}), ...(execute ? { auto: true } : remote ? {} : { autoOnEnable: true }), ...(selected.size ? { picks, base } : {}), flow });
     },
   );
 
@@ -76,8 +77,11 @@ export function brief({ api, submit, openBox, esc, ic, flow, remote = false, exe
   const preset = find('[name=developmentTemplate]');
   const placeholder = target.placeholder;
   preset.addEventListener('change', () => {
-    const game = preset.value === 'godot';
-    find('.brief-preset-note').hidden = !game;
+    const plugin = installed.find(p => p.id === preset.value);
+    const game = plugin?.scope === 'godot';
+    const note = find('.brief-preset-note');
+    note.hidden = !plugin;
+    if (plugin) note.textContent = `本次需求 · 覆盖 ${plugin.count} 个节点 · ${{project:'沿用项目复核顺序',parallel:'并行复核',serial:'串行复核'}[plugin.review]}`;
     target.placeholder = game ? '例如，修复风车后叶片旋转，读档后保留修复状态' : placeholder;
   });
   const acceptance = find('.brief-criteria');

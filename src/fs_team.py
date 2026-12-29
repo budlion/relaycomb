@@ -10,20 +10,30 @@ import os
 from pathlib import Path
 import secrets
 import threading
+import time
+import uuid
 import webbrowser
 from fs_team_verify import Checks
+from fs_team_release import Releases
 from fs_team_control import Control, SPECIAL, remote_allowed
 
 from fs_sync import config_dir
 from fs_team_store import Store, clean, encode, require
-from fs_team_worker import Transport, git, head
+from fs_team_worker import Transport, ToolFailure, TOOLS, git, head, tool_message
 from fs_team_scope import catalog
+from fs_team_worker import MODEL_TIMEOUT, RETRY_DELAY, transient_failure
+from fs_team_redaction import redact
 from fs_team_skills import suggest
 from fs_team_roles import preview as preview_role
+import fs_team_plugins as plugins
 from fs_team_profiles import workflows
 
 UI = Path(__file__).resolve().parents[1] / "ui" / "team"
 ASSETS = {
+    "/plugins.js": ("plugins.js", "text/javascript"),
+    "/plugins.css": ("plugins.css", "text/css"),
+    "/release.js": ("release.js", "text/javascript"),
+    "/relaycomb-release.yml": ("relaycomb-release.yml", "text/plain"),
     # Synthetic examples only. HTML is text until rendered in a sandboxed frame.
     "/examples/requirement.md": ("examples/requirement.md", "text/plain"),
     "/examples/review.pdf": ("examples/review.pdf", "application/pdf"),
@@ -32,6 +42,7 @@ ASSETS = {
     "/examples/report.html": ("examples/report.html", "text/plain"),
     "/lanes.js": ("lanes.js", "text/javascript"),
     "/workspace.js": ("workspace.js", "text/javascript"),
+    "/review-insights.js": ("review-insights.js", "text/javascript"),
     "/workspace.css": ("workspace.css", "text/css"),
     "/viewer.js": ("viewer.js", "text/javascript"),
     "/viewer.css": ("viewer.css", "text/css"),
@@ -49,6 +60,7 @@ ASSETS = {
     "/learning.css": ("learning.css", "text/css"),
     "/learning.js": ("learning.js", "text/javascript"),
     "/command.css": ("command.css", "text/css"),
+    "/drafts.js": ("drafts.js", "text/javascript"),
     "/command.js": ("command.js", "text/javascript"),
     "/": ("page.html", "text/html"),
     "/directory.js": ("directory.js", "text/javascript"),
@@ -68,11 +80,13 @@ class Host:
     def __init__(self, store, transport=None):
         self.store = store
         self.checks = Checks(store)
+        self.releases = Releases(store)
         self.control = Control(self)
         self.transport = transport
         if hasattr(transport, "bins"):
             store.available = {tool for tool, binary in transport.bins.items() if binary}
         self.events = {}
+        self.activity = {}
         self.planning = threading.Lock()
         self.closed = threading.Event()
         self.wake = threading.Event()
@@ -80,11 +94,14 @@ class Host:
 
     def start(self):
         self.store.recover(execute=bool(self.transport))
+        if getattr(self, "preview", "") == "project":
+            self.releases.watch()
         if self.transport:
             self.thread.start()
 
     def close(self):
         self.closed.set()
+        self.releases.close()
         self.checks.close()
         if self.control.worker:
             self.control.worker.join()
@@ -95,6 +112,31 @@ class Host:
             stop.set()
             thread.join()
 
+    def peer_reply(self, run, target, question, stop):
+        try:
+            child = self.store.consult(run, target, question)
+        except ValueError:
+            raise ToolFailure("补问对象不可用或任务已变化，请检查节点成员后重试。") from None
+        self.wake.set()
+        end = time.monotonic() + MODEL_TIMEOUT + 60
+        while not self.closed.is_set() and not stop.wait(.15) and time.monotonic() < end:
+            with self.store.lock:
+                row = self.store.db.execute("SELECT status,result FROM runs WHERE id=?", (child,)).fetchone()
+                if row["status"] == "returned":
+                    if not self.store.current_call(self.store.get(run["task"]), run):
+                        raise ToolFailure("任务已变化，未继续使用旧答复。")
+                    return child, json.loads(row["result"])["text"]
+                if row["status"] not in ("running", "queued", "reserved"):
+                    raise ToolFailure("节点补问未完成，请查看沟通记录后重试。")
+        with self.store.lock:
+            if any(r["id"] == child and r["status"] in ("queued", "reserved", "running")
+                   for r in self.store.live(run["task"], "chat")):
+                t = self.store.get(run["task"])
+                self.store.change(dict(op="stop", id=t["id"], rev=t["rev"], seq=t["seq"],
+                                       run=child, request=uuid.uuid4().hex), True)
+        self.wake.set()
+        raise ToolFailure("补问已停止或超时，可重试该节点。")
+
     def process(self, run, stop):
         key = run["id"]
         try:
@@ -102,23 +144,77 @@ class Host:
                 self.store.finish(key, error="Git 基线变化，未调用工具。请恢复原提交或建立新需求。")
                 return
             if stop.is_set():
+                if self.closed.is_set() and self.store.interrupt(key):
+                    return
                 self.store.finish(key, error="已停止")
                 return
-            text, session = self.transport.call(
-                run["tool"],
-                run["stage"],
-                json.loads(run["input"]),
-                key,
-                lambda pid: self.store.started(key, pid),
-                stop,
-            )
+            def progress(label):
+                # Ephemeral progress must not invalidate optimistic task revisions.
+                with self.store.lock:
+                    trail = self.activity.setdefault(key, [])
+                    if not trail or trail[-1] != label:
+                        self.activity[key] = (trail + [label])[-4:]
+                        self.store.version = secrets.token_hex(16)
+
+            ctx = json.loads(run["input"])
+            stage = run["stage"]
+            if (stage in TOOLS or stage.startswith("role_")) and "peer_reply" not in ctx:
+                with self.store.lock:
+                    t = self.store.get(run["task"])
+                    ctx["peer_roles"] = [k for k in TOOLS if k != stage and k not in ("art", "impact")]
+                    ctx["peer_roles"].extend(x["id"] for x in t.get("extra", []) if x["id"] != stage)
+            retried = False
+
+            def invoke(token, started):
+                nonlocal retried
+                def call(identifier, register):
+                    return self.transport.call(run["tool"], stage, ctx, identifier, register, stop,
+                        **({"progress": progress} if isinstance(self.transport, Transport) else {}))
+                try:
+                    return call(token, started)
+                except ToolFailure as error:
+                    if stage == "chat" or retried or not transient_failure(error):
+                        raise
+                    retried = True
+                    reason = "超时" if "超" in str(error) else "服务中断"
+                    progress(f"{reason}，{RETRY_DELAY} 秒后自动重试")
+                    if stop.wait(RETRY_DELAY) or self.closed.is_set():
+                        raise ToolFailure("已停止执行。")
+                    with self.store.lock:
+                        if not self.store.current_call(self.store.get(run["task"]), run):
+                            raise ToolFailure("任务或基线变化，已取消自动重试。")
+                    progress("正在自动重试 · 1/1")
+                    return call(uuid.uuid4().hex, lambda pid: self.store.continue_call(run, None, pid))
+
+            text, session = invoke(key, lambda pid: self.store.started(key, pid))
+            if ctx.get("peer_roles") and isinstance(text, str) and len(text) <= 1200:
+                try:
+                    ask = json.loads(text)
+                except (ValueError, RecursionError):
+                    ask = None
+                if isinstance(ask, dict) and "ask_role" in ask:
+                    target, question = ask["ask_role"], ask.get("question")
+                    if (set(ask) != {"ask_role", "question"} or target not in ctx["peer_roles"]
+                            or not isinstance(question, str) or not question.strip() or len(question) > 360
+                            or redact(question) != question or "```" in question):
+                        raise ToolFailure("补问格式无效，请指定其他节点并简要描述问题。")
+                    progress("等待节点答复")
+                    child, reply = self.peer_reply(run, target, question, stop)
+                    ctx = ctx.copy()
+                    ctx.pop("peer_roles")
+                    ctx["peer_reply"] = dict(role=target, question=question, answer=reply)
+                    progress("已收到答复，继续执行")
+                    text, session = invoke(uuid.uuid4().hex, lambda pid: self.store.continue_call(run, child, pid))
+                    if isinstance(text, str) and text.lstrip().startswith("{") and '"ask_role"' in text[:100]:
+                        raise ToolFailure("本轮已补问一次，仍需更多信息，请补充任务要求后重试。")
             self.store.finish(key, text, session)
         except Exception as err:
-            # Provider errors can contain command lines, paths or data. Never mirror those.
-            self.store.finish(
-                key, error="工具未完成，请检查本机登录、服务状态或超时设置 · " + type(err).__name__
-            )
+            if self.closed.is_set() and self.store.interrupt(key):
+                return
+            self.store.finish(key, error=tool_message(run["tool"], err))
         finally:
+            with self.store.lock:
+                self.activity.pop(key, None)
             self.wake.set()
 
     def loop(self):
@@ -151,6 +247,14 @@ class Host:
         require(isinstance(p,dict) and isinstance(p.get("op"),str))
         if remote:
             require(remote_allowed(p, self.control.allow_run),"请在项目主机执行这项操作")
+            require(p.get("developmentTemplate", "default") == "default", "请在项目主机选择模板")
+        if p["op"] in ("pluginPreview", "pluginInstall", "pluginRemove", "pluginExport"):
+            require(not remote and not self.closed.is_set(), "请在项目主机管理模板")
+            return plugins.command(self.store, p)
+        if p["op"] in ("releasePlan", "releaseStart", "releaseStatus", "releaseBundle"):
+            require(not remote and getattr(self, "preview", "") == "project" and not self.closed.is_set(),
+                    "仅本机项目负责人可执行")
+            return self.releases.command(p)
         if p["op"] in ("planCheck", "startCheck", "stopCheck"):
             require(not remote and self.transport and getattr(self, "preview", "") != "sample"
                     and not self.closed.is_set(), "仅限本机项目开启调用后使用")
@@ -235,10 +339,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if not owner and not secrets.compare_digest(token, "Bearer " + s.viewer):
                 return self.answer(403, {})
             host = s.host
+            private_drafts = owner and not remote and getattr(host, "preview", "") == "project"
+            draft_route = self.path == "/drafts"
+            if draft_route and not private_drafts:
+                return self.answer(403, {})
             if write:
                 if (
                     not owner
-                    or self.path != "/command"
+                    or (self.path != "/command" and not draft_route)
                     or self.headers.get_all("Origin") != ["http://" + s.authority]
                 ):
                     return self.answer(403, {})
@@ -247,9 +355,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 ):
                     return self.answer(415, {})
                 size = int(self.headers.get("Content-Length", "0"))
-                if not 0 < size <= 65536:
+                if not 0 < size <= (2 * 1024 * 1024 if draft_route else 65536):
                     return self.answer(413, {})
                 payload = json.loads(self.rfile.read(size))
+                if draft_route:
+                    return self.answer(200, host.store.private_drafts(payload, write=True))
                 if remote:
                     with host.control.guard:
                         if not host.control.remote(token):
@@ -265,11 +375,22 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     record = host.checks.latest()
                 require(record and self.path == "/verified/" + record["token"], "验证记录已变化")
                 return self.answer(200, bundle(host.store.root, record), "application/zip")
+            if self.path.startswith("/flow-log/"):
+                if not owner or remote:
+                    return self.answer(403, {})
+                _, _, task, rev, before = self.path.split("/")
+                return self.answer(200, host.store.flow_page(task, int(rev), int(before)))
             if self.path.startswith("/archive/"):
                 if remote:
                     return self.answer(403, {})
                 seq = int(self.path[len("/archive/") :])
-                return self.answer(200, dict(patch=host.store.archived_patch(seq)))
+                return self.answer(200, host.store.archived_documents(seq))
+            if draft_route:
+                return self.answer(200, host.store.private_drafts())
+            if self.path == "/call-preview":
+                if remote or not owner or getattr(host, "preview", "") != "project":
+                    return self.answer(403, {})
+                return self.answer(200, host.store.call_plan(bool(host.transport)))
             if self.path == "/summary":
                 return self.answer(200, host.store.summary())
             if self.path == "/state":
@@ -278,10 +399,18 @@ class Handler(http.server.BaseHTTPRequestHandler):
                         self.send_response(304)
                         self.end_headers()
                         return
-                    result = host.store.view()
+                    result = host.store.view(local_files=owner and not remote)
+                    for run in result["runs"]:
+                        if run["status"] == "running" and run["id"] in host.activity:
+                            run["activity"] = host.activity[run["id"]]
                     if hasattr(host, "preview"):
                         result["preview"] = host.preview
+                    if private_drafts:
+                        result["draftStore"] = True
                     if owner and not remote:
+                        result["workflowPlugins"] = plugins.catalog(host.store.db)
+                        if result.get("preview") == "project" and not host.transport:
+                            result["pendingCalls"] = host.store.call_plan(False, reversed(result["tasks"]))["count"]
                         result["engines"]=dict(host.control.engines)
                         result["localCheck"] = host.checks.latest()
                         if result["localCheck"]:
@@ -297,6 +426,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self.answer(404, {})
         except (ValueError, TypeError, KeyError, RecursionError) as exc:
             self.answer(400, {"error": str(exc)[:200] if type(exc) is ValueError else "无效请求"})
+        except (BrokenPipeError, ConnectionResetError):
+            # A closing WebView can abandon an in-flight response.
+            return
         except (OSError, RuntimeError):
             self.answer(500, {"error": "无法完成本地操作"})
 
@@ -348,7 +480,7 @@ def main(args):
     parser.add_argument(
         "--execute",
         action="store_true",
-        help="Allow unlimited calls to Claude Code and Antigravity, plus separately confirmed Codex checks with selected briefs and files. Charges may apply.",
+        help="Allow unlimited calls to Claude Code, Codex and Antigravity, plus separately confirmed local checks with selected briefs and files. Charges may apply.",
     )
     parser.add_argument("--port", type=int, default=0)
     parser.add_argument(

@@ -1,12 +1,11 @@
 """Project identities and template snapshots. Templates are never shell commands."""
 import json
-from pathlib import Path
 import re
 import secrets
 import uuid
 from fs_team_roles import name_key, validate
 import fs_team_skills as skills
-from fs_team_worker import TOOLS, git
+from fs_team_worker import PROVIDERS, TOOLS, git
 
 GUIDES = {
     "lead": ("超级节点", "分配任务，协调交接，通过名字或角色召集讨论。"),
@@ -28,7 +27,7 @@ PEOPLE = ("Ada Alex Alice Aria Ben Blake Cora Chloe Cole Dean Eden Ella Emma Eva
           "Grace Hugo Iris Jade Jay Joel Kai Lana Leo Liam Lily Lucas Maya Mia Milo Nina Noah "
           "Owen Paige Quinn Ray Reed Robin Sam Sean Sky Tess Theo Toby Vera Zoe").split()
 MODES = ("git", "local", "custom")
-TOOLS_AVAILABLE = ("claude", "agy")
+TOOLS_AVAILABLE = tuple(PROVIDERS)
 TEAM = "@team"
 
 
@@ -37,30 +36,23 @@ def template(step):
     return dict(name=label, instructions=text, kind="git" if step == "release" else "role", target="")
 
 
-def apply_godot(db, task):
-    """Use bundled data only. Never read templates from the managed game."""
-    path = Path(__file__).resolve().parents[1] / "docs/Godot/templates.zh.json"
-    try:
-        nodes = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError) as exc:
-        raise ValueError("Godot 模板不可用，请检查工作台安装包") from exc
-    if not isinstance(nodes, dict) or set(nodes) != set(GUIDES):
-        raise ValueError("Godot 模板节点不完整")
-    for key, node in nodes.items():
-        expected = "local" if key == "release" else "role"
-        if (not isinstance(node, dict) or node.get("kind") != expected
-                or node.get("target") != "" or set(node) != {"kind", "target", "instructions", "name"}):
-            raise ValueError("Godot 模板字段无效")
-        patch_template(db, task, key, node, None, None)
-    task["developmentTemplate"] = "godot"
-
-
 def config(db):
     db.execute("CREATE TABLE IF NOT EXISTS team_profile(slot INTEGER PRIMARY KEY, data TEXT NOT NULL)")
     row = db.execute("SELECT data FROM team_profile WHERE slot=1").fetchone()
     if row:
-        return json.loads(row[0])
-    names = secrets.SystemRandom().sample(PEOPLE, len(GUIDES) * 2)
+        settings = json.loads(row[0])
+        # Upgrade existing profiles without changing assignments, names or queued work.
+        # A retired role can still be active in a historical task. Partial upgrades
+        # must repair that roster even when the lead already has a Codex member.
+        roles = [*settings["templates"], *(row["id"] for row in settings.get("retired", []))]
+        missing = [f"{role}.{tool}" for role in roles for tool in TOOLS_AVAILABLE
+                   if f"{role}.{tool}" not in settings["people"]]
+        if missing:
+            for member in missing:
+                settings["people"][member] = _staff(settings)[0]
+            save(db, settings)
+        return settings
+    names = secrets.SystemRandom().sample(PEOPLE, len(GUIDES) * len(TOOLS_AVAILABLE))
     people = {role + "." + tool: names.pop() for role in GUIDES for tool in TOOLS_AVAILABLE}
     settings = dict(people=people, templates={k: template(k) for k in GUIDES},
                     advisors={k: ["claude"] for k in GUIDES if k not in TOOLS})
@@ -113,6 +105,16 @@ def patch_template(db, task, step, data, root, base):
         raise ValueError("请选择节点")
     if task and (step in task["done"] or step in task.get("choices", {}) or step in task["opinions"]):
         raise ValueError("本节点已有交付，请为新需求修改默认模板")
+    values = template_values(step, data)
+    check_workflow(root, base, values)
+    if task:
+        task.setdefault("templates", {})[step] = values
+    else:
+        settings["templates"][step] = values
+        save(db, settings)
+
+
+def template_values(step, data):
     values = {}
     for key, limit in (("name", 36), ("instructions", 1200), ("target", 160)):
         value = data.get(key, "")
@@ -129,12 +131,7 @@ def patch_template(db, task, step, data, root, base):
     if "skill" in data:
         skills.briefing(data["skill"])
         values["skill"] = data["skill"]
-    check_workflow(root, base, values)
-    if task:
-        task.setdefault("templates", {})[step] = values
-    else:
-        settings["templates"][step] = values
-        save(db, settings)
+    return values
 
 
 def check_workflow(root, base, values):
@@ -172,7 +169,7 @@ def recipients(task, payload):
         if not isinstance(roles, list) or any(not isinstance(k, str) or k not in roles_allowed for k in roles):
             raise ValueError("请选择角色")
         targets = [k + "." + routed(task, k)[0] for k in roles]
-    if not isinstance(targets, list) or not 1 <= len(targets) <= len(roles_allowed) * 2:
+    if not isinstance(targets, list) or not 1 <= len(targets) <= len(roles_allowed) * len(TOOLS_AVAILABLE):
         raise ValueError("请选择收件成员")
     for member in targets:
         if not isinstance(member, str):

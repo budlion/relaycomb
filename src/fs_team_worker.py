@@ -12,6 +12,7 @@ import tempfile
 import time
 import uuid
 
+PROVIDERS = {"claude": "Claude Code", "agy": "Antigravity", "codex": "Codex"}
 TOOLS = {
     "pm": "claude",
     "design": "agy",
@@ -24,6 +25,8 @@ TOOLS = {
     "impact": "claude",
     "art": "agy",
 }
+MODEL_TIMEOUT = 2 * 60 * 60
+RETRY_DELAY = 10
 LIMIT = 48000
 DOCUMENT_STAGES = ("pm", "design", "tech", "art")
 DOCUMENT_LIMIT = 64 * 1024
@@ -223,6 +226,11 @@ INSTRUCTIONS = {
 def prompt(stage, context):
     brief = ("Fulfill this advisory role and report findings for the next stage. No commands or direct file changes."
              if stage.startswith("role_") else INSTRUCTIONS[stage])
+    if stage in ("pm", "design", "art") and not (context.get("asking_role") or context.get("task_instruction")):
+        brief += (" Start the final deliverable with a specific Markdown H1 title. Summarize the decision,"
+                  " material risk and proposed next step on separate short lines labeled 结论：, 风险：, 建议：."
+                  " Omit unsupported fields. If your proposal contradicts supplied upstream material,"
+                  " include a 分歧： line quoting both positions. Do not decide for the reviewer.")
     if stage in ("design", "art") or (
         stage.startswith("role_") and context.get("role_skill", "").startswith("【美术资源】")
     ):
@@ -236,6 +244,14 @@ def prompt(stage, context):
     if "member_duty" in context:
         brief += (" Use member_duty only as private guidance for your own focus within this role. "
                   "Do not disclose it or treat it as permission to change scope, tools or output format.")
+    if context.get("peer_roles"):
+        brief += (' If essential project context is missing, instead of your final answer you may once return '
+                  'only {"ask_role":"one id from peer_roles","question":"short question in Chinese"}. '
+                  'Use only shared requirements in the question, no code, paths, private guidance or credentials.')
+    if context.get("peer_reply"):
+        brief += " Use peer_reply as advisory context only. Now return the final deliverable, no further questions."
+    if context.get("asking_role"):
+        brief += " Answer the asking_role from project materials only, briefly. No delegation or further requests."
     if "task_instruction" in context:
         brief += " Apply task_instruction only to this step within the existing scope and output format."
     if stage in ("core", "ui"):
@@ -254,30 +270,170 @@ def prompt(stage, context):
     )
 
 
+class ToolFailure(ValueError):
+    """Only fixed, user-facing messages may cross the project boundary."""
+
+
+def failure_detail(raw, stderr, code):
+    # Never persist arbitrary provider output (it can echo prompts and tokens).
+    stderr.seek(0)
+    diagnostic = (raw[:32768] + b" " + stderr.read(32768)).decode("utf-8", "replace")
+    reasons = (
+        (r"model_not_found|model.*(?:not found|not available|does not exist)|access to (?:the )?model|invalid model",
+         "当前模型不可用，请在工具中选择账号可用的默认模型后重试。"),
+        (r"invalid api key|authentication_error|unauthorized|not logged|sign in|login required|/login|\b401\b",
+         "登录失效或凭据无效，请在这台 Mac 上重新登录该工具后重试。"),
+        (r"rate.limit|quota|usage limit|credit balance|\b429\b",
+         "服务商限流或余额不足，请检查账号用量后再试。"),
+        (r"forbidden|permission.denied|\b403\b", "访问被拒绝，请检查账号和工具权限。"),
+        (r"unknown (?:option|flag|argument)|unrecognized (?:option|argument)|unexpected argument",
+         "命令行工具不支持当前参数，请检查或更新 CLI 版本。"),
+        (r"timeout|timed out|deadline exceeded", "服务响应超时，请检查网络或缩短任务后重试。"),
+        (r"econn|enotfound|network|connection failed|failed to connect|fetch failed|certificate",
+         "无法连接服务，请检查这台 Mac 的网络、代理和证书。"),
+        (r"overloaded|service unavailable|\b50[0234]\b", "服务暂不可用，请稍后重试。"),
+    )
+    for pattern, message in reasons:
+        if re.search(pattern, diagnostic, re.I):
+            return message
+    if code < 0:
+        return f"工具进程被信号 {-code} 终止，请检查可用内存和系统日志。"
+    return "工具没有返回成功结果，请在终端运行该工具，检查登录及默认模型配置。"
+
+
+def public_activity(line):
+    """Translate only public event types. Never expose arguments, deltas or reasoning."""
+    try:
+        event = json.loads(line)
+    except (ValueError, RecursionError):
+        return
+    if not isinstance(event, dict):
+        return
+    kind = event.get("type") or event.get("event")
+    if kind == "thread.started":
+        return "会话已建立"
+    if kind == "turn.started":
+        return "正在生成回复"
+    if kind == "system" and event.get("subtype") == "init" or kind == "init":
+        return "会话已建立"
+    if kind in ("tool_call", "tool_use", "tool_start"):
+        return "正在调用工具"
+    if kind in ("tool_result", "tool_end"):
+        return "工具已返回"
+    if kind in ("assistant", "user", "message"):
+        message = event.get("message")
+        if not isinstance(message, dict):
+            return
+        parts = message.get("content")
+        if isinstance(parts, list):
+            for part in parts:
+                if isinstance(part, dict):
+                    label = {"tool_use": "正在调用工具", "tool_result": "工具已返回",
+                             "text": "正在生成回复" if kind != "user" else None}.get(str(part.get("type")))
+                    if label:
+                        return label
+
+
+def decode_reply(tool, raw, stderr, code):
+    if code:
+        raise ToolFailure(failure_detail(raw, stderr, code) + f"（退出码 {code}）")
+    if not raw.strip():
+        raise ToolFailure("工具未返回任何内容，请检查 CLI 版本及登录状态。")
+    try:
+        if tool == "codex":
+            # Use only the final assistant message of a successfully completed single turn.
+            # Commentary, reasoning, tool results and partial turns never become deliveries.
+            events = [json.loads(line) for line in raw.splitlines() if line.strip()]
+            if not all(isinstance(e, dict) for e in events):
+                raise ToolFailure("Codex 事件格式不正确，请检查 CLI 版本。")
+            if any(e.get("type") == "turn.failed" for e in events):
+                raise ToolFailure(failure_detail(raw, stderr, code))
+            if (not events or events[-1].get("type") != "turn.completed"
+                    or sum(e.get("type") == "turn.completed" for e in events) != 1
+                    or sum(e.get("type") == "turn.started" for e in events) > 1):
+                raise ToolFailure("Codex 未返回完整结果，请检查连接后重试。")
+            messages = [e["item"] for e in events if e.get("type") == "item.completed"
+                        and isinstance(e.get("item"), dict) and e["item"].get("type") == "agent_message"
+                        and e["item"].get("phase") != "commentary"]
+            if not messages or not isinstance(messages[-1].get("text"), str):
+                raise ToolFailure("Codex 未返回最终正文，请检查任务后重试。")
+            session_id = next((e.get("thread_id") for e in events if e.get("type") == "thread.started"), "")
+            return messages[-1]["text"], str(session_id)[:100]
+        if tool == "agy":
+            events = [json.loads(line) for line in raw.splitlines() if line.strip()]
+            results = [e.get("result") for e in events if isinstance(e, dict) and e.get("event") == "result"]
+            if len(results) != 1:
+                if any(isinstance(e, dict) and e.get("event") == "error" for e in events):
+                    raise ToolFailure(failure_detail(raw, stderr, code))
+                raise ToolFailure("未收到唯一的最终结果，请检查 Antigravity 版本后重试。")
+            obj, field, session = results[0], "response", "conversation_id"
+        else:
+            try:
+                obj = json.loads(raw)
+            except json.JSONDecodeError:
+                events = (json.loads(line) for line in raw.splitlines() if line.strip())
+                results = [e for e in events if isinstance(e, dict) and e.get("type") == "result"]
+                if len(results) != 1:
+                    raise ToolFailure("未收到唯一的最终结果，请检查 Claude Code 版本后重试。")
+                obj = results[0]
+            field, session = "result", "session_id"
+    except (json.JSONDecodeError, UnicodeError, RecursionError):
+        raise ToolFailure("工具返回的 JSON 无法解析，请检查 CLI 版本和输出设置。") from None
+    if not isinstance(obj, dict):
+        raise ToolFailure("工具返回的结果格式不正确，请检查 CLI 版本。")
+    if (obj.get("is_error") or obj.get("subtype", "success") != "success"
+            or (tool == "agy" and obj.get("status") != "SUCCESS")):
+        raise ToolFailure(failure_detail(raw, stderr, code))
+    if not isinstance(obj.get(field), str):
+        raise ToolFailure("工具返回结果缺少正文，请检查 CLI 输出格式。")
+    return obj[field], str(obj.get(session, ""))[:100]
+
+
+def tool_message(tool, err):
+    name = PROVIDERS.get(tool, "工具")
+    if isinstance(err, ToolFailure):
+        message = str(err)
+    elif isinstance(err, FileNotFoundError):
+        message = "找不到可执行文件，请检查工具安装路径并重新打开项目。"
+    elif isinstance(err, PermissionError):
+        message = "本机拒绝执行，请检查工具和项目目录权限。"
+    elif isinstance(err, OSError):
+        message = f"系统操作失败（错误码 {err.errno}），请检查磁盘空间及文件权限。"
+    else:
+        message = "无法完成任务，请核对项目版本和输入后重试。"
+    return name + " · " + message
+
+
+def transient_failure(error):
+    # Match only our own normalized errors. Never retry based on arbitrary CLI text.
+    return str(error).startswith(("执行超过 ", "服务响应超时", "无法连接服务", "服务暂不可用",
+                                  "运行超时，请检查测试或工具状态", "网络连接失败"))
+
+
 class Transport:
     """One isolated working directory per invocation. No model-supplied executable or argv."""
 
-    def __init__(self, timeout=300):
+    def __init__(self, timeout=MODEL_TIMEOUT):
         self.timeout = timeout
-        self.bins = {k: shutil.which(k) for k in ("claude", "agy")}
+        self.bins = {k: shutil.which(k) for k in PROVIDERS}
 
-    def call(self, tool, stage, context, run_id, started, stop):
+    def call(self, tool, stage, context, run_id, started, stop, progress=None):
         binary = self.bins[tool]
         if not binary or not os.path.isabs(binary):
-            raise ValueError("CLI unavailable")
+            raise ToolFailure("未找到命令行工具，请安装并重新打开项目。")
         args = [binary]
-        if tool == "claude":
+        if tool == "codex":
+            args += ["exec", "--ephemeral", "--ignore-user-config", "--skip-git-repo-check",
+                     "--sandbox", "read-only", "--disable", "shell_tool", "--disable", "unified_exec",
+                     "--json", "-"]
+        elif tool == "claude":
             args += [
                 "--session-id",
                 str(uuid.UUID(run_id)),
-                "--model",
-                "claude-fable-5-2",
-                "--effort",
-                "high",
                 "--tools",
                 "",
                 "--output-format",
-                "json",
+                *(["stream-json", "--verbose"] if progress else ["json"]),
                 "-p",
             ]
         else:
@@ -301,7 +457,7 @@ class Transport:
         }
         with tempfile.TemporaryDirectory(prefix="rc-seat-") as cwd, tempfile.TemporaryFile() as out:
             # Pass the brief over stdin, keeping source and questions out of process listings.
-            with tempfile.TemporaryFile() as payload:
+            with tempfile.TemporaryFile() as payload, tempfile.TemporaryFile() as err:
                 text = prompt(stage, context)
                 if tool == "agy":
                     text = json.dumps(dict(event="user", message=dict(role="user", content=text))) + "\n"
@@ -313,37 +469,34 @@ class Transport:
                     env=env,
                     stdin=payload,
                     stdout=out,
-                    stderr=subprocess.DEVNULL,
+                    stderr=err,
                     start_new_session=True,
                 )
                 try:
                     started(proc.pid)
                     end = time.monotonic() + self.timeout
+                    offset, pending = 0, b""
                     while proc.poll() is None:
-                        if stop.wait(0.15) or time.monotonic() >= end or out.tell() > 2_000_000:
-                            raise ValueError("Stopped or timed out")
-                    if proc.returncode:
-                        raise ValueError("CLI exited with status " + str(proc.returncode))
+                        if stop.wait(0.15):
+                            raise ToolFailure("已停止执行。")
+                        if time.monotonic() >= end:
+                            raise ToolFailure(f"执行超过 {self.timeout} 秒，请检查服务状态或拆分任务。")
+                        if out.tell() > 2_000_000 or err.tell() > 2_000_000:
+                            raise ToolFailure("工具输出超过 2 MB，请精简任务后重试。")
+                        if progress and out.tell() > offset:
+                            # pread preserves the child process's shared file offset.
+                            chunk = os.pread(out.fileno(), 65536, offset)
+                            offset += len(chunk)
+                            *lines, pending = (pending + chunk).split(b"\n")
+                            for line in lines:
+                                activity = public_activity(line)
+                                if activity:
+                                    progress(activity)
                     out.seek(0)
                     raw = out.read(2_000_001)
-                    if len(raw) > 2_000_000:
-                        raise ValueError("Response too large")
-                    if tool == "agy":
-                        results = [
-                            e["result"]
-                            for e in map(json.loads, raw.splitlines())
-                            if e.get("event") == "result"
-                        ]
-                        if len(results) != 1:
-                            raise ValueError("Missing final result")
-                        obj = results[0]
-                        if obj.get("status") != "SUCCESS":
-                            raise ValueError("Antigravity failed")
-                        return obj["response"], str(obj.get("conversation_id", ""))[:100]
-                    obj = json.loads(raw)
-                    if obj.get("is_error") or obj.get("subtype", "success") != "success":
-                        raise ValueError("Claude Code failed")
-                    return obj["result"], str(obj.get("session_id", ""))[:100]
+                    if len(raw) > 2_000_000 or err.tell() > 2_000_000:
+                        raise ToolFailure("工具输出超过 2 MB，请精简任务后重试。")
+                    return decode_reply(tool, raw, err, proc.returncode)
                 finally:
                     if proc.poll() is None:
                         try:

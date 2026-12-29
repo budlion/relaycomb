@@ -1,5 +1,6 @@
 """No model credentials required. Workers are replaceable file-editing fixtures."""
 import io
+import json
 import os
 from pathlib import Path
 import sys
@@ -43,6 +44,26 @@ test('integration', () => assert.equal(require('./a')+require('./b')+require('./
     def execute(self):
         p.develop(self.root,self.spec,self.stop,self.state.update)
 
+    @patch.object(p,"RETRY_DELAY",0)
+    @patch.object(p,"verify_project")
+    def test_transient_failure_retries_on_clean_tree(self,verify):
+        failed=[]
+        def edit(tool,folder,goal,paths,stop):
+            path=folder/paths[0]
+            if tool=="claude":
+                if not failed:
+                    failed.append(folder)
+                    path.write_text("partial")
+                    raise ValueError("网络连接失败")
+                self.assertNotEqual(folder,failed[0])
+                self.assertNotIn("partial",path.read_text())
+            self.edit(tool,folder,goal,paths,stop)
+        with patch.object(p,"agent",side_effect=edit):
+            self.execute()
+        self.assertEqual(len(failed),1)
+        self.assertEqual(len(self.calls),3)
+        verify.assert_called_once()
+
     @patch.object(p,"verify_project")
     def test_isolation_and_export(self,verify):
         barrier=threading.Barrier(3,timeout=8)
@@ -56,10 +77,25 @@ test('integration', () => assert.equal(require('./a')+require('./b')+require('./
         self.assertEqual(len(set(path for _,path in self.calls)),3)
         self.assertEqual((self.root/"a.js").read_text(),"unsaved local changes")
         record=dict(self.spec,**self.state,status="passed",native=True)
-        with zipfile.ZipFile(io.BytesIO(p.bundle(self.root,record))) as archive:
-            self.assertIn("verification.json",archive.namelist())
-            self.assertEqual(archive.read("project/a.js"),b"module.exports = 1;\n")
+        # A Git-managed TMPDIR used to make git apply skip every file without error.
+        with patch.object(tempfile, "tempdir", str(self.root)):
+            data = p.bundle(self.root,record)
+        with zipfile.ZipFile(io.BytesIO(data)) as archive:
+            self.assertEqual(json.loads(archive.read("verification.json"))["sourceSha256"],
+                             record["sourceSha256"])
+            for name in ("a.js", "b.js", "c.js"):
+                self.assertEqual(archive.read("project/" + name),b"module.exports = 1;\n")
             self.assertNotIn("project/secret.js",archive.namelist())
+        with self.assertRaisesRegex(ValueError,"导出源码"):
+            p.bundle(self.root, dict(record, paths=["a.js", "b.js", "c.js"]))
+
+    def test_reject_source_changed_during_verification(self):
+        def mutate(check, *args):
+            (check / "a.js").write_text("module.exports = 2;\n")
+        with patch.object(p, "agent", side_effect=self.edit), patch.object(p, "verify_project", mutate):
+            with self.assertRaisesRegex(ValueError, "测试期间"):
+                self.execute()
+        self.assertNotIn("sourceSha256", self.state)
 
     @patch.object(p,"verify_project")
     def test_retry_one(self,verify):
@@ -144,3 +180,58 @@ test('integration', () => assert.equal(require('./a')+require('./b')+require('./
         (self.root/"sum_test.go").write_text('package sum\nimport "testing"\nfunc TestSum(t *testing.T) {if Sum(2,3)!=5 {t.Fail()}}\n')
         p.verify_project(self.root,p.checks(["go.mod"]),self.stop,self.state.update)
         self.assertEqual(self.state["exitCode"],0)
+
+    @patch("fs_team_verify.sys.platform", "darwin")
+    @patch("fs_team_verify.subprocess.check_output")
+    def test_selected_toolchain_boundary(self, output):
+        from fs_team_verify import selected_xcode
+        for name in ("Xcode.app", "Xcode-27.2.app", "Xcode Beta.app"):
+            output.return_value = "/Applications/" + name + "/Contents/Developer\n"
+            self.assertEqual(selected_xcode(), Path("/Applications") / name)
+        for path in ("/", "/Applications", "/tmp/Xcode.app/Contents/Developer",
+                     "/Applications/Xcode.app/Contents", "/Library/Developer/CommandLineTools"):
+            output.return_value = path
+            self.assertIsNone(selected_xcode())
+        output.side_effect = OSError()
+        self.assertIsNone(selected_xcode())
+
+    @unittest.skipUnless(os.getenv("RELAY_VERIFY_MAC") and p.shutil.which("cargo"), "macOS Cargo")
+    def test_cargo(self):
+        (self.root/"Cargo.toml").write_text('[package]\nname="fixture"\nversion="0.1.0"\nedition="2021"\n')
+        (self.root/"Cargo.lock").write_text('version = 3\n[[package]]\nname = "fixture"\nversion = "0.1.0"\n')
+        (self.root/"src").mkdir()
+        (self.root/"src/lib.rs").write_text('#[test] fn sum(){assert_eq!(1+1,2);}')
+        p.verify_project(self.root,p.checks(["Cargo.toml"]),self.stop,self.state.update)
+        self.assertEqual(self.state["exitCode"],0)
+
+    @unittest.skipUnless(os.getenv("RELAY_VERIFY_MAC") and p.shutil.which("swift"), "macOS SwiftPM")
+    def test_swiftpm_isolated_xctest(self):
+        (self.root/"Package.swift").write_text("""// swift-tools-version: 5.9
+import PackageDescription
+let package = Package(name: "Fixture", platforms: [.macOS(.v14)], targets: [
+    .target(name: "Fixture"), .testTarget(name: "FixtureTests", dependencies: ["Fixture"])
+])
+""")
+        sources = self.root/"Sources/Fixture"
+        tests = self.root/"Tests/FixtureTests"
+        sources.mkdir(parents=True)
+        tests.mkdir(parents=True)
+        (sources/"Sum.swift").write_text("public func sum(_ a:Int,_ b:Int)->Int { a+b }")
+        probe = self.root.parent / "outside"
+        probe.write_text("private")
+        (tests/"SumTests.swift").write_text("""import XCTest
+import Fixture
+final class SumTests: XCTestCase {
+    func testSum() {
+        XCTAssertEqual(Fixture.sum(1,1), 2)
+        let external = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("outside")
+        XCTAssertThrowsError(try Data(contentsOf: external))
+        XCTAssertThrowsError(try Data().write(to: external))
+    }
+}
+""")
+        p.verify_project(self.root,p.checks(["Package.swift"]),self.stop,self.state.update)
+        self.assertEqual(self.state["exitCode"],0)
+        self.assertEqual(probe.read_text(), "private")

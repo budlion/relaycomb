@@ -56,6 +56,10 @@
  <symbol id="r6-claude" viewBox="0 0 40 40">
   <path fill="url(#r6-orange)" d="m17.3 1.2 3.2-.3 1.1 12.6 6.9-10.4 3 1.8-6.2 11.2 11.6-5.2 1.7 3.1-11.3 6.1 12 2.4-.6 3.7-12.9-1.7 8 9.6-2.8 2.2-9.1-9.7.2 12.9-3.7.1-.9-13.2-6.8 11.4-3-1.9 6.2-11.1L2.6 30 .9 26.5l11.8-6.2L.6 18l.8-3.6 12.2 1.5-8.4-9 2.9-2.6 9.8 9.4Z"/>
  </symbol>
+ <symbol id="r6-codex" viewBox="0 0 40 40">
+  <rect x="2" y="2" width="36" height="36" rx="11" fill="url(#r6-blue)"/>
+  <path d="m11 13 7 7-7 7m10 0h8" fill="none" stroke="#fff" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"/>
+ </symbol>
  <symbol id="r6-agy" viewBox="0 0 40 40">
   <path fill="url(#r6-ag)" d="M1 32C10 32 6 4 19.9 4q5.6 0 8 6L21 22c-9-1-9.5 13-19 13Z"/>
   <path fill="url(#r6-agr)" d="M20 4c14 0 10 28 19 28l-1 3c-9.5 0-10-14-19-13L16 12Z"/>

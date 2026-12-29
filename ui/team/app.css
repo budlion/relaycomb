@@ -2,8 +2,19 @@
   box-sizing: border-box;
 }
 :root {
+  /* Shared by both workspace modes and all sheets. Canvas labels use their own scale. */
+  --type-meta: 12px;
+  --type-control: 13px;
+  --type-body: 14px;
+  --type-title: 16px;
+  --type-document: 18px;
+  --panel-gap: 8px;
+  --section-gap: 16px;
+  --motion-in: 180ms;
+  --motion-out: 160ms;
+  --motion-curve: cubic-bezier(.2, .75, .25, 1);
   font:
-    14px/1.55 -apple-system,
+    var(--type-body)/1.55 -apple-system,
     BlinkMacSystemFont,
     'SF Pro Text',
     'PingFang SC',
@@ -44,7 +55,7 @@
 }
 body {
   margin: 0;
-  padding: 10px;
+  padding: var(--panel-gap);
   background: linear-gradient(136deg, light-dark(#f2f4f6, #101920), var(--back));
   min-height: 100vh;
 }
@@ -71,7 +82,7 @@ button {
   cursor: pointer;
   text-align: left;
   padding: 0;
-  font-size: 13px;
+  font-size: var(--type-control);
   font-weight: 560;
   transition:
     color 0.17s,
@@ -120,19 +131,19 @@ b {
   letter-spacing: -0.02em;
 }
 h1 {
-  font-size: 19px;
+  font-size: var(--type-document);
   line-height: 1.25;
 }
 h2 {
-  font-size: 20px;
-  letter-spacing: -0.035em;
+  font-size: var(--type-document);
+  letter-spacing: -0.015em;
   line-height: 1.36;
 }
 h3 {
-  font-size: 16px;
+  font-size: var(--type-title);
 }
 h4 {
-  font-size: 12px;
+  font-size: var(--type-meta);
   color: var(--dim);
   font-weight: 590;
   letter-spacing: 0.05em;
@@ -140,12 +151,12 @@ h4 {
 p,
 small {
   color: var(--dim);
-  font-size: 12px;
+  font-size: var(--type-meta);
   display: block;
   font-weight: 450;
 }
 p {
-  font-size: 13px;
+  font-size: var(--type-control);
   line-height: 1.72;
   margin-top: 6px;
 }
@@ -185,10 +196,10 @@ p {
     inset 0 0 0 1.2px var(--glint),
     0 0 0 1px var(--line),
     0 18px 48px -14px var(--shade);
-  height: calc(100dvh - 20px);
+  height: calc(100dvh - 2 * var(--panel-gap));
   min-height: 520px;
-  padding: 0 14px 14px;
-  column-gap: 12px;
+  padding: 0 var(--panel-gap) var(--panel-gap);
+  column-gap: var(--panel-gap);
 }
 .shell:after {
   content: '';
@@ -253,7 +264,7 @@ p {
 .brand {
   margin: 0 4px 4px;
   gap: 8px;
-  font-size: 14px;
+  font-size: var(--type-body);
   font-weight: 600;
 }
 .brand > svg {
@@ -291,7 +302,7 @@ p {
   text-overflow: ellipsis;
 }
 .ticket b {
-  font-size: 13px;
+  font-size: var(--type-control);
   font-weight: 560;
   line-height: 19px;
   letter-spacing: normal;
@@ -301,7 +312,7 @@ p {
   align-items: center;
   gap: 5px;
   color: var(--dim);
-  font-size: 12px;
+  font-size: var(--type-meta);
   font-weight: 450;
   line-height: 17px;
 }
@@ -343,7 +354,7 @@ p {
     padding: 12px 8px 8px;
   }
   #rail .brand {
-    font-size: 13px;
+    font-size: var(--type-control);
     gap: 6px;
     margin-bottom: 2px;
   }
@@ -394,7 +405,7 @@ p {
   background: var(--paper);
   backdrop-filter: var(--frost);
   color: var(--ink);
-  font-size: 13px;
+  font-size: var(--type-control);
   line-height: 1.45;
   overflow-wrap: anywhere;
 }
@@ -413,7 +424,7 @@ p {
   }
 }
 .resource .row b {
-  font-size: 12px;
+  font-size: var(--type-meta);
 }
 .resource .row {
   gap: 7px;
@@ -427,7 +438,7 @@ p {
 .railfoot summary {
   width: fit-content;
   min-height: 32px;
-  font-size: 12px;
+  font-size: var(--type-meta);
   font-weight: 500;
   color: var(--dim);
   font-variant-numeric: tabular-nums;
@@ -457,7 +468,7 @@ p {
   min-width: 0;
 }
 .title small {
-  font-size: 12px;
+  font-size: var(--type-meta);
   margin-top: 3px;
 }
 .title .icon,
@@ -480,7 +491,7 @@ p {
   padding: 7px 16px;
   border-radius: 26px;
   color: var(--dim);
-  font-size: 13px;
+  font-size: var(--type-control);
 }
 .switch [aria-pressed='true'],
 .chip[aria-pressed='true'] {
@@ -506,7 +517,7 @@ p {
 }
 .ctrl,
 .chip {
-  font-size: 13px;
+  font-size: var(--type-control);
   min-height: 34px;
   padding: 6px 13px;
   border-radius: 18px;
@@ -520,7 +531,7 @@ p {
   box-shadow: none;
   color: var(--teal);
   background: none;
-  font-size: 12px;
+  font-size: var(--type-meta);
 }
 .ctrl.cta {
   color: white;
@@ -540,7 +551,7 @@ p {
 }
 .badge,
 .tinted {
-  font-size: 12px;
+  font-size: var(--type-meta);
   font-weight: 570;
   line-height: 1.4;
   color: var(--teal);
@@ -576,7 +587,7 @@ p {
 }
 .maptop .ctrl {
   min-height: 32px;
-  font-size: 12px;
+  font-size: var(--type-meta);
 }
 .status {
   color: var(--teal);
@@ -621,7 +632,7 @@ p {
   padding: 10px 12px 26px;
 }
 .doc h2 {
-  font-size: 25px;
+  font-size: var(--type-document);
 }
 .group {
   border-radius: 18px;
@@ -634,7 +645,7 @@ p {
   padding: 13px 0;
   width: 100%;
   text-align: left;
-  font-size: 13px;
+  font-size: var(--type-control);
 }
 .row + .row,
 .person + .person {
@@ -652,7 +663,7 @@ p {
   line-height: 1.55;
 }
 .info {
-  font-size: 13px;
+  font-size: var(--type-control);
   background: var(--tint);
   color: var(--teal);
   border-radius: 16px;
@@ -672,7 +683,7 @@ p {
 }
 label {
   display: block;
-  font-size: 13px;
+  font-size: var(--type-control);
   color: var(--dim);
   font-weight: 560;
 }
@@ -688,13 +699,13 @@ textarea {
   resize: vertical;
   box-shadow: inset 0 0 0 1px var(--line);
   font-weight: 430;
-  font-size: 14px;
+  font-size: var(--type-body);
 }
 textarea {
   min-height: 92px;
 }
 .chip {
-  font-size: 12px;
+  font-size: var(--type-meta);
   gap: 4px;
   padding: 7px 11px;
   background: var(--low);
@@ -725,7 +736,7 @@ textarea {
 .journal li {
   position: relative;
   padding: 1px 0 18px;
-  font-size: 13px;
+  font-size: var(--type-control);
 }
 .journal li:before {
   content: '';
@@ -741,13 +752,13 @@ textarea {
 #footer {
   margin-top: 13px;
   text-align: center;
-  font-size: 12px;
+  font-size: var(--type-meta);
   color: var(--dim);
 }
 
 /* Only the body scrolls. The title, validation result and commit stay reachable. */
 dialog {
-  --sheet-pad: clamp(15px, 3vw, 22px);
+  --sheet-pad: var(--section-gap);
   padding: 0;
   top: var(--chrome-inset);
   width: min(486px, calc(100vw - 28px));
@@ -766,7 +777,7 @@ dialog {
 dialog[open] {
   display: flex;
   flex-direction: column;
-  animation: sheet-in 0.2s cubic-bezier(0.2, 0.7, 0.25, 1);
+  animation: sheet-in var(--motion-in) var(--motion-curve);
 }
 dialog::backdrop {
   background: light-dark(#0b21352e, #0006);
@@ -776,7 +787,7 @@ dialog > .split {
   position: absolute;
   top: 0;
   inset-inline: var(--sheet-pad);
-  height: 68px;
+  height: 56px;
   pointer-events: none;
 }
 dialog > .split .icon {
@@ -786,10 +797,11 @@ dialog > .split .icon {
 }
 #modalTitle {
   flex: none;
-  padding: 20px calc(var(--sheet-pad) + 42px) 18px calc(var(--sheet-pad) + 38px);
-  min-height: 68px;
-  font-size: 18px;
-  line-height: 28px;
+  padding: 16px calc(var(--sheet-pad) + 40px) 16px calc(var(--sheet-pad) + 36px);
+  min-height: 56px;
+  font-size: var(--type-title);
+  line-height: 24px;
+  overflow-wrap: anywhere;
 }
 .sheet-body {
   min-height: 0;
@@ -798,8 +810,8 @@ dialog > .split .icon {
   scrollbar-width: thin;
   display: flex;
   flex-direction: column;
-  gap: 14px;
-  padding: 5px var(--sheet-pad) 20px;
+  gap: 12px;
+  padding: 4px var(--sheet-pad) var(--section-gap);
 }
 .sheet-body > * {
   flex-shrink: 0;
@@ -818,7 +830,7 @@ dialog > footer {
   align-items: center;
   gap: 10px;
   border-top: 1px solid var(--line);
-  padding: 13px var(--sheet-pad) 15px;
+  padding: 12px var(--sheet-pad);
   background: var(--low);
 }
 dialog > footer:empty {
@@ -838,7 +850,7 @@ dialog > footer .ctrl {
   opacity: 0;
   padding: 12px 18px;
   border-radius: 23px;
-  font-size: 13px;
+  font-size: var(--type-control);
   z-index: 9;
   background: var(--ink);
   color: var(--base);
@@ -933,7 +945,7 @@ h1 {
   overflow-wrap: anywhere;
 }
 .details {
-  font-size: 13px;
+  font-size: var(--type-control);
   line-height: 1.7;
   margin-top: 7px;
   color: var(--dim);
@@ -941,7 +953,7 @@ h1 {
 }
 details {
   min-width: 0;
-  font-size: 13px;
+  font-size: var(--type-control);
   overflow-wrap: anywhere;
 }
 summary {
@@ -997,12 +1009,12 @@ fieldset {
   padding: 0;
 }
 legend {
-  font-size: 13px;
+  font-size: var(--type-control);
   font-weight: 550;
   margin-bottom: 6px;
 }
 #fail {
-  font-size: 13px;
+  font-size: var(--type-control);
   color: var(--amber);
 }
 #fail:empty {
@@ -1013,14 +1025,14 @@ legend {
   gap: 10px;
 }
 code {
-  font-size: 12px;
+  font-size: var(--type-meta);
   overflow-wrap: anywhere;
 }
 .tools .badge {
   white-space: normal;
 }
 dialog .info {
-  font-size: 12px;
+  font-size: var(--type-meta);
 }
 select {
   display: block;
@@ -1096,6 +1108,11 @@ select {
     flex: auto;
     max-height: min(62dvh, 996px);
   }
+  /* In classic the toolbar stacks above the map and the composer sticks to
+     the viewport. Leave room for the legend and live handoff row as well. */
+  .shell:not(.workbench) #canvas .rc6g-port {
+    max-height: clamp(180px, 100dvh - 366px - var(--chrome-inset), 62dvh);
+  }
   .lens {
     overflow: visible;
     margin-top: 13px;
@@ -1129,11 +1146,11 @@ select {
     flex: 0 0 auto;
   }
   .tools .badge {
-    font-size: 11px;
+    font-size: var(--type-meta);
     padding: 4px 6px;
   }
   h1 {
-    font-size: 16px;
+    font-size: var(--type-title);
   }
   .maptop {
     padding-inline: 0;
@@ -1146,7 +1163,7 @@ select {
   }
   input,
   textarea {
-    font-size: 16px;
+    font-size: var(--type-title);
   }
   #flash {
     bottom: 10px;

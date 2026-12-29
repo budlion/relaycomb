@@ -4,8 +4,8 @@
 <key>CFBundleExecutable</key><string>RelayCombTeam</string>
 <key>CFBundleIconFile</key><string>RelayComb</string>
 <key>CFBundleIdentifier</key><string>app.relaycomb.team.preview</string>
-<key>CFBundleName</key><string>RelayComb Team Preview</string>
-<key>CFBundleVersion</key><string>4</string>
+<key>CFBundleName</key><string>RelayComb Team</string>
+<key>CFBundleVersion</key><string>5</string>
 <key>CFBundleShortVersionString</key><string>6.0.0</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>LSMinimumSystemVersion</key><string>14.0</string>

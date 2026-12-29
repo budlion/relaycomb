@@ -1,3 +1,4 @@
+import { draftMap } from './drafts.js';
 import {
   matchMembers,
   mentionIndex,
@@ -9,7 +10,7 @@ import {
   askBlocker,
   missingTools,
 } from './directory.js';
-const engines = { claude: 'Claude Code', agy: 'Antigravity' };
+const engines = { claude: 'Claude Code', agy: 'Antigravity', codex: 'Codex' };
 const operations = {
   startCheck: '确认验证',
   create: '确认创建',
@@ -103,6 +104,9 @@ function confirmButtonLabel(body, calls) {
 }
 
 export function createCommand({
+  reduced,
+  openPlugins,
+  openTemplate,
   api,
   svg,
   providers,
@@ -130,7 +134,11 @@ export function createCommand({
   }
 
   const dock = document.querySelector('#dock');
-  const drafts = new Map();
+  const drafts = draftMap('main');
+  // Only a boolean crosses the native boundary. Include drafts on other tasks.
+  window.relayCombHasDrafts = () => Boolean(
+    drafts.size || mounted?.input.value || window.relayCombHasAskDrafts?.() || window.relayCombHasFormDrafts?.()
+  );
   const follow = new Map();
   const scope = () => JSON.stringify([getData().project, getTask()?.id, getTask()?.rev]);
   let mounted;
@@ -201,7 +209,7 @@ export function createCommand({
       '<div class="command-result" role="status" tabindex="-1"></div>' +
       '<div class="targets" id="addressees" role="listbox" aria-label="节点、角色与成员" hidden></div>' +
       '<div class="route" hidden><small role="status"></small><button type="button" data-command="dispatch">派发任务</button></div>' +
-      '<div class="wb-only skill-options" hidden><button type="button" data-skill="parallel">并行开发</button><button type="button" data-skill="verify">本地验证</button><button type="button" data-skill="review">评审设计</button><button type="button" data-skill="setup">配置节点</button><button type="button" data-skill="status">查询进度</button><button type="button" data-skill="library">角色库</button></div>'+
+      '<div class="wb-only skill-options" hidden><button type="button" data-skill="parallel">并行开发</button><button type="button" data-skill="verify">本地验证</button><button type="button" data-skill="review">评审设计</button><button type="button" data-skill="setup">配置节点</button><button type="button" data-skill="status">查询进度</button><button type="button" data-skill="library">角色库</button><button type="button" data-skill="plugins">工作流模板</button></div>'+
       '<div class="command-editor"><button type="button" class="wb-only" data-desk="pick" title="打开文件预览" aria-label="打开文件预览">'+ic('plus')+'</button><button type="button" class="wb-only" data-command="skills">/ 技能</button>' +
       '<button type="button" data-command="mention" title="选择节点、角色或成员" aria-label="选择节点、角色或成员">@</button>' +
       '<textarea name="command" rows="1" aria-label="给超级节点的指令" placeholder="提需求、配节点，或 @ 成员对话…" title="回车发送，Shift + 回车换行" aria-autocomplete="list" aria-controls="addressees"></textarea>' +
@@ -397,7 +405,7 @@ export function createCommand({
     // Reuse the outgoing chips for the exit animation. Keyboard routing changes immediately.
     function closeTargets() {
       if (targets.hidden) return;
-      if (!matchMedia('(prefers-reduced-motion: reduce)').matches && targets.animate) {
+      if (!reduced() && targets.animate) {
         const offset = targets.scrollLeft;
         const ghost = document.createElement('div');
         ghost.className = 'departing';
@@ -486,11 +494,13 @@ export function createCommand({
       input.setSelectionRange(next.caret, next.caret);
       edit();
       suggest(false);
-      if (!route.hidden) route.classList.add('just-picked');
+      if (!route.hidden && !reduced()) route.classList.add('just-picked');
     }
-    route.addEventListener('animationend', (e) => {
+    const clearPulse = e => {
       if (e.animationName === 'route-pulse') route.classList.remove('just-picked');
-    });
+    };
+    route.addEventListener('animationend', clearPulse);
+    route.addEventListener('animationcancel', clearPulse);
     function update() {
       const changed = directory();
       if (changed && input.value && seen && !busy) {
@@ -521,7 +531,7 @@ export function createCommand({
         '">' +
         ic(calls ? 'wave' : 'lock', 14) +
         '<span>' +
-        (calls ? '确认后将调用工具，可能产生费用。' : '不会调用工具。') +
+        (getData().preview === 'sample' ? '离线模拟，不调用外部工具。' : calls ? '确认后将调用工具，可能产生费用。' : '不会调用工具。') +
         '</span></div></div>' +
         '<div class="command-confirm"><button type="button" class="ctrl" data-command="edit">继续修改</button>' +
         '<button type="button" class="ctrl cta" data-command="apply">' +
@@ -584,6 +594,21 @@ export function createCommand({
     async function preview(tool) {
       const text = input.value.trim();
       if (!text || busy || pending || composing || !current()) return;
+      // Explicit role edits take precedence over imported workflow templates.
+      // Keep the original draft until the user has reviewed the existing instructions.
+      const phrase = text.split(/[，,。；;\n]/, 1)[0].trim().replace(/^(?:请帮我|请|帮我)?\s*(?:给|为|把|将)?\s*/, '');
+      const roleEdit = phrase.match(/^[@＠]?(.{1,48}?)\s*(?:的)?(?:更新|修改|编辑|调整|配置)\s*(?:角色|节点)?模板$/u)
+        || phrase.match(/^(?:更新|修改|编辑|调整|配置)\s*[@＠]?(.{1,48}?)\s*的?(?:角色|节点)?模板$/u);
+      if (roleEdit && !text.includes('{')) {
+        const roles = new Set(known.options.filter(o => o.label === roleEdit[1].trim()).map(o => o.role));
+        if (roles.size > 1) return notice('请明确要修改哪个节点的模板。', true);
+        if (roles.size === 1) {
+          try { await openTemplate([...roles][0]); }
+          catch (error) { if (current()) notice(error.message, true); }
+          return;
+        }
+      }
+      if (openPlugins(text)) return clear();
       if (Array.from(text).length > 1200) return notice('指令最多 1200 字，请精简后再试。', true);
       if (!sameTask()) return notice('当前项目或需求已切换，请重新输入。', true);
       if (tool && getData().remote) return notice('远程工作台已禁用按模型提炼，请使用规则解析。', true);
@@ -858,6 +883,7 @@ export function createCommand({
       const skill=button.dataset.skill;
       if(skill&&!pending){
         if(input.value==='/') input.value='';
+        if(skill==='plugins'){edit();return openPlugins()}
         if(skill==='library'){edit();return openLibrary()}
         const snippet={parallel:'/并行 ',verify:'/验证 ',review:'@设计师 请评审以下内容并提出修改建议：',setup:'给界面开发配置 iOS 开发者，用 Claude 和 Antigravity 并行',status:'查看测试进度'}[skill];
         input.value=snippet+(input.value?' '+input.value:'');edit();input.focus();return;

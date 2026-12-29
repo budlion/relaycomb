@@ -1,4 +1,4 @@
-// From the repo root: node tests/team-workspace.cjs [chrome-path]. Synthetic preview only.
+// From the repo root: node tests/team-godot.cjs [chrome-path]. Synthetic preview only.
 const { chromium } = require('playwright');
 const assert = require('node:assert/strict');
 const { spawn } = require('node:child_process');

@@ -1,8 +1,8 @@
 /* One type scale for node inspection. Keep the document and canvas independent. */
 .lens {
-  --lens-heading: 14px;
-  --lens-body: 13px;
-  --lens-meta: 12px;
+  --lens-heading: var(--type-body);
+  --lens-body: var(--type-control);
+  --lens-meta: var(--type-meta);
   font-size: var(--lens-body);
   position: relative;
   padding: 10px 16px 12px;
@@ -348,7 +348,7 @@ details[data-member-key]:not([open]) > .member-tools {
 }
 .pickers label,
 .lookup {
-  font-size: 13px;
+  font-size: var(--type-control);
   font-weight: 500;
   padding: 10px;
   border-radius: 14px;
@@ -368,6 +368,11 @@ details[data-member-key]:not([open]) > .member-tools {
   height: 16px;
   accent-color: var(--teal);
   margin: 0;
+}
+.pickers label small {
+  display: block;
+  font-weight: 400;
+  overflow-wrap: anywhere;
 }
 .pickers label {
   box-shadow: inset 0 0 0 1px var(--line);
@@ -432,8 +437,8 @@ details[data-member-key]:not([open]) > .member-tools {
   }
 }
 @media (min-width: 800px) and (prefers-reduced-motion: no-preference) {
-  .shell {
-    transition: grid-template-columns 0.23s cubic-bezier(0.22, 0.7, 0.2, 1);
+  .shell:not(.workbench) {
+    transition: grid-template-columns var(--motion-in) var(--motion-curve);
   }
 }
 @media (prefers-reduced-motion: no-preference) {
@@ -492,7 +497,7 @@ details[data-member-key]:not([open]) > .member-tools {
   padding: 0 14px;
   border-radius: 16px;
   line-height: 1.45;
-  font-size: 12.5px;
+  font-size: var(--type-control);
   font-weight: 540;
 }
 .team-shelf #flash.open {

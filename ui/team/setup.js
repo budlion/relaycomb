@@ -225,7 +225,7 @@ export function createSetup({ api, openBox, modal, esc, ic, getData, onChecked }
     }
   }
 
-  function openLibrary(onPick, onApply) {
+  function openLibrary(onPick, onApply, target = '当前节点') {
     const skills = catalog();
     const groups = new Set(Array.from(skills.values(), family));
     const canWrite = getData().writable !== false;
@@ -250,7 +250,7 @@ export function createSetup({ api, openBox, modal, esc, ic, getData, onChecked }
           <small class="library-overflow" hidden></small>
         </div>
         <div class="library-actions">
-          ${canApply ? action('apply', '套用到当前节点', canPick ? '' : 'cta') : ''}
+          ${canApply ? action('apply', '套用到' + esc(target), canPick ? '' : 'cta') : ''}
           ${canPick ? action('add', '添加到流程', 'cta') : ''}
           ${!canWrite ? `<small class="library-readonly">${ic('lock', 13)}只读预览</small>` : ''}
         </div>

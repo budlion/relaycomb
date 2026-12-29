@@ -45,9 +45,43 @@ function table(parent, token) {
 
 function renderImage(parent, token) {
   const alt = token.text || '图片';
-  const src = token.href;
-  if (src.length > 2_800_000 || !/^data:image\/(?:png|jpeg|webp|gif);base64,[a-z0-9+/]+={0,2}$/i.test(src)) {
-    parent.append(alt);
+  const src = token.href || '';
+  if (/^data:image\/svg\+xml(?:;charset=utf-8)?(?:;base64)?,/i.test(src) && src.length < 180000) {
+    try {
+      const [scheme, ...parts] = src.split(',');
+      const payload = parts.join(',');
+      const xml = /;base64$/i.test(scheme)
+        ? new TextDecoder().decode(Uint8Array.from(atob(payload), c => c.charCodeAt(0)))
+        : decodeURIComponent(payload);
+      if (showSVG(parent, xml, alt)) return;
+    } catch { /* fall through to the local picker */ }
+  }
+  if (src.length > 2_800_000 || src !== '/examples/shelf.png' && !/^data:image\/(?:png|jpeg|webp|gif);base64,[a-z0-9+/]+={0,2}$/i.test(src)) {
+    // Do not fetch model-supplied URLs or read arbitrary paths from the host.
+    const pick = add(parent, 'button');
+    pick.type = 'button';
+    pick.className = 'missing-art';
+    pick.textContent = alt + ' · 选择本地图片预览';
+    pick.onclick = () => {
+      const input = document.createElement('input');
+      input.type = 'file';
+      input.accept = 'image/png,image/jpeg,image/webp,image/gif';
+      input.onchange = () => {
+        const file = input.files?.[0];
+        if (!file) return;
+        if (file.size > 16 * 1024 * 1024 || !/^image\/(png|jpeg|webp|gif)$/.test(file.type)) {
+          pick.textContent = '请选择 16 MB 内的 PNG、JPEG、WebP 或 GIF';
+          return;
+        }
+        const img = new Image();
+        const url = URL.createObjectURL(file);
+        img.alt = alt;
+        img.onload = () => { URL.revokeObjectURL(url); pick.replaceWith(img); };
+        img.onerror = () => { URL.revokeObjectURL(url); pick.textContent = '无法解码，请重新选择图片'; };
+        img.src = url;
+      };
+      input.click();
+    };
     return;
   }
   const image = add(parent, 'img');
@@ -77,6 +111,8 @@ function staticAttribute(name, value) {
   if (/^(text-anchor|font-weight|stroke-linecap|stroke-linejoin|fill-rule)$/.test(name)) {
     return /^[a-z0-9-]+$/i.test(value);
   }
+  if (name === 'transform') return /^(?:(?:translate|rotate|scale|matrix)\([0-9.,+ eE-]{1,100}\)\s*){1,6}$/.test(value);
+  if (name === 'font-family') return /^[\w ,'"-]{1,120}$/.test(value);
   if (name === 'd') return /^[MmZzLlHhVvCcSsQqTtAaEe\d.,+\s-]+$/.test(value);
   if (name === 'points') return /^[\d.,+\s-]+$/.test(value);
   return false;
@@ -109,6 +145,15 @@ function staticSVG(source) {
     return node;
   }
   return copy(root, 0);
+}
+
+function showSVG(parent, text, label = '设计图') {
+  const svg = staticSVG(text.trim());
+  if (!svg) return false;
+  svg.setAttribute('role', 'img');
+  svg.setAttribute('aria-label', label);
+  parent.append(svg);
+  return true;
 }
 
 // Links and raw HTML remain text. Only embedded raster images and static SVG can render.
@@ -155,16 +200,12 @@ function render(parent, tokens) {
       case 'table':
         table(parent, token);
         break;
+      case 'html':
+        if (!/^\s*<svg\b/i.test(token.text) || !showSVG(parent, token.text)) parent.append(token.text);
+        break;
       case 'code':
-        if (token.lang?.toLowerCase() === 'svg') {
-          const svg = staticSVG(token.text);
-          if (svg) {
-            svg.setAttribute('role', 'img');
-            svg.setAttribute('aria-label', 'SVG 图形');
-            parent.append(svg);
-            break;
-          }
-        }
+        if (/^(svg|xml|html)?$/i.test(token.lang || '') && /^\s*<svg\b/i.test(token.text)
+            && showSVG(parent, token.text)) break;
         add(add(parent, 'pre'), 'code').textContent = token.text;
         break;
       case 'codespan':
@@ -181,6 +222,18 @@ function render(parent, tokens) {
       default:
         parent.append(token.text ?? token.raw);
     }
+  }
+}
+
+// Old activity records flattened a heading and the following bold label onto one line.
+export function renderFlow(node, text) {
+  const source = text.replace(/^(#{1,6} [^\n]+?) +(?=\*\*[^*]+\*\*)/u, '$1\n\n');
+  node.classList.add('delivery-markdown', 'flow-copy');
+  node.replaceChildren();
+  try {
+    render(node, Lexer.lex(source));
+  } catch {
+    node.textContent = source;
   }
 }
 
@@ -201,10 +254,29 @@ export function bindDelivery(section, text, showSource = false) {
           t.type === 'html' ||
           (t.type === 'paragraph' && t.tokens.every((s) => ['text', 'br', 'html'].includes(s.type))),
       );
-      if (!isPlain) render(formatted, tokens);
+      if (!isPlain || /<svg\b/i.test(text)) render(formatted, tokens);
       if (!formatted.hasChildNodes()) formatted.textContent = text;
     } catch {
       formatted.textContent = text;
+    }
+    for (const image of formatted.querySelectorAll('svg[role="img"], img')) {
+      image.tabIndex = 0;
+      const zoom = () => {
+        const modal = add(document.body, 'dialog');
+        modal.className = 'art-zoom';
+        modal.setAttribute('aria-label', '查看设计图');
+        const close = add(modal, 'button');
+        close.type = 'button';
+        close.textContent = '关闭';
+        modal.append(image.cloneNode(true));
+        modal.onclick = () => modal.close();
+        modal.onclose = () => modal.remove();
+        modal.showModal();
+      };
+      image.onclick = zoom;
+      image.onkeydown = e => {
+        if (['Enter', ' '].includes(e.key)) { e.preventDefault(); zoom(); }
+      };
     }
     const raw = document.createElement('div');
     raw.className = 'delivery-raw';

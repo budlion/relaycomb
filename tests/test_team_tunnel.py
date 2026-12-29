@@ -242,6 +242,40 @@ class TLS(unittest.IsolatedAsyncioTestCase):
             await asyncio.open_connection("127.0.0.1", port)
         self.assertNotIn(self.token, await proc.stderr.read())
 
+    async def test_rebind_same_invitation_checks_summary_without_replaying_pending_request(self):
+        host = await self.client("host", 8000)
+        client = await self.client("join", 8000)
+        await tunnel.send(client.writer, 1, browser_get(8000))
+        _, length = await asyncio.wait_for(tunnel.header(host.reader, tunnel.REQUEST_LIMIT), 4)
+        await host.reader.readexactly(length)
+        await client.close()
+        self.assertEqual(b"", await asyncio.wait_for(host.reader.read(), 4))
+        await self.wait_until(lambda: not self.relay.rooms)
+        host = await self.client("host", 8000)
+        client = await self.client("join", 8000)
+        check = browser_get(8000, "/summary")
+        await tunnel.send(client.writer, 1, check)
+        key, length = await asyncio.wait_for(tunnel.header(host.reader, tunnel.REQUEST_LIMIT), 4)
+        self.assertEqual(key, 1)
+        self.assertEqual(check, await host.reader.readexactly(length))
+        await tunnel.send(host.writer, key, b"ok")
+        key, length = await asyncio.wait_for(tunnel.header(client.reader, tunnel.REPLY_LIMIT), 4)
+        self.assertEqual(await client.reader.readexactly(length), b"ok")
+
+    async def test_sibling_room_on_same_project_port_survives_first_disconnect(self):
+        host = await self.client("host", 8000)
+        first = await self.client("join", 8000)
+        sibling = secret()
+        second_host = await self.client("host", 8000, sibling)
+        second = await self.client("join", 8000, sibling)
+        await first.close()
+        self.assertEqual(b"", await asyncio.wait_for(host.reader.read(), 4))
+        data = browser_get(8000, "/summary")
+        await tunnel.send(second.writer, 1, data)
+        key, length = await asyncio.wait_for(tunnel.header(second_host.reader, tunnel.REQUEST_LIMIT), 4)
+        self.assertEqual(1, key)
+        self.assertEqual(data, await second_host.reader.readexactly(length))
+
     async def test_wrong_token_or_port_replay_and_session_limit(self):
         host = await self.client("host", 8000)
         for role, port, token in (
