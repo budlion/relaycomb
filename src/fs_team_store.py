@@ -212,6 +212,10 @@ class Store:
             CREATE INDEX IF NOT EXISTS by_task ON runs(task,status);
             CREATE UNIQUE INDEX IF NOT EXISTS seats ON runs(seat)
                 WHERE status IN ('reserved','running','stopping','unknown');
+            CREATE TABLE IF NOT EXISTS dispatch_attempts(
+                token TEXT PRIMARY KEY, run TEXT NOT NULL, at INTEGER NOT NULL, state TEXT NOT NULL);
+            CREATE INDEX IF NOT EXISTS dispatch_by_run ON dispatch_attempts(run,state);
+            CREATE UNIQUE INDEX IF NOT EXISTS waiting_dispatch ON dispatch_attempts(run) WHERE state='waiting';
             CREATE TABLE IF NOT EXISTS requests(id TEXT PRIMARY KEY, result TEXT);
             CREATE TABLE IF NOT EXISTS request_payloads(id TEXT PRIMARY KEY, digest TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS workflow_plugins(id TEXT PRIMARY KEY, manifest TEXT);
@@ -261,6 +265,56 @@ class Store:
             self.db.execute("INSERT OR REPLACE INTO private_drafts VALUES(?,?,?)", (project, version + 1, content))
             return dict(version=version + 1)
 
+    def _wait_for_resource(self, run):
+        # A durable positive record is necessary. Missing PID alone cannot prove
+        # non-delivery between a subprocess launch and its started callback.
+        token = uuid.uuid4().hex
+        self.db.execute("INSERT INTO dispatch_attempts VALUES(?,?,?,'waiting')", (token, run, int(time.time())))
+        return token
+
+    def _end_wait(self, run, state):
+        return self.db.execute(
+            "UPDATE dispatch_attempts SET state=? WHERE run=? AND state='waiting'", (state, run)
+        ).rowcount
+
+    def authorize_attempt(self, run, token):
+        """Fence abandoned workers and commit the point of no safe replay before launch."""
+        with self.tx():
+            row = self.db.execute("SELECT * FROM runs WHERE id=?", (run["id"],)).fetchone()
+            require(row and row["status"] == "reserved" and row["tool"] in self.available,
+                    "任务已停止或工具不可用")
+            if row["stage"] != "chat":
+                t = self.get(row["task"])
+                kept = row["stage"] == "core" and (t["carry"] == row["id"] or row["id"] in t.get("carried", []))
+                require((row["rev"] == t["rev"] or kept) and row["base"] == t["base"]
+                        and row["stage"] in allowed(t) and self.on_baseline(row["base"])
+                        and (row["stage"] not in REVIEW or json.loads(row["input"])["candidate"] == t["candidate"]),
+                        "需求版本或基线已变化")
+            require(self.db.execute(
+                "UPDATE dispatch_attempts SET state='dispatching' WHERE run=? AND token=? AND state='waiting'",
+                (row["id"], token),
+            ).rowcount, "领取已失效")
+
+    def retry_unlaunched(self, run, token):
+        """Only LaunchBusy before process creation qualifies, never a peer continuation."""
+        with self.tx():
+            require(self.db.execute(
+                "SELECT 1 FROM runs WHERE id=? AND status='reserved' AND started IS NULL", (run,)
+            ).fetchone())
+            require(self.db.execute(
+                "UPDATE dispatch_attempts SET state='busy' WHERE token=? AND run=? AND state='dispatching'",
+                (token, run),
+            ).rowcount)
+            return self._wait_for_resource(run)
+
+    def _checkpoint_wait(self, run):
+        if (run["status"] != "reserved" or run["started"] is not None or run["pid"] is not None
+                or not self._end_wait(run["id"], "paused")):
+            return False
+        self.db.execute("UPDATE runs SET status='paused' WHERE id=?", (run["id"],))
+        self.log(self.get(run["task"]), "资源等待已保存，尚未调用工具", run["id"])
+        return True
+
     def _hold(self, r):
         # Old / manually stopping runs remain reconcilable, never silently restart them.
         marker = encode({"interrupted": True}) if r["status"] != "stopping" and r["stage"] != "chat" else None
@@ -271,6 +325,8 @@ class Store:
         """Checkpoint a node interrupted by host shutdown, distinct from an explicit stop."""
         with self.tx():
             run = self.db.execute("SELECT * FROM runs WHERE id=?", (key,)).fetchone()
+            if run and self._checkpoint_wait(run):
+                return True
             if not run or run["stage"] == "chat" or run["status"] not in ("reserved", "running"):
                 return False
             self._hold(run)
@@ -322,7 +378,8 @@ class Store:
             for r in self.db.execute(
                 "SELECT * FROM runs WHERE status IN ('reserved','running','stopping')"
             ).fetchall():
-                self._hold(r)
+                if not self._checkpoint_wait(r):
+                    self._hold(r)
             self.db.execute("UPDATE runs SET status='paused' WHERE status='queued'")
             for row in self.db.execute("SELECT data FROM tasks").fetchall():
                 t = json.loads(row[0])
@@ -1041,7 +1098,8 @@ class Store:
                 state = "queued"
             else:
                 require(state in ("queued", "paused", "running", "reserved"))
-                state = "stopping" if state in ACTIVE else "cancelled"
+                waiting = state == "reserved" and self._end_wait(r["id"], "cancelled")
+                state = "stopping" if state in ACTIVE and not waiting else "cancelled"
             self.db.execute(
                 "UPDATE runs SET status=?,ended=? WHERE id=?",
                 (state, int(time.time()) if state == "cancelled" else None, r["id"]),
@@ -1054,7 +1112,7 @@ class Store:
         else:
             raise ValueError("未知操作")
 
-    def reserve(self):
+    def reserve(self, *, resource_wait=False):
         with self.lock:
             # Skip idle writes, but never act on a read made before BEGIN IMMEDIATE.
             # Another connection may reserve, pause or cancel the row in between.
@@ -1076,6 +1134,11 @@ class Store:
                 self.db.execute(
                     "UPDATE runs SET status='reserved',input=? WHERE id=?", (item["input"], item["id"])
                 )
+                if resource_wait:
+                    item["attempt"] = self._wait_for_resource(item["id"])
+                    item["retried"] = bool(self.db.execute(
+                        "SELECT 1 FROM dispatch_attempts WHERE run=? AND state='busy'", (item["id"],)
+                    ).fetchone())
                 self.log(t, "已领取，等待启动记录 · " + item["stage"], item["id"])
                 return dict(item)
 
@@ -1092,6 +1155,7 @@ class Store:
             self.db.execute(
                 "UPDATE runs SET status='running',pid=?,started=? WHERE id=?", (pid, int(time.time()), run)
             )
+            self.db.execute("UPDATE dispatch_attempts SET state='started' WHERE run=? AND state='dispatching'", (run,))
             task = self.get(r["task"])
             if r["stage"] != "chat" and task["rev"] == r["rev"]:
                 stage = r["stage"]
@@ -1110,6 +1174,7 @@ class Store:
             r = self.db.execute("SELECT * FROM runs WHERE id=?", (run,)).fetchone()
             if not r or r["status"] not in ("running", "reserved", "stopping"):
                 return False
+            self._end_wait(run, "aborted")
             t = self.get(r["task"])
             stage = r["stage"]
             ctx = json.loads(r["input"])
@@ -1325,6 +1390,27 @@ class Store:
                             event["archived"] = archived["text"]
                     t["events"].append(event)
                 tasks.append(t)
+            if local_files and any(t.get("candidate") for t in tasks) and self.db.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='local_checks'"
+            ).fetchone():
+                # Check runs are append-only and serialized. Revisit the mutable tail,
+                # not every historical source bundle and log on every UI refresh.
+                cursor, index = getattr(self, "_candidate_checks", (0, {}))
+                keys = ("task", "rev", "base", "candidate")
+                fields = keys + ("status", "commands", "exitCode", "sourceSha256", "updated")
+                for rowid, data in self.db.execute(
+                    "SELECT rowid,data FROM local_checks WHERE rowid>=? ORDER BY rowid", (cursor,)
+                ):
+                    check = json.loads(data)
+                    cursor = rowid if check.get("status") == "running" else rowid + 1
+                    if check.get("candidate"):
+                        key = tuple(check.get(k) for k in keys)
+                        index[key] = {k: check[k] for k in fields if k in check}
+                self._candidate_checks = cursor, index
+                for t in tasks:
+                    key = (t["id"], t["rev"], t["base"], t["candidate"])
+                    if key in index:
+                        t["candidateCheck"] = dict(index[key])
             runs = [
                 dict(r)
                 for r in self.db.execute("""SELECT id,task,rev,stage,tool,seat,status,queued,

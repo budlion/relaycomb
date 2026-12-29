@@ -18,7 +18,7 @@ from fs_team_release import Releases
 from fs_team_control import Control, SPECIAL, remote_allowed
 
 from fs_sync import config_dir
-from fs_team_resources import snapshot
+from fs_team_resources import snapshot, register_project, control as resource_control
 from fs_team_store import Store, clean, encode, require
 from fs_team_worker import Transport, ToolFailure, TOOLS, git, head, tool_message
 from fs_team_scope import catalog
@@ -84,6 +84,8 @@ class Host:
         self.releases = Releases(store)
         self.control = Control(self)
         self.transport = transport
+        if isinstance(transport, Transport):
+            register_project(store.root)
         if hasattr(transport, "bins"):
             store.available = {tool for tool, binary in transport.bins.items() if binary}
         self.events = {}
@@ -167,21 +169,27 @@ class Host:
                     t = self.store.get(run["task"])
                     ctx["peer_roles"] = [k for k in TOOLS if k != stage and k not in ("art", "impact")]
                     ctx["peer_roles"].extend(x["id"] for x in t.get("extra", []) if x["id"] != stage)
+            attempt = run.get("attempt")
             def before_start():
                 with self.store.lock:
                     waited = self.waiting.pop(key, None)
                     row = self.store.db.execute("SELECT status FROM runs WHERE id=?", (key,)).fetchone()
                     if not row or row[0] not in ("reserved", "running") or self.closed.is_set():
                         raise ToolFailure("任务已停止，未调用工具。")
-                    if stage != "chat" and not self.store.on_baseline(run["base"]):
+                    if attempt:
+                        try:
+                            self.store.authorize_attempt(run, attempt)
+                        except ValueError:
+                            raise ToolFailure("排队期间任务、工具或 Git 基线变化，未调用工具。") from None
+                    elif stage != "chat" and not self.store.on_baseline(run["base"]):
                         raise ToolFailure("排队期间 Git 基线变化，未调用工具。")
                 if waited:
                     progress("已获得执行资源")
 
-            retried = False
+            retried = run.get("retried", False)
 
             def invoke(token, started):
-                nonlocal retried
+                nonlocal retried, attempt
                 def call(identifier, register):
                     return self.transport.call(run["tool"], stage, ctx, identifier, register, stop,
                         **({"progress": progress, "before_start": before_start} if isinstance(self.transport, Transport) else {}))
@@ -190,16 +198,14 @@ class Host:
                 except ToolFailure as error:
                     if str(error).startswith(("执行超过 ", "服务响应超时", "服务暂不可用", "无法连接服务")):
                         raise ToolFailure(str(error).split("，")[0] + "，结果未知。请先核实，重试可能重复计费。") from error
-                    if stage == "chat" or retried or not transient_failure(error):
+                    if stage == "chat" or retried or not attempt or token != key or not transient_failure(error):
                         raise
+                    attempt = self.store.retry_unlaunched(key, attempt)
                     retried = True
                     reason = "系统繁忙，工具未启动"
                     progress(f"{reason}，{RETRY_DELAY} 秒后自动重试")
                     if stop.wait(RETRY_DELAY) or self.closed.is_set():
                         raise ToolFailure("已停止执行。")
-                    with self.store.lock:
-                        if not self.store.current_call(self.store.get(run["task"]), run):
-                            raise ToolFailure("任务或基线变化，已取消自动重试。")
                     progress("正在自动重试 · 1/1")
                     return call(uuid.uuid4().hex, started)
 
@@ -221,6 +227,7 @@ class Host:
                     ctx.pop("peer_roles")
                     ctx["peer_reply"] = dict(role=target, question=question, answer=reply)
                     progress("已收到答复，继续执行")
+                    attempt = None  # Continuation of a started task must never be replayed as a wait.
                     text, session = invoke(uuid.uuid4().hex, lambda pid: self.store.continue_call(run, child, pid))
                     if isinstance(text, str) and text.lstrip().startswith("{") and '"ask_role"' in text[:100]:
                         raise ToolFailure("本轮已补问一次，仍需更多信息，请补充任务要求后重试。")
@@ -247,12 +254,12 @@ class Host:
                 with self.store.lock:
                     if (
                         self.store.db.execute("SELECT status FROM runs WHERE id=?", (key,)).fetchone()[0]
-                        == "stopping"
+                        in ("stopping", "cancelled")
                     ):
                         stop.set()
             while not self.closed.is_set():
                 with self.store.lock:
-                    run = self.store.reserve()
+                    run = self.store.reserve(resource_wait=isinstance(self.transport, Transport))
                     if not run:
                         break
                 stop = threading.Event()
@@ -309,6 +316,10 @@ class Host:
                 from fs_team_learning import items
                 known = {x["id"] for x in items(self.store.db)}
             result = self.store.change(p, self.transport is not None)
+            if p["op"] == "stop":
+                active = self.events.get(p["run"])
+                if active:
+                    active[0].set()
             if observe:
                 self.control.inspect_new(known)
         self.wake.set()
@@ -378,6 +389,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 payload = json.loads(self.rfile.read(size))
                 if draft_route:
                     return self.answer(200, host.store.private_drafts(payload, write=True))
+                if isinstance(payload, dict) and payload.get("op") == "dispatchGate":
+                    if remote or not isinstance(host.transport, Transport):
+                        return self.answer(403, {})
+                    resource_control(payload.get("scope"), payload.get("pause"))
+                    return self.answer(200, {"ok": True})
                 if remote:
                     with host.control.guard:
                         if not host.control.remote(token):

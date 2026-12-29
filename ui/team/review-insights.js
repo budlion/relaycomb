@@ -95,3 +95,77 @@ export function insights(task) {
   }
   return result.filter((r,i)=>!result.slice(0,i).some(p=>p.stage===r.stage && p.text===r.text));
 }
+
+// A read-only snapshot derived from the same evidence as the document tabs.
+// Keep quoted names and notes inert even when they contain Markdown or newlines.
+function quote(value) {
+  const s = String(value ?? '').replace(/[\s\u202a-\u202e\u2066-\u2069]+/g, ' ').trim();
+  if (!s) return '未记录';
+  const fence = '`'.repeat(1 + (s.match(/`+/g) || []).reduce((n,m)=>Math.max(n,m.length),0));
+  return fence + ' ' + s + ' ' + fence;
+}
+
+export function deliveryReport(t, docs, state, titles) {
+  const {done, rev, candidate, id} = t;
+  const current = entry => entry && (entry.revision ?? entry.rev ?? rev) === rev;
+  const matches = entry => candidate && entry?.candidate === candidate && current(entry);
+  const check = !state.remote && (t.candidateCheck || state.localCheck);
+  const verified = matches(check) && check.task === id && check.rev === rev && check.base === t.base;
+  const release = done.release;
+  const handoff = release?.handoff;
+  const linked = matches(handoff) && handoff.task === id && handoff.revision === rev && handoff.base === t.base;
+  const r = linked && matches(release.receipt) && release.receipt.id === id && release.receipt.rev === rev
+    ? release.receipt : null;
+  const publish = r?.state === 'published' && r.releaseId && r.publishedAt &&
+    ['build','test','publish'].every(key=>r.stages?.[key] === 'success')
+    ? '已发布' : ({failed:'发布失败', packed:'已打包，未发布', checking:'等待回执', waiting:'等待流水线'})[r?.state]
+      || (r || release?.receipt ? '回执待核验' : '暂无发布回执');
+  const out = [
+    '# 交付报告 · ' + quote(t.title),
+    (state.preview === 'sample' ? '离线示例 · ' : '') + quote(id) + ' · r' + rev +
+      ' · 快照 ' + quote(t.seq) + ' · ' + publish,
+    '任务更新后，请从对话重新打开报告查看最新证据。',
+    '## 需求与版本',
+    '原始目标　' + quote(t.goal || t.title),
+    ...(t.items || []).map(item => '- ' + quote(item)),
+    '方案批准　' + (current(done.approve) ? quote(done.approve.text) : '待确认'),
+    'Git 基线　' + quote(t.base),
+    '候选　' + (candidate ? 'c' + t.round + ' · ' + quote(candidate) : '尚未组装'),
+  ];
+  if (candidate) {
+    const files = [...(done.integrate?.patch || '').matchAll(/^diff --git a\/(.+?) b\/.*$/gm)];
+    out.push('变更文件　' + (files.map(m=>quote(m[1])).join('、') || '请核对候选补丁'));
+  }
+  out.push('## 验证与复核');
+  if (verified) {
+    const status = {passed:'通过',failed:'失败',running:'执行中',interrupted:'中断',stopped:'已停止'};
+    out.push('本地验证　' + (status[check.status] || '待核验') +
+      (Number.isInteger(check.exitCode) ? ' · 退出码 ' + check.exitCode : ''));
+    for (const command of check.commands || []) out.push('- ' + quote(command.join(' ')));
+    if (check.sourceSha256) out.push('验证源码 SHA-256　' + quote(check.sourceSha256));
+  } else out.push(state.remote ? '本地验证　请在主机查看' : '本地验证　当前快照无匹配的验证记录');
+  for (const stage of ['qa','review']) {
+    const v = done[stage];
+    out.push(titles[stage] + '　' + (matches(v) && v.reviewer && v.text
+      ? '人工登记 · ' + quote(v.reviewer) + ' · ' + quote(v.text) : '缺少本候选复核证据'));
+  }
+  const risks = insights(t).filter(row=>/风险|分歧|待确认|未决/.test(row.kind))
+    .map(row=>quote(titles[row.stage]) + ' · ' + quote(row.text));
+  for (const [stage,reason] of Object.entries(t.problems || {}))
+    risks.push(quote(titles[stage] || stage) + ' · ' + quote(reason));
+  out.push('## 风险与待核对项', ...(risks.length ? risks.map(x=>'- ' + x) : ['未提取到明确风险，仍需核对原文。']));
+  out.push('## 发布核查', '发布决定　' + (linked ? quote(handoff.decision) : '暂无匹配交接单'), publish);
+  if (r) {
+    out.push('版本　' + quote(r.version));
+    if (r.run) out.push('流水线　' + quote(r.repo) + ' · ' + quote(r.workflow) + ' · #' + quote(r.run));
+    if (r.digest) out.push('交付包 SHA-256　' + quote(r.digest));
+    if (r.releaseId) out.push('发布编号　' + quote(r.releaseId) + ' · ' + quote(r.publishedAt));
+    if (r.stages) out.push(...['build','test','publish'].map((key,i)=>
+      '- ' + ['构建','自动化测试','发布'][i] + ' · ' + quote(r.stages[key])));
+  }
+  const accepted = docs.filter(doc=>!['qa','review'].includes(doc.stage) || matches(done[doc.stage]));
+  out.push('## 已采纳交付物', ...(accepted.length ? accepted.map(doc =>
+    '- ' + quote(titles[doc.stage] || doc.stage) + ' · ' + quote(doc.title) +
+    (doc.revision !== rev ? ' · 沿用 r' + doc.revision : '')) : ['暂无可查看的产物']));
+  return out.join('\n\n');
+}

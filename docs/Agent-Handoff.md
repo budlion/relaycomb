@@ -117,3 +117,9 @@ Run Go tests with the race detector in macOS/TeamSSH. Run tests/team-mobile-ssh.
 ### Q61 shared execution queue
 
 Claude Code and Antigravity both proposed a separate coordinator with durable tickets and process recovery. Codex chose direct SQLite transactions between project hosts to avoid another service. Each model invocation releases its own ticket before requesting peer input. The queue stores process and tool metadata only. Validate cross-host fairness, cancelled waits, window limits, active children after host exit, project isolation and visibility in the existing overview. Cancelled waiters must never launch.
+
+### 6.1 candidate M1 and subsequent M2 work
+
+Codex chose to restore proven unlaunched waits and leave ambiguous launches for human reconciliation. Claude recommended a single controller with idempotency and escalating provider backoff. Antigravity recommended evidence before approval and a compact, stable top action. Keep the SSH boundary, existing report tabs and Mac release authority. A login failure requires explicit resume. Test isolated crash, cancel, stale Git, report revision, cross-project suspension and lease expiry. Hardware and participant studies are outside the current local acceptance scope.
+
+For M2 both contributors recommended additive local coordination and explicit authorization. Claude favored pulling status over SSH, Antigravity favored cost previews and a staged rollout. Codex chose opt-in, scoped plan approval bound to one immutable revision, never release. Prefer bounded priority over strict priority to avoid starvation. Keep optional fleet reporting separate from execution. Never treat a submitted job as a measured provider charge.

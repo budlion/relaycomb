@@ -60,6 +60,9 @@ class Team(unittest.TestCase):
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
+        env = patch.dict(os.environ, RELAYCOMB_CONFIG_DIR=str(Path(folder.name) / "config"))
+        env.start()
+        self.addCleanup(env.stop)
         self.root = Path(folder.name) / "fixture"
         self.root.mkdir()
         git(self.root, "init", "-q")
@@ -155,6 +158,9 @@ class Team(unittest.TestCase):
         for part in ("Claude Code", "登录", "退出码 1"):
             self.assertIn(part, reason)
         self.assertNotIn("private-marker", json.dumps(self.t()))
+        from fs_team_resources import snapshot, control
+        self.assertIn("登录", snapshot()["providers"]["claude"]["reason"])
+        control("claude", False)
         cli.write_text("""#!/bin/sh
 case "$*" in *--model*|*--effort*) exit 2;; esac
 echo '{"result":"ready"}'

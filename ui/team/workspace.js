@@ -1,4 +1,4 @@
-import {approvalHint, documentTitle, insights} from './review-insights.js';
+import {approvalHint, documentTitle, insights, deliveryReport} from './review-insights.js';
 import { draftMap, hasJournal, beforeDraftFlush } from './drafts.js';
 import { laneEvidence } from './lanes.js';
 import { createViewer } from './viewer.js';
@@ -238,6 +238,7 @@ export function createWorkspace({
   );
   function preferences() {
     openPreferences({
+      getDiagnostics: getData,
       project: getData().project,
       access,
       writable: getData().writable,
@@ -331,10 +332,16 @@ export function createWorkspace({
           title:path, ext:/^[a-z0-9]{1,10}$/.test(ext) ? ext : 'txt'});
       }
     }
+    const accepted = docs.slice();
     for (const [k,choices] of Object.entries(t?.choices || {}))
       for (const c of choices) collect(k,c,' · ' + c.tool);
     for (const k of ['art','impact']) collect(k,t?.draft?.[k]);
     for (const [k,text] of Object.entries(t?.opinions || {})) collect(k,{text},' · 意见');
+    if (!archive && t?.done?.approve) {
+      docs.push({id:JSON.stringify([scope,'report']), stage:'report', revision:t.rev, label:'交付报告',
+        title:'交付报告 · r' + t.rev + ' · 快照 ' + t.seq + '.md', ext:'md', kind:'md',
+        get text() { return deliveryReport(t,accepted,d,titles); }});
+    }
     return docs;
   }
   function archived(record, key) {
@@ -346,7 +353,8 @@ export function createWorkspace({
   function deliveryStrip(docs, rev) {
     const ranked = docs.map((doc, i) => ({doc, i, old: doc.revision !== rev,
       image: doc.kind === 'image' || doc.sample === 2}));
-    ranked.sort((a,b) => Number(a.old) - Number(b.old));
+    ranked.sort((a,b) => Number(a.old) - Number(b.old) ||
+      Number(b.doc.stage === 'report') - Number(a.doc.stage === 'report'));
     const visible = ranked.slice(0,3);
     const art = ranked.find(x => x.image && !x.old);
     if (art && !visible.includes(art)) visible[2] = art;
@@ -439,6 +447,15 @@ export function createWorkspace({
         ? action('current', ic('branch') + '<span>' + esc(t.title) + '</span><small>' + esc(t.id) + '</small>')
         : '<small>暂无需求</small>');
     if (running.length < 2 || t?.ready.some(k => t.problems[k])) html += '<p>' + esc(stage) + '</p>';
+    if (!t && localOwner() && d.preview === 'project') {
+      const missing = Object.entries(d.defaults || {}).filter(([,keys]) =>
+        Array.isArray(keys) && keys.length && !keys.some(k => d.available.includes(k)));
+      html += heading('开始前检查') + '<p>Git 已连接 · ' +
+        esc(d.available.length ? d.available.length + ' 个工具可用' : '未检测到模型工具') +
+        (d.execute ? ' · 已开启调用' : ' · 调用未开启') + '</p>' +
+        (missing.length ? '<small>需配置工具 · ' + esc(missing.map(([k]) => titles[k] || k).join('、')) + '</small>' : '') +
+        action('checkProject', '检查项目和角色' + ic('next', 14));
+    }
     if (d.localCheck && ['running','failed','interrupted'].includes(d.localCheck.status)) {
       const check = d.localCheck;
       html += heading('最近本地验证') + '<p>' + esc(check.goal) + '</p><small>' +
@@ -675,6 +692,11 @@ export function createWorkspace({
   }
   function tick() {
     if (document.hidden || document.documentElement.classList.contains("team-occluded")) return;
+    for (const time of document.querySelectorAll('time[data-reset]')) {
+      const left = Math.ceil(Number(time.dataset.reset) - Date.now()/1000);
+      const label = left > 0 ? left + ' 秒' : '刷新中';
+      if (time.textContent !== label) time.textContent = label;
+    }
     for (const time of shell.querySelectorAll('time[data-start]')) {
       const seconds = Math.max(0, Math.floor(Date.now()/1000) - Number(time.dataset.start));
       const label = seconds >= 3600 && time.classList.contains('rc6g-elapsed')
@@ -756,6 +778,16 @@ export function createWorkspace({
     const title =
       (t ? '<span class="project-name">' + esc(d.project) + '　/　</span>' : '') +
       (t?.developmentTemplate === 'godot' ? 'Godot · ' : t?.workflowName ? esc(t.workflowName) + ' · ' : '') + esc(t?.title || d.project);
+    const pending = t?.ready.find(k => t.problems[k]);
+    const currentRuns = t ? active(t).filter(r => r.rev == null || r.rev === t.rev) : [];
+    const primary = currentRuns.find(executing) || currentRuns.find(waitingForResource);
+    const awaitingReview = t && stepNow(t) === 'approve';
+    const priority = awaitingReview ? (d.remote || !d.writable ? '待主机评审' : '待你评审')
+      : pending ? titles[pending] + '需核对'
+      : primary ? (waitingForResource(primary) ? '排队中' : '执行中') : '';
+    const target = awaitingReview ? 'current' : pending ? 'attention:' + pending : primary ? 'run:' + primary.id : '';
+    const attention = priority ? '<span class="dispatch-attention">' +
+      action(target, esc(priority), '定位' + priority) + '</span>' : '';
     const header =
       btn(
         'tasks',
@@ -766,7 +798,7 @@ export function createWorkspace({
         '选择需求',
         '',
       ) +
-      (controls || (gate.hidden ? '<small class="access" role="status">' + esc(mode) + '</small>' : '')) +
+      attention + (controls || (gate.hidden ? '<small class="access" role="status">' + esc(mode) + '</small>' : '')) +
       (d.writable ? tiny('new', '新建需求', 'plus') : '') +
       quickAsk.trigger() +
       layoutSwitch() +
@@ -900,6 +932,12 @@ export function createWorkspace({
     if (op === 'failed') {
       viewer.graph();
       focus(key);
+      return;
+    }
+    if (op === 'checkProject' && localOwner()) return openSetup();
+    if (op === 'attention') {
+      viewer.graph();
+      focus(button.dataset.desk.split(':')[1]);
       return;
     }
     if (op === 'current') {

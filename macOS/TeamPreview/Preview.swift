@@ -1839,7 +1839,7 @@ private struct ProjectRow: View {
         ticket = nil
         guard !workspacePicker, let view = session.browser?.view else { return }
         while !Task.isCancelled, view === session.browser?.view {
-            let raw = try? await view.evaluateJavaScript("JSON.stringify(window.relayCombPending?.() ?? null)") as? String
+            let raw = try? await view.callAsyncJavaScript("return JSON.stringify(await window.relayCombReadPending?.() ?? null)", arguments: [:], in: nil, contentWorld: .page) as? String
             guard !Task.isCancelled else { return }
             let next = raw.flatMap { try? JSONDecoder().decode(Ticket.self, from: Data($0.utf8)) }
             if next != ticket { ticket = next }
@@ -3053,17 +3053,21 @@ private struct TeamWindow: View {
                     """)) as? Bool == true
             }
         }
+        var projectionDiagnostic = ""
         await verify("home pending projection selects a specific requirement and responsible node") {
-            (try? await view.evaluateJavaScript("""
-                (() => {
-                    const item = window.relayCombPending();
-                    if (!item?.title || !item.owner || !item.reason || !item.stage || !item.rev) return false;
+            let result = (try? await view.callAsyncJavaScript("""
+                    const item = await window.relayCombReadPending();
+                    if (!item?.title || !item.owner || !item.reason || !item.stage || !item.rev) return 'missing pending';
                     window.relayCombShowPending(item);
                     const active = document.querySelector("#rail .ticket[aria-pressed=true]");
-                    return active?.dataset.act === 'switch:' + item.id &&
-                        document.querySelector('#lens').dataset.node === item.id + '|' + item.stage + '|graph';
-                })()
-                """)) as? Bool == true
+                    if (active?.dataset.act !== 'switch:' + item.id) return 'task selection mismatch';
+                    if (document.querySelector('#lens').dataset.node !== item.id + '|' + item.stage + '|graph')
+                        return document.querySelector('dialog[open]') ? 'dialog open' : 'node selection mismatch';
+                    return 'ok';
+                """, arguments: [:], in: nil, contentWorld: .page)) as? String ?? "projection script failed"
+            if result != projectionDiagnostic && result != "ok" { print("QA · " + result) }
+            projectionDiagnostic = result
+            return result == "ok"
         }
         await verify("unsent workbench draft") {
             (try? await view.evaluateJavaScript("""

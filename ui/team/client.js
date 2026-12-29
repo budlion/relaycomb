@@ -974,14 +974,24 @@ function explain(t) {
 function resourceSummary() {
   const r = localOwner() && data.resources;
   if (!r) return '';
-  return '主机调用 ' + r.running + '/' + r.limit + (r.waiting ? ' · 等待 ' + r.waiting : '');
+  return '主机调用 ' + r.running + '/' + r.limit + (r.paused || r.projectPaused ? ' · 已暂停' : '') + (r.waiting ? ' · 等待 ' + r.waiting : '');
 }
 function resourceDetails() {
   const r = localOwner() && data.resources;
   if (!r) return '';
   const waiting = (r.local || []).filter(item => item.position > 0).sort((a,b) => a.position - b.position);
   const policy = '同一工具最多 ' + r.perTool + ' 路 · 近一分钟 ' + r.recent + '/' + r.perMinute + ' 次';
-  return '<small>' + esc(policy) + '</small>' + waiting.map(item =>
+  const timer = until => until ? ' <time data-reset="' + Number(until) + '"></time>' : '';
+  const toggle = (key, paused, label) => btn('dispatchGate:' + key + ':' + (paused ? 'resume' : 'pause'),
+    (paused ? '恢复' : '暂停') + esc(label));
+  const providers = Object.entries(r.providers || {}).map(([key, info]) =>
+    '<div><span>' + esc(tools[key]) + '</span><small>' +
+    esc(info.reason || (info.busy ? '使用中' : data.available.includes(key) ? '空闲' : '未安装')) +
+    timer(info.until) + '</small>' + (info.reason ? toggle(key, true, '') : '') + '</div>').join('');
+  const controls = providers ? '<section class="dispatch-controls">' + providers +
+    '<div>' + toggle('project',r.projectPaused,'本项目') + toggle('all',r.paused,'全部项目') +
+    '</div><small>仅影响新派发，运行中的任务会继续。</small></section>' : '';
+  return '<small>' + esc(policy) + timer(r.reset) + '</small>' + controls + waiting.map(item =>
     '<p>' + esc('#' + item.position + ' ' + (tools[item.tool] || item.tool) + ' · ' + item.label) +
     '<br><small>' + esc(item.reason) + '</small></p>').join('');
 }
@@ -1081,6 +1091,18 @@ window.relayCombPending = () => {
   if (!data) return null;
   const item = data.tasks.find(t => ticketState(t).tone === 'wait') || data.tasks.find(pendingTicket);
   return item ? pendingTicket(item) : null;
+};
+// The native home can be visible while its project WebView has suspended polling.
+window.relayCombReadPending = async () => {
+  if (data && !busy && !polling && !revoked) {
+    polling = true;
+    try { await refresh(); } finally { polling = false; }
+    if (!document.hidden) {
+      clearTimeout(timerForPoll);
+      timerForPoll = setTimeout(poll, 500);
+    }
+  }
+  return window.relayCombPending();
 };
 window.relayCombShowPending = (expected) => {
   if (!data || modal.open || busy) return;
@@ -2512,6 +2534,14 @@ document.addEventListener('click', async (e) => {
   }
   const [op, k] = b.dataset.act.split(':');
   try {
+    if (op === 'dispatchGate' && localOwner()) {
+      b.disabled = true;
+      try {
+        await api({op, scope:k, pause:b.dataset.act.endsWith(':pause')});
+        await refresh(true);
+      } finally { b.disabled = false; }
+      return;
+    }
     if (op === 'close') {
       saveDraft();
       modal.close();

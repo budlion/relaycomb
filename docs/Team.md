@@ -247,3 +247,11 @@ node tests/team-composer.cjs /path/to/chrome
 ```
 
 The offline suite uses temporary Git repositories, simulated responses and a loopback HTTP service. [The separate live smoke test](../tests/team-live.py) requires explicit consent for six real CLI calls on a synthetic fixture. CI does not run it.
+
+### 6.1 本机交付候选
+
+在执行概览展开主机调用，可以暂停本项目或本机所有项目的新派发。正在运行的进程继续工作。项目暂停随本地仓库目录保存。服务限流按 60、120、300 秒退避。登录失效后先在对应工具登录，再从概览恢复。工具返回错误不会自动重发已启动的请求。重启时只接续能证明尚未启动且仍满足授权、基线和角色要求的自动任务。
+
+批准方案后从对话打开交付报告。报告按需求、修订、Git 基线和候选匹配本地测试，未核实的发布不计成功。任务更新后重新打开报告查看新快照。主机设置中的项目与执行支持预览、导出诊断摘要。分享前请自行检查摘要。
+
+升级前停止派发，等活动任务结束，关闭工作台后备份整个本地工作台配置目录及旧应用。回退时先另存升级后数据，再在所有宿主退出后恢复同一时间点的旧应用和完整备份。不要混用不同时间点的 SQLite 主文件和 WAL。tests/team-upgrade.py 在独立示例中演练升级和恢复，要求本地存在基线提交。

@@ -19,7 +19,14 @@ async function main() {
     page.setDefaultTimeout(12000);
     const errors = [];
     page.on('pageerror', e => errors.push(e.message));
-    let phase = 0;
+    let phase = 0, paused = false;
+    await page.route('**/command', route => {
+      const body = route.request().postDataJSON();
+      if (body.op !== 'dispatchGate') return route.continue();
+      assert.equal(body.scope, 'project');
+      paused = body.pause;
+      return route.fulfill({json:{ok:true}});
+    });
     await page.route('**/state', async route => {
       const response = await route.fetch({headers:{...route.request().headers(),'if-none-match':''}});
       if (response.status() !== 200) return route.fulfill({response});
@@ -28,6 +35,8 @@ async function main() {
       data.remote = phase === 2;
       data.allowRun = true;
       data.resources = {limit:3,perTool:1,perMinute:12,running:1,waiting:phase === 1 ? 0 : 2,recent:5,
+        projectPaused:paused, reset:Date.now()/1000+30,
+        providers:{claude:{busy:1}, codex:{reason:'登录失效，请重新登录后恢复'}},
         local: phase === 1 ? [] : [{tool:'claude', position:2, label:'节点调用', reason:'同一工具忙'}]};
       data.runs = data.tasks.map(t => {
         t.ready = ['pm'];
@@ -48,6 +57,11 @@ async function main() {
     assert.match(await details.innerText(),/主机调用 1\/3 · 等待 2/);
     assert.match(await details.innerText(),/近一分钟 5\/12 次/);
     assert.match(await details.innerText(),/#2 Claude Code/);
+    await details.getByText('登录失效', {exact:false}).first().waitFor();
+    await details.getByText('暂停本项目').click();
+    await details.getByText('恢复本项目').click();
+    await details.getByText('暂停本项目').waitFor();
+    assert.equal(paused,false);
     await page.click('#overview [data-desk=overview]');
     await queue.click();
     await page.locator('#lens .resource-reason').waitFor();

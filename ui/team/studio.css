@@ -535,3 +535,28 @@ details[data-member-key]:not([open]) > .member-tools {
   color: var(--dim);
   overflow-wrap: anywhere;
 }
+
+.dispatch-controls > div {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  margin-block: 6px;
+}
+.dispatch-controls time, time[data-reset] { font-variant-numeric: tabular-nums; }
+#overview .dispatch-controls button, .railfoot .dispatch-controls button,
+#top .dispatch-attention button {
+  width: auto;
+  height: auto;
+  min-height: 28px;
+  padding: 4px 8px;
+  color: var(--accent, #108477);
+  border-radius: 8px;
+  background: color-mix(in srgb, currentColor 8%, transparent);
+  white-space: nowrap;
+  font-size: 12px;
+}
+@media (max-width: 1000px) {
+  #top .dispatch-attention { display: none; }
+}

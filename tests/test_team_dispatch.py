@@ -1,0 +1,74 @@
+"""Synthetic cross-tool isolation, no live providers."""
+import os
+from pathlib import Path
+import sys
+import tempfile
+import threading
+import unittest
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+import fs_team_resources as queue
+from fs_team_worker import Transport, ToolFailure
+
+
+class Dispatch(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        env = patch.dict(os.environ, RELAYCOMB_CONFIG_DIR=tmp.name)
+        env.start()
+        self.addCleanup(env.stop)
+        self.stop = threading.Event()
+        queue.register_project('synthetic')
+
+    def test_local_pause(self):
+        queue.control('project', True)
+        queue.register_project('other')
+        self.assertFalse(queue.snapshot()['projectPaused'])
+        queue.register_project('synthetic')
+        self.assertTrue(queue.snapshot()['projectPaused'])
+        self.blocked('项目已暂停')
+        queue.control('project', False)
+        queue.control('all', True)
+        self.blocked('主机已暂停')
+        queue.control('all', False)
+        with queue.slot('claude', self.stop):
+            self.assertEqual(queue.snapshot()['running'], 1)
+
+    def blocked(self, reason):
+        messages = []
+        def receive(text):
+            messages.append(text)
+            self.stop.set()
+        with self.assertRaisesRegex(ValueError, '停止排队'):
+            with queue.slot('claude', self.stop, progress=receive):
+                self.fail('paused process started')
+        self.stop.clear()
+        self.assertIn(reason, messages[0])
+
+    def test_provider_pause(self):
+        transport = Transport()
+        transport.bins['claude'] = '/synthetic'
+        with patch.object(transport, '_invoke', side_effect=ToolFailure('登录失效或凭据无效')):
+            with self.assertRaises(ToolFailure):
+                transport.call('claude', 'pm', {}, 'test', None, self.stop)
+        self.blocked('登录失效')
+        with queue.slot('codex', self.stop):
+            self.assertEqual(queue.snapshot()['providers']['codex']['busy'], 1)
+        queue.control('claude', False)
+        with queue.slot('claude', self.stop):
+            self.assertFalse(queue.snapshot()['providers']['claude']['reason'])
+
+    def test_backoff(self):
+        for category, expected in [('login',[None]*4), ('temporary',[0,15,60,60]), ('throttled',[60,120,300,300])]:
+            self.assertEqual([queue.cooldown(category, i) for i in range(1,5)], expected)
+        with patch('fs_team_resources.time.time',return_value=2000):
+            queue.outcome('claude', 'throttled')
+            self.assertEqual(queue.snapshot()['providers']['claude']['until'],2060)
+        with patch('fs_team_resources.time.time',return_value=2061):
+            self.assertFalse(queue.snapshot()['providers']['claude']['reason'])
+            queue.outcome('claude', 'throttled')
+            self.assertEqual(queue.snapshot()['providers']['claude']['until'],2181)
+            queue.outcome('claude', None)
+            self.assertFalse(queue.snapshot()['providers']['claude']['reason'])

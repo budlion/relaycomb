@@ -1,6 +1,7 @@
 """Per-user admission for Team model processes. No prompts, paths or grants here."""
 from contextlib import contextmanager
 from collections import Counter
+import hashlib
 import os
 import sqlite3
 import time
@@ -38,9 +39,71 @@ def database():
                 id INTEGER PRIMARY KEY AUTOINCREMENT, owner INTEGER, tool TEXT,
                 label TEXT, started REAL, child INTEGER)""")
             db.execute("CREATE TABLE IF NOT EXISTS starts(at REAL)")
+            db.execute("""CREATE TABLE IF NOT EXISTS gates(
+                scope TEXT PRIMARY KEY, category TEXT, failures INTEGER, until REAL)""")
+            db.execute("CREATE TABLE IF NOT EXISTS projects(owner INTEGER PRIMARY KEY, project TEXT)")
         yield db
     finally:
         db.close()
+
+
+def cooldown(category, consecutive):
+    if category == "login":
+        return None
+    schedule = {"throttled": (60, 120, 300), "temporary": (0, 15, 60)}.get(category)
+    return schedule[min(2, max(0, consecutive - 1))] if schedule else 0
+
+
+def register_project(root):
+    # Each Mac project has a dedicated host process. Keep a stable local key on restart.
+    with database() as db, db:
+        db.execute("INSERT OR REPLACE INTO projects VALUES(?,?)",
+                   (os.getpid(), hashlib.sha256(os.fsencode(root)).hexdigest()))
+        for row in db.execute("SELECT owner FROM projects").fetchall():
+            if not alive(row["owner"]):
+                db.execute("DELETE FROM projects WHERE owner=?", (row["owner"],))
+
+
+def project_key(db):
+    row = db.execute("SELECT project FROM projects WHERE owner=?", (os.getpid(),)).fetchone()
+    return row[0] if row else str(os.getpid())
+
+
+def control(scope, pause):
+    if type(pause) is not bool or scope not in ("all", "project", *NAMES):
+        raise ValueError("无效的调度操作")
+    with database() as db, db:
+        if scope == "project":
+            scope = project_key(db)
+        if pause:
+            db.execute("INSERT OR REPLACE INTO gates VALUES(?, 'manual', 0, NULL)", (scope,))
+        else:
+            db.execute("DELETE FROM gates WHERE scope=?", (scope,))
+
+
+def outcome(tool, category):
+    with database() as db, db:
+        db.execute("BEGIN IMMEDIATE")
+        previous = db.execute("SELECT * FROM gates WHERE scope=?", (tool,)).fetchone()
+        if previous and previous["category"] == "manual":
+            return
+        if not category:
+            db.execute("DELETE FROM gates WHERE scope=?", (tool,))
+            return
+        count = previous["failures"] + 1 if previous and previous["category"] == category else 1
+        delay = cooldown(category, count)
+        db.execute("INSERT OR REPLACE INTO gates VALUES(?,?,?,?)",
+                   (tool, category, count, None if delay is None else time.time() + delay))
+
+
+def gates(db, now):
+    return {row["scope"]: row for row in db.execute(
+        "SELECT * FROM gates WHERE until IS NULL OR until>?", (now,))}
+
+
+def reason_for(gate):
+    return {"login": "登录失效，请重新登录后恢复", "throttled": "服务限流，等待恢复",
+            "temporary": "服务异常，等待恢复", "manual": "已暂停派发"}[gate["category"]]
 
 
 def inspect(db, now):
@@ -48,12 +111,20 @@ def inspect(db, now):
     rows = [r for r in rows if alive(r["owner"]) or alive(r["child"])]
     busy = Counter(r["tool"] for r in rows if r["started"] is not None)
     recent = db.execute("SELECT count(*) FROM starts WHERE at>?", (now-WINDOW,)).fetchone()[0]
+    blocked = gates(db, now)
+    projects = dict(db.execute("SELECT owner, project FROM projects"))
     positions = {}
     first = None
     for r in rows:
         if r["started"] is not None:
             continue
-        if recent >= PER_MINUTE:
+        if "all" in blocked:
+            reason = "主机已暂停派发"
+        elif projects.get(r["owner"], str(r["owner"])) in blocked:
+            reason = "项目已暂停派发"
+        elif r["tool"] in blocked:
+            reason = NAMES[r["tool"]] + " · " + reason_for(blocked[r["tool"]])
+        elif recent >= PER_MINUTE:
             reason = "等待启动频率恢复"
         elif sum(busy.values()) >= LIMIT:
             reason = "全部资源占用中"
@@ -76,7 +147,20 @@ def snapshot():
             if r["owner"] == os.getpid():
                 pos, reason = positions.get(r["id"], (0, ""))
                 local.append(dict(tool=r["tool"], label=r["label"], position=pos, reason=reason))
-        return dict(limit=LIMIT, perTool=PER_TOOL, perMinute=PER_MINUTE, running=sum(busy.values()),
+        now = time.time()
+        blocked = gates(db, now)
+        providers = {}
+        for tool in NAMES:
+            gate = blocked.get(tool)
+            providers[tool] = dict(busy=busy[tool], reason=reason_for(gate) if gate else "",
+                                   until=gate["until"] if gate else None)
+        reset = None
+        if recent >= PER_MINUTE:
+            oldest = db.execute("SELECT min(at) FROM starts WHERE at>?", (now-WINDOW,)).fetchone()[0]
+            if oldest is not None:
+                reset = oldest + WINDOW
+        return dict(providers=providers, paused="all" in blocked, projectPaused=project_key(db) in blocked,
+                    reset=reset, limit=LIMIT, perTool=PER_TOOL, perMinute=PER_MINUTE, running=sum(busy.values()),
                     waiting=len(positions), recent=recent, local=local)
 
 

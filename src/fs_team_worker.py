@@ -12,7 +12,7 @@ import tempfile
 import time
 import uuid
 
-from fs_team_resources import slot
+from fs_team_resources import slot, outcome
 
 PROVIDERS = {"claude": "Claude Code", "agy": "Antigravity", "codex": "Codex"}
 TOOLS = {
@@ -440,7 +440,18 @@ class Transport:
                 def launched(pid):
                     register(pid)
                     started(pid)
-                return self._invoke(tool, stage, context, run_id, launched, stop, progress)
+                try:
+                    result = self._invoke(tool, stage, context, run_id, launched, stop, progress)
+                except ToolFailure as exc:
+                    category = next((value for prefix, value in (
+                        ("登录失效", "login"), ("服务商限流", "throttled"),
+                        ("服务响应超时", "temporary"), ("无法连接服务", "temporary"),
+                        ("服务暂不可用", "temporary")) if str(exc).startswith(prefix)), None)
+                    if category and not stop.is_set():
+                        outcome(tool, category)
+                    raise
+                outcome(tool, None)
+                return result
         except ValueError as exc:
             if stop.is_set():
                 raise ToolFailure("已停止执行。") from exc
