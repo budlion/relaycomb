@@ -22,7 +22,7 @@ DEVELOPMENT = ("core", "ui")
 ROLES = ("pm", "design", "tech", "core", "ui", "qa")
 MODEL_STEPS = ("pm", "design", "tech", "core", "handoff", "ui")
 REVIEW = ("qa", "review")
-SUPPORTED = tuple(sorted(set(TOOLS.values())))
+SUPPORTED = prof.TOOLS_AVAILABLE
 UNFINISHED = ("failed", "cancelled", "stale")
 
 
@@ -60,10 +60,10 @@ def team(p, valid=prof.GUIDES):
         isinstance(step, str)
         and step in valid
         and isinstance(names, list)
-        and 1 <= len(names) <= 2
+        and 1 <= len(names) <= len(SUPPORTED)
         and all(isinstance(n, str) and n in SUPPORTED for n in names)
         and len(set(names)) == len(names),
-        "每个节点选择 1–2 个不同的可用工具",
+        "每个节点选择 1–3 个不同的可用工具",
     )
     return step, names
 
@@ -194,6 +194,7 @@ class Store:
         self.db.row_factory = sqlite3.Row
         self.db.executescript("""
             PRAGMA journal_mode=WAL;
+            CREATE TABLE IF NOT EXISTS private_drafts(project TEXT PRIMARY KEY, version INTEGER, entries TEXT);
             CREATE TABLE IF NOT EXISTS tasks(id TEXT PRIMARY KEY, data TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS policy(version INTEGER PRIMARY KEY, mode TEXT, words TEXT);
             INSERT OR IGNORE INTO policy VALUES(1,'serial','质量通过后设计复核');
@@ -220,6 +221,30 @@ class Store:
                 self.db.execute("BEGIN IMMEDIATE")
                 yield
             self.version = uuid.uuid4().hex
+
+    def private_drafts(self, value=None, *, write=False):
+        # Separate from task events, exports, worker context and remote state.
+        # Do not change the shared task ETag when the operator types.
+        info = self.root.stat()
+        project = f"{info.st_dev}-{info.st_ino}"
+        with self.lock, self.db:
+            row = self.db.execute(
+                "SELECT version,entries FROM private_drafts WHERE project=?", (project,)
+            ).fetchone()
+            version = row["version"] if row else 0
+            if not write:
+                return dict(version=version, entries=json.loads(row["entries"]) if row else [])
+            require(isinstance(value, dict) and value.get("version") == version, "本机草稿已变化")
+            entries = value.get("entries")
+            require(isinstance(entries, list) and len(entries) <= 4096)
+            for item in entries:
+                require(isinstance(item, list) and len(item) == 3 and
+                        all(isinstance(x, str) for x in item) and
+                        item[0] in ("main", "form", "ask") and len(item[1]) <= 4096)
+            content = encode(entries)
+            require(len(content.encode()) <= 2 * 1024 * 1024)
+            self.db.execute("INSERT OR REPLACE INTO private_drafts VALUES(?,?,?)", (project, version + 1, content))
+            return dict(version=version + 1)
 
     def recover(self, execute=False):
         with self.tx():
@@ -288,8 +313,12 @@ class Store:
 
     def defaults(self):
         out = {**{k: [v] for k, v in TOOLS.items()}, **prof.config(self.db)["advisors"]}
-        if len(self.available) == 1:
-            out = {k: sorted(self.available) for k in out}
+        # Fall back only for built-in defaults. Never silently replace an explicit assignment.
+        if self.available:
+            fallback = next(tool for tool in SUPPORTED if tool in self.available)
+            for role in prof.GUIDES:
+                if not set(out[role]) <= self.available:
+                    out[role] = [fallback]
         for r in self.db.execute("SELECT step,tools FROM agents").fetchall():
             if r["step"] in out:
                 out[r["step"]] = json.loads(r["tools"])
@@ -523,6 +552,10 @@ class Store:
             if prior:
                 return json.loads(prior[0])
             require(execute or not p.get("auto"), "请在本机明确开启执行")
+            if execute and op in ("agents", "assign", "addRole") and p.get("tools"):
+                require(isinstance(p["tools"], list) and all(
+                    isinstance(tool, str) and tool in self.available for tool in p["tools"]
+                ), "请先安装所选工具并重新检测")
             if op == "learn":
                 role, src = clean(p.get("role"), 50), clean(p.get("source"), 40)
                 scope = self.get(src) if src != prof.TEAM else prof.config(self.db)
@@ -659,8 +692,8 @@ class Store:
             group = uuid.uuid4().hex
             independent = p.get("parallel") is True
             if independent:
-                require(len(members) == 2 and len({m.split(".")[0] for m in members}) == 1,
-                        "并行征询需要同一节点的两名不同成员")
+                require(2 <= len(members) <= len(SUPPORTED) and len({m.split(".")[0] for m in members}) == 1,
+                        "并行征询需要同一节点的两至三名不同成员")
             addressed = {m.split(".")[0] for m in members}
             if len(addressed) == 1:
                 learning.observe(self.db, next(iter(addressed)), re.sub(r"^[@＠][\w-]+\s*", "", question), key)
@@ -1155,6 +1188,7 @@ class Store:
                         evidence = info.get("evidence", info)
                         event["note"] = evidence.get("text") or "\n".join(info.get("items", []))
                         event["reviewer"] = evidence.get("reviewer")
+                        event["candidate"] = evidence.get("candidate") or info.get("handoff", {}).get("candidate")
                         if info.get("done"):
                             event["hasDocuments"] = True
                         archived = info.get("done", {}).get("integrate")

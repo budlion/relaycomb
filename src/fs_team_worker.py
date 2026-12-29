@@ -12,6 +12,7 @@ import tempfile
 import time
 import uuid
 
+PROVIDERS = {"claude": "Claude Code", "agy": "Antigravity", "codex": "Codex"}
 TOOLS = {
     "pm": "claude",
     "design": "agy",
@@ -304,6 +305,10 @@ def public_activity(line):
     if not isinstance(event, dict):
         return
     kind = event.get("type") or event.get("event")
+    if kind == "thread.started":
+        return "会话已建立"
+    if kind == "turn.started":
+        return "正在生成回复"
     if kind == "system" and event.get("subtype") == "init" or kind == "init":
         return "会话已建立"
     if kind in ("tool_call", "tool_use", "tool_start"):
@@ -330,6 +335,25 @@ def decode_reply(tool, raw, stderr, code):
     if not raw.strip():
         raise ToolFailure("工具未返回任何内容，请检查 CLI 版本及登录状态。")
     try:
+        if tool == "codex":
+            # Use only the final assistant message of a successfully completed single turn.
+            # Commentary, reasoning, tool results and partial turns never become deliveries.
+            events = [json.loads(line) for line in raw.splitlines() if line.strip()]
+            if not all(isinstance(e, dict) for e in events):
+                raise ToolFailure("Codex 事件格式不正确，请检查 CLI 版本。")
+            if any(e.get("type") == "turn.failed" for e in events):
+                raise ToolFailure(failure_detail(raw, stderr, code))
+            if (not events or events[-1].get("type") != "turn.completed"
+                    or sum(e.get("type") == "turn.completed" for e in events) != 1
+                    or sum(e.get("type") == "turn.started" for e in events) > 1):
+                raise ToolFailure("Codex 未返回完整结果，请检查连接后重试。")
+            messages = [e["item"] for e in events if e.get("type") == "item.completed"
+                        and isinstance(e.get("item"), dict) and e["item"].get("type") == "agent_message"
+                        and e["item"].get("phase") != "commentary"]
+            if not messages or not isinstance(messages[-1].get("text"), str):
+                raise ToolFailure("Codex 未返回最终正文，请检查任务后重试。")
+            session_id = next((e.get("thread_id") for e in events if e.get("type") == "thread.started"), "")
+            return messages[-1]["text"], str(session_id)[:100]
         if tool == "agy":
             events = [json.loads(line) for line in raw.splitlines() if line.strip()]
             results = [e.get("result") for e in events if isinstance(e, dict) and e.get("event") == "result"]
@@ -361,7 +385,7 @@ def decode_reply(tool, raw, stderr, code):
 
 
 def tool_message(tool, err):
-    name = {"claude": "Claude Code", "agy": "Antigravity"}.get(tool, "工具")
+    name = PROVIDERS.get(tool, "工具")
     if isinstance(err, ToolFailure):
         message = str(err)
     elif isinstance(err, FileNotFoundError):
@@ -386,14 +410,18 @@ class Transport:
 
     def __init__(self, timeout=MODEL_TIMEOUT):
         self.timeout = timeout
-        self.bins = {k: shutil.which(k) for k in ("claude", "agy")}
+        self.bins = {k: shutil.which(k) for k in PROVIDERS}
 
     def call(self, tool, stage, context, run_id, started, stop, progress=None):
         binary = self.bins[tool]
         if not binary or not os.path.isabs(binary):
             raise ToolFailure("未找到命令行工具，请安装并重新打开项目。")
         args = [binary]
-        if tool == "claude":
+        if tool == "codex":
+            args += ["exec", "--ephemeral", "--ignore-user-config", "--skip-git-repo-check",
+                     "--sandbox", "read-only", "--disable", "shell_tool", "--disable", "unified_exec",
+                     "--json", "-"]
+        elif tool == "claude":
             args += [
                 "--session-id",
                 str(uuid.UUID(run_id)),

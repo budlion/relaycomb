@@ -1,4 +1,4 @@
-const engines = { claude: 'Claude Code', agy: 'Antigravity' };
+const engines = { claude: 'Claude Code', agy: 'Antigravity', codex: 'Codex' };
 const limit = 160;
 const size = (text) => Array.from(text).length;
 

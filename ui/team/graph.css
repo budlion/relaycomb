@@ -895,6 +895,26 @@
     max-width: 88px;
   }
 }
+/* A trio fits within the same compact rail as a pair. Full names remain accessible. */
+.rc6g-trio .rc6g-person {
+  max-width: 70px;
+  gap: 2px;
+  padding-inline: 4px;
+}
+.rc6g-compact .rc6g-trio .rc6g-person {
+  max-width: 56px;
+  padding-inline: 3px;
+  gap: 2px;
+}
+.rc6g-compact .rc6g-trio.rc6g-advisors {
+  flex-direction: row;
+  margin-top: 0;
+  gap: 2px;
+}
+.rc6g-compact .rc6g-trio.rc6g-advisors .rc6g-person {
+  max-width: 46px;
+}
+.rc6g-compact .rc6g-trio.rc6g-advisors .rc6g-person svg { display: none; }
 .rc6g-activity {
   flex: none;
   margin: 0;
@@ -952,6 +972,10 @@
   .rc6g-running :is(.rc6g-node-status,.rc6g-slot-status)::before {
     animation: rc6g-spin 900ms linear infinite;
   }
+}
+html.team-occluded *, html.team-occluded *::before, html.team-occluded *::after,
+.rc6g-running.offscreen :is(.rc6g-node-status,.rc6g-slot-status)::before {
+  animation-play-state: paused !important;
 }
 @keyframes rc6g-spin { to { transform:rotate(360deg); } }
 .rc6g-elapsed { font: 10px/1.2 ui-monospace,monospace; }

@@ -1,3 +1,5 @@
+import { releasePanel, releaseAction, releaseLabel } from './release.js';
+import { draftMap, loadDrafts, flushDrafts, hasJournal } from './drafts.js';
 import { createWorkspace } from './workspace.js';
 import { createDirectory } from './directory.js';
 import { createSetup } from './setup.js';
@@ -193,7 +195,8 @@ let data,
   timer,
   changed = 0,
   lastScreen = '';
-const drafts = new Map();
+const drafts = draftMap('form');
+window.relayCombFlushDrafts = async () => !busy && !modal.open && await flushDrafts();
 window.relayCombHasFormDrafts = () => modal.open || [...drafts.values()].some(Boolean);
 const views = new Map();
 const remember = () => {
@@ -255,7 +258,7 @@ const stepNow = (t) =>
     ? 'change'
     : t.ready.find((k) => human[k]) || t.ready.find((k) => t.problems[k]) || t.ready[0] || 'release';
 
-const tools = { claude: 'Claude Code', agy: 'Antigravity' };
+const tools = { claude: 'Claude Code', agy: 'Antigravity', codex: 'Codex' };
 const kinds = { git: 'Git CI/CD', local: '本地打包', custom: '自定义交接' };
 const members = (t, k) => (t?.agents || data.defaults)[k] || [];
 const peopleFor = (t, k) => members(t, k).map((tool) => k + '.' + tool);
@@ -520,8 +523,8 @@ function nodeSettings(t, k, context) {
     badge(t ? t.id + ' · r' + t.rev : '团队设置', 'dim') +
     '</div>' +
     (canWork() ? ctl('chat:' + k, '联系' + titles[k], 'chat', 'text') : '') +
-    (members(t, k).length === 2 && canWork()
-      ? ctl('consult:' + k, '分别征询两位成员', 'group', 'text')
+    (members(t, k).length > 1 && canWork()
+      ? ctl('consult:' + k, members(t, k).length === 2 ? '分别征询两位成员' : '分别征询三位成员', 'group', 'text')
       : '') +
     (canEdit(t, k) ? ctl('setup:' + k, locked(t, k) ? '修改默认成员' : '配置成员', 'group', 'text') : '') +
     (canEdit(t, k)
@@ -581,7 +584,7 @@ function nodeSummary(t, k, inline) {
   const manual = !providers[k];
   const people = peopleFor(t, k);
   const label =
-    (manual ? '协作顾问' : '执行成员') + (people.length > 1 ? (manual ? ' · 两人' : ' · 并行') : '');
+    (manual ? '协作顾问' : '执行成员') + (people.length > 1 ? (manual ? ' · ' + people.length + ' 人' : ' · 并行') : '');
   return (
     '<div class="node-overview" role="group" aria-label="' +
     label +
@@ -601,7 +604,7 @@ function nodeSummary(t, k, inline) {
     (k === 'release'
       ? note(
           (spec.target ? spec.target + ' · ' : '') +
-          (t?.done.release ? '决定已记录，尚未执行分发。请导出交接单核对渠道和版本。'
+          (t?.done.release?.receipt ? releaseLabel(t) : t?.done.release ? '决定已记录，尚未执行分发。'
             : '两项复核通过后，确认并导出发布交接单。分发需单独授权。'),
         )
       : '') +
@@ -635,7 +638,7 @@ function options(list, selectedValue) {
     )
     .join('');
 }
-function toolPicker(current) {
+function toolPicker(current, role = '') {
   return (
     '<div class="pickers">' +
     Object.keys(tools)
@@ -647,8 +650,9 @@ function toolPicker(current) {
           (current.includes(key) ? 'checked' : '') +
           '>' +
           svg(key, 22) +
-          tools[key] +
-          (!data.available.includes(key) ? ' · 未安装' : '') +
+          '<span>' + tools[key] +
+          (role ? '<small>' + esc(who(role + '.' + key)) + '</small>' : '') +
+          '<small data-found="' + key + '">' + (!data.available.includes(key) ? '未安装' : '') + '</small></span>' +
           '</label>',
       )
       .join('') +
@@ -686,6 +690,7 @@ function configure(t, k, isTemplate, workflows = [], suggested) {
   };
   openBox(
     titles[k] + (isTemplate ? '模板' : '成员'),
+    '<small>' + esc(data.project + ' · ' + titles[k]) + '</small>' +
     scopeOption(t, k) + '<div class="config-form"></div>',
     '保存',
     save,
@@ -695,13 +700,32 @@ function configure(t, k, isTemplate, workflows = [], suggested) {
       box = modal.querySelector('.config-form');
     if (!isTemplate) {
       box.innerHTML =
-        toolPicker(members(scope(), k)) +
-        (data.preview === 'project' ? '<small>节点支持 Claude Code 与 Antigravity。Codex 可用于本地并行验证。</small>' : '') +
+        '<small>' + (scope() ? '从本需求下次调用生效' : '仅在新建需求时生效') + '</small>' +
+        toolPicker(members(scope(), k), k) +
+        (data.preview === 'project' && !data.remote
+          ? '<div><button type="button" class="ctrl text" data-probe>重新检测工具</button><small role="status">登录状态在执行时验证</small></div>'
+          : '') +
         note(
           providers[k]
-            ? '同时选择两位后，分别占用一次调用。两人完成后由你选择结果。'
+            ? '可选 1–3 位成员。多人并行时每人调用一次，完成后由你选用结果。'
             : '审批与发布由你确认。可选择多位成员提供独立意见。',
         );
+      const probe = box.querySelector('[data-probe]');
+      if (probe) probe.onclick = async () => {
+        const status = probe.nextElementSibling;
+        probe.disabled = true;
+        try {
+          const { available } = await api({ op: 'detectTools' });
+          data.available = available;
+          for (const el of box.querySelectorAll('[data-found]'))
+            el.textContent = available.includes(el.dataset.found) ? '' : '未安装';
+          status.textContent = '检测到 ' + available.length + ' 个工具 · 登录状态在执行时验证';
+        } catch (error) {
+          status.textContent = error.message;
+        } finally {
+          probe.disabled = false;
+        }
+      };
       return;
     }
     const release = k === 'release';
@@ -892,6 +916,7 @@ function state(t, k) {
   if (k === 'lead') return '统筹中';
   if ((k === 'impact' || k === 'art') && !t.draft) return '待命';
   if (k === 'change') return '评审变更';
+  if (k === 'release' && t.done.release) return releaseLabel(t);
   if (t.done[k]) return completed[k] || '已交付';
   const list = active(t).filter((r) => r.stage === k);
   const run = list.find((r) => r.status === 'running') || list[0];
@@ -907,11 +932,11 @@ function explain(t) {
   if (busy.length)
     return [...new Set(busy.map((r) => titles[r.stage] + ' · ' + state(t, r.stage)))].join(' / ');
   const ready = t.ready;
-  if (!ready.length) return '决定已记录';
+  if (!ready.length) return releaseLabel(t);
   return ready.map((k) => titles[k] + ' · ' + state(t, k)).join('  /  ');
 }
 function seats() {
-  return ['claude', 'agy', 'chat', 'change']
+  return ['claude', 'agy', 'codex', 'chat', 'change']
     .map((k) => {
       const run = data.runs.find(
         (r) => r.seat === k && ['reserved', 'running', 'unknown', 'stopping'].includes(r.status),
@@ -919,6 +944,7 @@ function seats() {
       return row(
         {
           agy: 'Antigravity',
+          codex: 'Codex',
           claude: 'Claude Code',
           chat: '讨论席位',
           change: '变更核对',
@@ -969,7 +995,7 @@ function ticketState(t) {
     const live = runs.some((r) => r.status === 'running');
     return status(titles[k] + ' · ' + state(t, k), live ? 'wave' : 'queue', live ? 'live' : 'quiet');
   }
-  if (!ready.length) return status('决定已记录', 'check');
+  if (!ready.length) return status(releaseLabel(t), 'check');
   if (ready.length > 1) return status(ready.length + ' 个阶段可领取', 'flow');
   const k = ready[0];
   return status(titles[k] + ' · ' + state(t, k), 'play');
@@ -977,19 +1003,40 @@ function ticketState(t) {
 
 const taskProgress = (t) => '已完成 ' + progressOf(t) + ' 步';
 
-// Resolve inside the project page. Only the action crosses the native bridge.
-window.relayCombShowPending = () => {
+// Native home reads only this compact, ephemeral projection. Never copy the
+// transcript, input drafts, failure body or underlying files into the queue.
+function pendingTicket(t) {
+  const paused = active(t).find(r => r.stage !== 'chat' && ['unknown', 'paused'].includes(r.status));
+  const problem = t.ready.find(k => t.problems[k]);
+  const choice = t.ready.find(k => t.choices?.[k]?.length);
+  const decision = t.ready.find(k => human[k]);
+  if (!t.draft && !paused && !problem && !choice && !decision &&
+    (t.done.release || !t.ready.length || active(t).some(r => r.stage !== 'chat'))) return null;
+  const stage = t.draft ? 'change' : paused?.stage || problem || choice || decision || stepNow(t);
+  const reason = t.draft ? '修订待处理' : paused ? statuses[paused.status] :
+    problem ? '执行失败，需核对' : choice ? '待选择方案' : decision ? human[decision] : state(t, stage);
+  const responsible = human[stage] && !problem && !paused && !choice || stage === 'change'
+    ? '你' : peopleFor(t, stage).map(who).filter(Boolean).join('、') || '未分配';
+  return { id: t.id, rev: t.rev, stage, title: t.title.slice(0, 96),
+    owner: responsible.slice(0, 64), reason: (titles[stage] || stage) + ' · ' + reason };
+}
+
+window.relayCombPending = () => {
+  if (!data) return null;
+  const item = data.tasks.find(t => ticketState(t).tone === 'wait') || data.tasks.find(pendingTicket);
+  return item ? pendingTicket(item) : null;
+};
+window.relayCombShowPending = (expected) => {
   if (!data || modal.open || busy) return;
-  const pending = data.tasks.find(t => ticketState(t).tone === 'wait') ||
-    data.tasks.find(t => !t.done.release && t.ready.length && !active(t).some(r => r.stage !== 'chat'));
-  if (!pending) {
+  const t = expected && data.tasks.find(x => x.id === expected.id);
+  const item = t ? pendingTicket(t) : window.relayCombPending();
+  // Never jump to another task if the row changed while the user clicked.
+  if (!item || (expected && (item.id !== expected.id || item.rev !== expected.rev || item.stage !== expected.stage))) {
     $('#top [data-act=tasks]')?.click();
     return;
   }
-  if (pending.id !== id) switchTask(pending.id);
-  const paused = active(pending).find(r => r.stage !== 'chat' && ['unknown','paused'].includes(r.status));
-  focus(pending.draft ? 'change' : paused?.stage ||
-    pending.ready.find(k => pending.problems[k] || pending.choices?.[k]?.length) || stepNow(pending));
+  if (item.id !== id) switchTask(item.id);
+  focus(item.stage);
 };
 
 function switchTask(k) {
@@ -1113,7 +1160,7 @@ function railFooter(open = false) {
   const check = data.writable
     ? railTool('initialize', setupLabel, setupAttention ? 'warn' : 'inspect', setupAttention)
     : '';
-  return `<div class="railfoot"><details class="resource" ${open ? 'open' : ''}><summary>执行席位 ${count}/4</summary>${seats()}</details>
+  return `<div class="railfoot"><details class="resource" ${open ? 'open' : ''}><summary>执行席位 ${count}/5</summary>${seats()}</details>
  <div class="rail-tools">${check}${railTool('library', '角色库', 'memory')}</div></div>`;
 }
 
@@ -1218,7 +1265,7 @@ function runLine(r) {
   const op = r.status === 'unknown' ? ctl('reconcile:' + r.id, '核实') : ctl('stop:' + r.id, '停止');
   return row(
     (who(r.stage + '.' + r.tool) || titles[r.stage]) + ' · ' + statuses[r.status],
-    (r.tool === 'agy' ? 'Antigravity' : 'Claude Code') +
+    (tools[r.tool] || '未识别工具') +
       '\n' +
       runInfo(r) +
       (r.status === 'unknown' ? ' · ' + (r.pid ? '此前 PID ' + r.pid : '未记录进程号') : ''),
@@ -1354,7 +1401,7 @@ function inspect(t, k) {
     }
   }
   if (t.opinions[k]) body += documentDetail('工具意见 · 仍需人工核实', t.opinions[k], true);
-  if (k === 'release' && t.done.release?.handoff) body += ctl('handoff', '导出发布交接单', 'down', 'tinted');
+  if (k === 'release' && t.done.release?.handoff) body += releasePanel(t, {note,ctl,owner:localOwner() && data.preview === 'project'});
   if (localOwner() && ['qa', 'review'].includes(k) && t.ready.includes(k)) {
     body += ctl('pass:' + k, '登记人工复核通过', 'checkCircle') + ctl('reject:' + k, '退回开发');
   }
@@ -1399,10 +1446,10 @@ function history(t) {
   return (
     heading('项目记忆', t.id + ' · r' + t.rev + ' · ' + t.base.slice(0, 10)) +
     '<h3>关键决定</h3><ol class="journal">' +
-    t.events
+    t.events.filter(e => e.hasDocuments || e.note || /批准|复核|退回|搁置|决定|发布|工作流|选用/.test(e.text))
       .map(
         (e) =>
-          `<li><small>${when(e.at)} · r${e.rev}</small>${esc(e.text)}${e.note ? detail(e.reviewer || '记录', e.note) : ''}${e.hasDocuments && !data.remote ? ctl('oldDocs:' + e.seq, '查看当时的交付物', 'page') : ''}${e.archived && !data.remote ? ctl('archive:' + e.seq, '下载已退回的 ' + e.archived, 'down') : ''}</li>`,
+          `<li><small>${when(e.at)} · r${e.rev}</small>${esc(e.text)}${e.note ? detail(e.reviewer || '依据', e.note) : ''}${e.rev === t.rev && /批准方案/.test(e.text) ? ctl('outputs:pm', '需求说明', 'page') + ctl('outputs:design', '设计交付', 'page') : ''}${e.rev === t.rev && e.candidate === t.candidate && t.candidate ? ctl('download','核准补丁','down') : ''}${e.hasDocuments && !data.remote ? ctl('oldDocs:' + e.seq, '查看当时的交付物', 'page') : ''}${e.archived && !data.remote ? ctl('archive:' + e.seq, '下载已退回的 ' + e.archived, 'down') : ''}</li>`,
       )
       .join('') +
     '</ol>' +
@@ -1410,9 +1457,9 @@ function history(t) {
     (t.flows?.length
       ? '<details><summary>近期交接 · ' + t.flows.length + '</summary><div class="details">' +
         [...t.flows].reverse().map(f =>
-          '<small>' + esc([when(f.at), 'r' + f.rev, titles[f.from] + ' → ' + titles[f.to],
+          '<section class="handoff-entry" tabindex="-1" data-flow="' + esc(f.id) + '"><small>' + esc([when(f.at), 'r' + f.rev, titles[f.from] + ' → ' + titles[f.to],
             f.label, who(f.member)].filter(Boolean).join(' · ')) +
-          '</small><div class="flow-content">' + esc(f.text) + '</div>'
+          '</small><div class="flow-content">' + esc(f.text) + '</div></section>'
         ).join('') + '</div></details>'
       : '') +
     '<h3>代问和讨论</h3>' +
@@ -1440,6 +1487,9 @@ function history(t) {
             ),
         )
       : note('暂无消息')) +
+    '<details><summary>全部事件 · ' + t.events.length + '</summary><ol class="journal">' +
+    t.events.map(e => '<li><small>' + when(e.at) + ' · r' + e.rev + '</small>' + esc(e.text) + '</li>').join('') +
+    '</ol></details>' +
     '<details><summary>调用记录</summary>' +
     group(...data.runs.filter((r) => r.task === id).map(runLine)) + '</details>' +
     (data.discussion.messages.length ? project() : '')
@@ -1798,6 +1848,11 @@ async function refresh(force = false) {
       JSON.stringify([data.people, data.duties, data.defaults, data.templates, data.learning]) !==
         JSON.stringify([next.people, next.duties, next.defaults, next.templates, next.learning]));
   const firstLoad = !data;
+  if (firstLoad && next.draftStore && next.preview === 'project' && !next.remote && next.writable) {
+    const count = await loadDrafts(token, flash);
+    if (stamp !== changed) return;
+    if (count) flash('本机草稿已恢复，未自动发送。');
+  }
   data = next;
   const restored = firstLoad && localOwner() && data.preview === 'project' && window.relayCombRestoredView;
   if (firstLoad && localOwner() && data.preview !== 'sample' && !restored) {
@@ -1868,9 +1923,37 @@ const field = (name, label, value = '', short = false) =>
   `<label>${label}${short ? ' <input name="' + name + '" maxlength="120" value="' + esc(value) + '">' : '<textarea name="' + name + '" maxlength="3000">' + esc(value) + '</textarea>'}</label>`;
 const check = (name, s, checked = false) =>
   `<label class="check"><input type="checkbox" name="${name}" ${checked ? 'checked' : ''}>${s}</label>`;
+let returnFocus;
+modal.addEventListener('close', () => {
+  if (modal.open || document.querySelector('dialog[open]')) return;
+  if (returnFocus?.isConnected && returnFocus.getClientRects().length) returnFocus.focus({preventScroll:true});
+  else if (document.activeElement === document.body) $('#dock textarea')?.focus({preventScroll:true});
+  returnFocus = null;
+});
 function openBox(title, body, yes, fn) {
-  action = fn;
+  if (!modal.open) returnFocus = document.activeElement;
   modal.innerHTML = `<div class="split">${svg('logo', 28)}${tiny('close', '关闭', 'close')}</div><h2 id="modalTitle">${esc(title)}</h2><div class="sheet-body">${body}</div><div id="fail" role="alert"></div>${yes ? '<footer>' + ctl('close', '取消') + main('confirm', yes) + '</footer>' : ''}`;
+  // Recover text only. Re-select files, tools and authority separately.
+  const journalFields = new Map();
+  if (hasJournal()) {
+    const t = taskSafe();
+    const key = modal.querySelector('[data-draft]')?.dataset.draft;
+    const scope = modal.querySelector('.brief') ? 'project' : [t?.id, t?.rev, t?.round];
+    for (const field of modal.querySelectorAll('textarea')) {
+      if (!key && !['goal','items','text','instruction','duty'].includes(field.name)) continue;
+      const id = key || JSON.stringify([scope, title, yes, field.name]);
+      journalFields.set(field, id);
+      if (drafts.has(id)) {
+        field.value = drafts.get(id);
+        if (field.closest('details')) field.closest('details').open = true;
+      }
+      field.addEventListener('input', () => drafts.set(id, field.value));
+    }
+  }
+  action = async () => {
+    await fn();
+    for (const [field, id] of journalFields) if (drafts.get(id) === field.value) drafts.delete(id);
+  };
   modal.querySelectorAll('.review-document').forEach(mountDocument);
   if (!modal.open) modal.showModal();
   modal
@@ -2089,7 +2172,7 @@ function dialogFor(op, k) {
       ? ['暂停自动领取？', '已启动的工作继续完成。']
       : [
           '开启自动领取？',
-          '将按本需求的流程传递材料并自动调用 Claude Code 和 Antigravity。仅发送分支对应的已选文件，仍需明确批准方案。',
+          '将按本需求的流程传递材料并自动调用 ' + [...new Set(Object.values(t.agents).flat())].map(key => tools[key]).join('、') + '。仅发送分支对应的已选文件，仍需明确批准方案。',
         ],
     resume: ['继续上次领取？', '会向对应工具发送原任务快照。'],
   };
@@ -2121,7 +2204,7 @@ function dialogFor(op, k) {
 function exportHandoff(t) {
   const a = document.createElement('a');
   a.href = URL.createObjectURL(
-    new Blob([JSON.stringify(t.done.release.handoff, null, 2)], { type: 'application/json' }),
+    new Blob([JSON.stringify({ ...t.done.release.handoff, ...(t.done.release.receipt ? {receipt:t.done.release.receipt, state:t.done.release.receipt.state, published:t.done.release.receipt.state==='published'} : {}) }, null, 2)], { type: 'application/json' }),
   );
   a.download = t.id + '-handoff.json';
   a.click();
@@ -2246,6 +2329,11 @@ document.addEventListener('click', async (e) => {
       );
     if (op === 'learning') return openLearning(k);
     if (op === 'chat') {desk.chat();return openCommand(k);}
+    if (['releasePlan','releaseStatus','releaseBundle'].includes(op) && localOwner()) {
+      busy = true;
+      await releaseAction(op, task(), { api, refresh, openBox, modal, field, note, identity, flash });
+      return;
+    }
     if (op === 'library') return openLibrary();
     if (op === 'initialize') return openSetup();
     if (op === 'template') {

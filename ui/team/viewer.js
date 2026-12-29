@@ -98,7 +98,7 @@ export function createViewer({ tabs, view, onGraph, onQuote, onFiles, onOpen } =
   // Per-WebView only. Never serialize local files or their blob URLs.
   const parked = new Map();
   let items = new Map();
-  let active = null;
+  let active = null, currentRevision;
   let seq = 0,
     generation = 0;
   let noteTimer = 0;
@@ -108,6 +108,15 @@ export function createViewer({ tabs, view, onGraph, onQuote, onFiles, onOpen } =
   graphTab.setAttribute('aria-pressed', 'true');
   const strip = el('div', 'viewer-strip');
   strip.setAttribute('role', 'tablist');
+  strip.addEventListener('keydown', event => {
+    if (!event.target.matches('.viewer-tab-label') || !['ArrowLeft','ArrowRight'].includes(event.key)) return;
+    const tabs = [...strip.querySelectorAll('.viewer-tab-label')];
+    const index = tabs.indexOf(event.target) + (event.key === 'ArrowLeft' ? -1 : 1);
+    event.preventDefault();
+    const next = tabs[(index + tabs.length) % tabs.length];
+    next.click();
+    next.focus({ preventScroll:true });
+  });
   strip.setAttribute('aria-label', '已打开的文档');
   const status = el('span', 'viewer-note');
   status.setAttribute('role', 'status');
@@ -215,7 +224,15 @@ export function createViewer({ tabs, view, onGraph, onQuote, onFiles, onOpen } =
       const image = el('img', 'viewer-image');
       image.alt = tab.title;
       image.decoding = 'async';
-      image.addEventListener('error', () => image.replaceWith(message('图片无法显示。')), { once: true });
+      image.addEventListener('error', () => {
+        const alert = message('图片无法显示。');
+        if (String(tab.id).startsWith('local:')) {
+          const retry = button('viewer-act', '重新选择');
+          retry.onclick = pick;
+          alert.append(retry);
+        }
+        image.replaceWith(alert);
+      }, { once: true });
       image.src = tab.url;
       return image;
     }
@@ -313,7 +330,14 @@ export function createViewer({ tabs, view, onGraph, onQuote, onFiles, onOpen } =
     return type ? URL.createObjectURL(new Blob([file], { type })) : '';
   }
 
-  function open({ id, title, text, kind, file } = {}) {
+  function labelRevision(tab) {
+    const old = tab.revision != null && currentRevision != null && currentRevision !== tab.revision;
+    tab.title = (old ? '旧版 r' + tab.revision + ' · ' : '') + tab.originalTitle;
+    tab.label.textContent = tab.label.title = tab.title;
+    tab.shut.setAttribute('aria-label', '关闭 ' + tab.title);
+  }
+
+  function open({ id, title, text, kind, file, revision = currentRevision } = {}) {
     if (id == null) return false;
     const name = String(title || (isBlob(file) && file.name) || '未命名');
     const source = typeof text === 'string' ? text : '';
@@ -346,14 +370,13 @@ export function createViewer({ tabs, view, onGraph, onQuote, onFiles, onOpen } =
       items.set(id, tab);
       strip.append(node);
     }
-    tab.title = name;
+    tab.originalTitle = name;
+    tab.revision = revision;
     tab.text = source;
     tab.kind = resolved;
     tab.url = resolved === 'image' || resolved === 'pdf' ? blobURL(resolved, file) : '';
-    tab.label.textContent = name;
-    tab.label.title = name;
     tab.shut.title = '关闭';
-    tab.shut.setAttribute('aria-label', '关闭 ' + name);
+    labelRevision(tab);
     active = id;
     render();
     return true;
@@ -375,18 +398,25 @@ export function createViewer({ tabs, view, onGraph, onQuote, onFiles, onOpen } =
     generation++;
     parkBody();
     strip.replaceChildren();
-    if (items.size) parked.set(previous, { items, active });
-    const saved = parked.get(next);
-    parked.delete(next);
-    // Discard obsolete revisions and bound the number of inactive workspaces.
+    // Group by project and task, keeping each tab's original revision visible.
+    const group = key => JSON.stringify(JSON.parse(key).slice(0, 2));
+    if (items.size) parked.set(group(previous), { items, active, revision: JSON.parse(previous)[2] });
+    const saved = parked.get(group(next));
+    parked.delete(group(next));
+    currentRevision = JSON.parse(next)[2];
+    const live = new Set([...valid].map(group));
     for (const [key, entry] of parked) {
-      if (valid.has(key) && parked.size <= 6) continue;
+      if (live.has(key) && parked.size <= 6) continue;
       for (const tab of entry.items.values()) release(tab);
       parked.delete(key);
     }
     items = saved?.items ?? new Map();
-    active = saved?.active ?? null;
-    for (const tab of items.values()) strip.append(tab.node);
+    // Never present the previous revision as the new task's active result.
+    active = saved?.revision === currentRevision ? saved?.active ?? null : null;
+    for (const tab of items.values()) {
+      labelRevision(tab);
+      strip.append(tab.node);
+    }
     note('');
     render();
   }
@@ -422,13 +452,20 @@ export function createViewer({ tabs, view, onGraph, onQuote, onFiles, onOpen } =
         continue;
       }
       try {
-        const text = kind === 'image' || kind === 'pdf' ? '' : await file.text();
+        // Read now instead of lazily depending on a later disk grant for PDF/image tabs.
+        const binary = kind === 'image' || kind === 'pdf';
+        const local = binary ? new File([await file.arrayBuffer()], file.name, {type:file.type}) : file;
+        const text = binary ? '' : await file.text();
         if (scope !== generation) return;
         seq += 1;
-        open({ id: 'local:' + seq + ':' + file.name, title: file.name, text, kind, file });
+        open({ id: 'local:' + seq + ':' + file.name, title: file.name, text, kind, file: local });
       } catch {
         if (scope !== generation) return;
-        note('无法读取：' + file.name);
+        note('无法读取 ' + file.name + '，请重新选择。');
+        const retry = button('viewer-act', '重新选择');
+        retry.onclick = pick;
+        status.prepend(retry);
+        break;
       }
     }
   });

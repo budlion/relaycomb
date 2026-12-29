@@ -401,7 +401,7 @@ export function addressedIntent(text, match, titles) {
   // A tool mentioned in general feedback is not necessarily a reassignment.
   if (
     /^(?:请)?(?:使用|用)/u.test(tail) &&
-    !/并行|执行成员|模板|作为|^用\s*(?:Claude(?: Code)?|Antigravity|agy)$/i.test(tail)
+    !/并行|执行成员|模板|作为|^用\s*(?:Claude(?: Code)?|Antigravity|agy|Codex)$/i.test(tail)
   )
     return chat;
   return { kind: 'assign', step, text: '给' + titles[step] + '配置 ' + tail };

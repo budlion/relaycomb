@@ -14,20 +14,15 @@ const THEMES = [
 const ROLE_ACTIONS = [
   ['library', '角色库', '查看角色职责、技能与工具', '打开'],
   ['recipe', '流程编排', '仅设置新需求的复核顺序', '管理'],
-  ['history', '记忆与历史', '查看交接记录、讨论与关键决定', '查看'],
 ];
 
 const SHORTCUTS = [
-  ['项目总览', ['⌘', '0']],
-  ['切换项目', ['⌘', 'K']],
-  ['打开项目', ['⌘', 'O']],
-  ['工作台', ['⌘', '1']],
-  ['监控', ['⌘', '2']],
-  ['随手问', ['⌘', '⇧', 'J']],
-  ['发送消息', ['Enter']],
-  ['换行', ['Shift', 'Enter']],
-  ['提及成员', ['@']],
-  ['关闭弹窗或取消', ['Esc']],
+  ['导航', [
+    ...(window.teamShortcuts || []).map(([title,key]) => [title, ['⌘',key]]),
+    ['随手问', ['⌘','⇧','J']],
+  ]],
+  ['输入', [['发送消息',['Enter']], ['换行',['Shift','Enter']], ['提及成员',['@']], ['选择技能',['/']]]],
+  ['评审', [['切换文档',['←','→']], ['关闭弹窗或取消',['Esc']]]],
 ];
 
 let activeDialog = null;
@@ -304,13 +299,13 @@ export function openPreferences({
       'div',
       { className: 'cp-card' },
       row(
-        '工作区概览',
+        '显示任务概览',
         '显示任务概览，底部动态栏始终保留',
         el('input', {
           type: 'checkbox',
           role: 'switch',
           className: 'cp-switch',
-          'aria-label': '工作区概览',
+          'aria-label': '显示任务概览',
           checked: state.overview,
           onChange: (e) => commit({ overview: e.target.checked }),
         }),
@@ -363,10 +358,9 @@ export function openPreferences({
       hidden: true,
     },
     el('h3', { className: 'cp-heading', text: '快捷键' }),
-    el(
-      'div',
-      { className: 'cp-card' },
-      SHORTCUTS.map(([label, keys]) =>
+    SHORTCUTS.flatMap(([title, commands]) => [
+      el('h4', { text:title }),
+      el('div', { className: 'cp-card' }, commands.map(([label, keys]) =>
         row(
           label,
           '',
@@ -380,8 +374,8 @@ export function openPreferences({
             ),
           ),
         ),
-      ),
-    ),
+      )),
+    ]),
   );
 
   panels.set('project', projectPanel);

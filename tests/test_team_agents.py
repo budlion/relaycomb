@@ -1,5 +1,6 @@
 """Offline contract checks for per-node agents and parallel sibling runs. Synthetic data only."""
 
+from io import BytesIO
 import json
 from pathlib import Path
 import subprocess
@@ -47,6 +48,23 @@ def reply(stage, ctx):
 
 
 class Agents(unittest.TestCase):
+    def test_codex_turn_requires_final_message(self):
+        from fs_team_worker import decode_reply, ToolFailure
+
+        def parse(*events):
+            return decode_reply("codex", "\n".join(json.dumps(e) for e in events).encode(), BytesIO(), 0)
+
+        def message(phase):
+            return {"type": "item.completed", "item": {
+                "type": "agent_message", "phase": phase, "text": phase}}
+
+        note, final = message("commentary"), message("final_answer")
+        done = {"type": "turn.completed"}
+        self.assertEqual(parse(note, final, done), ("final_answer", ""))
+        for invalid in ((note, done), (final,), (final, done, final, done), (final, {"type": "turn.failed"})):
+            with self.assertRaises(ToolFailure):
+                parse(*invalid)
+
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
@@ -108,6 +126,27 @@ class Agents(unittest.TestCase):
         self.assertEqual(["claude", "agy"], [a["seat"], b["seat"]])
         self.assertIsNone(self.store.reserve())
         return a, b
+
+    def test_upgrade_keeps_staff_and_codex_assignment_uses_isolated_seat(self):
+        before = self.store.view()["people"]
+        with self.store.tx():
+            profile = json.loads(self.store.db.execute("SELECT data FROM team_profile").fetchone()[0])
+            profile["people"] = {k: v for k, v in before.items() if not k.endswith(".codex")}
+            self.store.db.execute("UPDATE team_profile SET data=?", (json.dumps(profile),))
+        self.store.db.close()
+        self.store = Store(self.root, self.store.path.parent)
+        self.addCleanup(self.store.db.close)
+        upgraded = self.store.view()["people"]
+        for member, name in profile["people"].items():
+            self.assertEqual(name, upgraded[member])
+        self.assertEqual(len(upgraded), len(set(upgraded.values())))
+        self.assertEqual(upgraded, self.store.view()["people"])
+        self.cmd("agents", step="pm", tools=["claude", "agy", "codex"])
+        self.create()
+        self.send("ask", members=["pm.claude", "pm.codex", "pm.agy"], parallel=True, text="ideas?")
+        runs = [self.claim() for _ in range(3)]
+        self.assertEqual({"claude", "agy", "codex"}, {r["seat"] for r in runs})
+        self.assertIsNone(self.store.reserve())
 
     def test_defaults_persist_snapshot_and_legacy_fallback(self):
         self.assertEqual(["claude"], self.store.view()["defaults"]["pm"])

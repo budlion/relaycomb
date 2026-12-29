@@ -31,6 +31,7 @@ const STAGES = [
 const TOOLS = new Map([
   ['claude', 'Claude Code'],
   ['agy', 'Antigravity'],
+  ['codex', 'Codex'],
 ]);
 
 // The dependency map, its labels and the roster use one coordinate system.
@@ -677,6 +678,7 @@ function roster(doc, canvas, stage, tools, st, onMember, onSelect) {
   if (!tools.length) return;
   const strip = el(doc, 'div', 'rc6g-roster');
   strip.setAttribute('role', 'group');
+  if (tools.length === 3) strip.classList.add('rc6g-trio');
   if (stage.id === 'impact' || stage.id === 'art') strip.classList.add('rc6g-advisors');
   strip.setAttribute('aria-label', stage.title + '成员');
   locate(strip, { x: stage.x, y: stage.y + { slot: 40, master: 77, hex: 70 }[stage.kind] });
@@ -969,6 +971,16 @@ export function drawGraph(host, states, selected, impacted, select, onMember) {
   flows.activity(root, tones, selectedStage);
 
   host.replaceChildren(root);
+  const running = root.querySelectorAll('.rc6g-running');
+  if (running.length) {
+    const observer = new IntersectionObserver(entries => {
+      for (const entry of entries) entry.target.classList.toggle('offscreen', !entry.isIntersecting);
+    });
+    running.forEach(node => observer.observe(node));
+    const inbox = inboxes.get(host);
+    const dispose = inbox.dispose;
+    inbox.dispose = () => { observer.disconnect(); dispose(); };
+  }
 
   positionGraph(port, offset);
   portResize.observe(port);
@@ -1044,6 +1056,13 @@ function messages(host, st, names) {
     latest = items.length ? describe(items.at(-1)) : [names.get(selected), st[selected]].filter(Boolean).join(' · ') || '等待任务';
     summary.textContent = latest;
     toggle.append(state, summary, makeStrokeIcon(doc, 'next', 13));
+    if (items.length && host.closest('.shell')) {
+      const link = el(doc, 'button', 'rc6g-jump', '查看交接');
+      link.type = 'button';
+      link.dataset.desk = 'handoff:' + items.at(-1).id;
+      link.addEventListener('click', event => event.preventDefault());
+      toggle.insertBefore(link, toggle.lastChild);
+    }
     const list = el(doc, 'ol');
     for (const f of items.slice(-60).reverse()) {
       const row = el(doc, 'li');

@@ -12,9 +12,10 @@ import fs_team_learning as learning
 import fs_team_profiles as prof
 import fs_team_skills as skills
 from fs_team_store import require
-from fs_team_worker import head, tool_message
+from fs_team_worker import PROVIDERS, Transport, head, tool_message
 
 SPECIAL = {
+    "detectTools",
     "learnEngine",
     "intent",
     "initialize",
@@ -22,6 +23,8 @@ SPECIAL = {
     "actionsEnable",
     "learnModel",
     "shareStart",
+    "shareAdd",
+    "shareDrop",
     "shareStop",
 }
 REMOTE = {
@@ -65,7 +68,7 @@ class Control:
         self.host = host
         self.store = host.store
         self.github = github.Actions(self.store.root)
-        self.share = None
+        self.invitations = {}
         self.allow_run = False
         self.expires = 0
         self.engines = {}
@@ -77,9 +80,9 @@ class Control:
     def remote(self, token):
         with self.guard:
             if time.monotonic() >= self.expires:
-                self.share = None
+                self.invitations.clear()
                 self.allow_run = False
-            return bool(self.share and secrets.compare_digest(token, "Bearer " + self.share))
+            return any(secrets.compare_digest(token, "Bearer " + value) for value in self.invitations.values())
 
     def release(self):
         with self.store.lock:
@@ -97,7 +100,7 @@ class Control:
         base = head(s.root)
         flows = prof.workflows(s.root, base) if online else []
         checks = [dict(name="Git", status="ready", message="本机提交 " + base[:8])]
-        labels = {"claude": "Claude Code", "agy": "Antigravity"}
+        labels = PROVIDERS
         found = {k for k in labels if sample or shutil.which(k)}
         roster = []
         for role, t in cfg["templates"].items():
@@ -223,13 +226,43 @@ class Control:
         h = self.host
         if remote:
             require(remote_allowed(p, self.allow_run), "仅限本机项目负责人")
-        if op in ("shareStart", "shareStop"):
+        if op == "detectTools":
+            require(not remote and getattr(h, "preview", "") == "project", "仅限本机项目检测工具")
+            bins = Transport().bins
+            with self.store.lock:
+                if isinstance(h.transport, Transport):
+                    h.transport.bins = bins
+                self.store.available = {k for k, path in bins.items() if path}
+                self.store.version = uuid.uuid4().hex
+                return dict(available=sorted(self.store.available))
+        if op in ("shareStart", "shareStop", "shareAdd", "shareDrop"):
             require(getattr(h, "preview", "") == "project", "仅允许托管本机项目")
             with self.guard:
-                self.share = secrets.token_urlsafe(32) if op == "shareStart" else None
-                self.allow_run = bool(self.share and p.get("allowRun") is True)
-                self.expires = time.monotonic() + 8 * 3600 if self.share else 0
-                return dict(token=self.share) if self.share else {}
+                if op == "shareStop":
+                    self.invitations.clear()
+                    self.allow_run = False
+                    self.expires = 0
+                    return {}
+                # Secondary invitations inherit scope and absolute expiry. Only
+                # a fresh hosting grant can change either and revokes the group.
+                key = p.get("grantID", uuid.uuid4().hex if op == "shareStart" else "")
+                require(isinstance(key, str) and 1 <= len(key) <= 64, "邀请标识无效")
+                if op == "shareDrop":
+                    self.invitations.pop(key, None)
+                    if not self.invitations:
+                        self.allow_run = False
+                        self.expires = 0
+                    return {}
+                if op == "shareStart":
+                    self.invitations.clear()
+                    self.allow_run = p.get("allowRun") is True
+                    self.expires = time.monotonic() + 8 * 3600
+                else:
+                    require(self.invitations and time.monotonic() < self.expires, "请先重新授权托管")
+                    require("allowRun" not in p, "追加邀请不能修改权限")
+                    require(key not in self.invitations and len(self.invitations) < 8, "请先撤销不再使用的邀请")
+                self.invitations[key] = secrets.token_urlsafe(32)
+                return dict(token=self.invitations[key])
         if op == "initialize":
             return self.initialize(remote)
         if op == "intent":

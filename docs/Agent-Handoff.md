@@ -63,3 +63,27 @@ Claude Code proposed bounding the overlay against the composer and testing a cha
 | RC-14 | Repeated canvas checks at 650, 480 and 320 px, reduced motion and dark theme | VoiceOver and extended profiling |
 
 This change does not introduce a CI callback or a distribution service. A release decision alone must never be shown as successful publication.
+
+## Team preview · application review follow-up
+
+Base 9e7b917. Scope is the local Team workbench. Keep the existing graph, owner approvals, and separate monitor. No distribution or installation.
+
+- Claude Code proposed a private draft journal, CLI fixtures and recording attempts before dispatch. Codex chose the existing project SQLite store with stale-write rejection, separate from the shared snapshot. A failed switch can reopen with calls disabled.
+- Antigravity proposed task-first navigation, bounded invitations and visibility-aware motion. To keep existing clients online, issuing another invitation preserves active grants and the original expiry. A disconnected client must obtain a fresh invitation.
+- Codex retained explicit review before dispatch. A lost response requires reconciliation. A confirmed rejection allows a fresh attempt. Local ZIP delivery contains the reviewed candidate and handoff. It does not build an executable.
+
+| ID | Acceptance evidence |
+| --- | --- |
+| RC-03 | test_team_drafts and team-recovery cover private saves, conflicts, failure and restart |
+| RC-09 | test_team_preview runs three fixture CLIs through a concurrency barrier and repeats discovery |
+| RC-13 | test_team_release checks Git trees, rejected requests, receipt recovery and ZIP contents with offline API fixtures |
+| RC-06 | Mac check-sample verifies pending title, owner, reason, revision and target |
+| RC-04 | team-recovery checks revision tabs and the attachment re-selection prompt |
+| RC-08 | team-workspace and team-pan check the activity bar and single retry action |
+| RC-11 | team-workspace follows the latest handoff to the focused record in history |
+| RC-12 | test_team_control and test_team_tunnel check grant isolation, expiration and loopback transports |
+| RC-14 | team-workspace checks modal focus and occlusion, team-composer checks reduced motion |
+| RC-07 | Mac check-sample sends both View menu actions and verifies WebKit layout |
+| RC-10 | Mac check-sample verifies native shortcut injection, team-workspace checks three shortcut groups |
+
+Offline scope excludes provider accounts, public GitHub dispatch, physical two-Mac networking, VoiceOver and extended performance measurement.

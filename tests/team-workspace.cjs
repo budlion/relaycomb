@@ -282,6 +282,28 @@ async function main() {
     await app.waitForSelector('#rail .ticket .wait', {state:'attached',timeout:12000});
     await app.evaluate(() => window.relayCombShowPending());
     await app.waitForSelector('.workbench.inspecting #lens .node-overview');
+    await app.click('#lens [data-desk=close]');
+    const jump = app.locator('#canvas .rc6g-jump');
+    const flow = (await jump.getAttribute('data-desk')).slice('handoff:'.length);
+    await jump.click();
+    assert.equal(await app.locator('#document details[open] .handoff-entry:focus').getAttribute('data-flow'),flow);
+    await app.click('#workbar [data-desk=history]');
+    await app.emulateMedia({reducedMotion:'no-preference'});
+    assert.equal(await app.evaluate(() => {
+      document.documentElement.classList.add('team-occluded');
+      const state = getComputedStyle(document.querySelector('#canvas'),'::before').animationPlayState;
+      document.documentElement.classList.remove('team-occluded');
+      document.documentElement.classList.add('native-team');
+      window.teamLayout(true);
+      return state;
+    }), 'paused');
+    await app.waitForSelector('.shell:not(.workbench)');
+    await app.evaluate(() => window.teamLayout(false));
+    await app.waitForSelector('.workbench');
+    assert.equal(await app.locator('#top .layout-switch').count(), 0);
+    await app.click('#top [data-act=preferences]');
+    await app.click('#cp-tab-shortcuts');
+    assert.equal(await app.locator('#cp-panel-shortcuts h4').count(),3);
     await app.close();
 
     // Simulate the local WK bridge, with no permission to start a model.
@@ -354,6 +376,7 @@ async function main() {
     await local.click('#lens [data-act="peers:design"]');
     await local.locator('.peer-thread strong').filter({hasText:'显示章节'}).waitFor();
     await local.keyboard.press('Escape');
+    await local.waitForSelector('#lens [data-act="peers:design"]:focus');
     await local.click('#lens [data-desk=close]');
     const retry = local.getByRole('button',{name:'界面交接 · 重试失败的任务'});
     const box = await retry.boundingBox();
@@ -380,6 +403,45 @@ async function main() {
     await local.click('#lens .delivery > summary');
     await local.click('#lens [data-act="outputs:pm"]');
     await local.locator('.viewer-is-text pre').filter({hasText:'version'}).waitFor();
+    await local.unroute('**/state');
+    const operations = [];
+    let receipt;
+    await local.route('**/state', async route => {
+      const response = await route.fetch();
+      if (response.status() !== 200) return route.fulfill({response});
+      const data = await response.json();
+      for (const t of data.tasks) {
+        t.ready = [];
+        t.done.release = { text:'已确认', handoff:{template:{kind:'local'}}, receipt };
+        if (receipt) t.seq++;
+      }
+      await route.fulfill({response,json:{...data,runs:[],execute:false,writable:true,preview:'project'}});
+    });
+    await local.route('**/command', async route => {
+      const q = route.request().postDataJSON();
+      if (q.op === 'initialize') return route.continue();
+      operations.push(q.op);
+      if (q.op === 'releasePlan') return route.fulfill({json:{token:'plan',plan:{version:q.version,candidate:'abc'}}});
+      if (q.op === 'releaseBundle') return route.fulfill({json:{zip:'UEsFBgAAAAAAAAAAAAAAAAAAAAAAAA=='}});
+      assert.equal(q.op,'releaseStart');
+      assert.equal(q.token,'plan');
+      assert.equal(q.confirm,true);
+      receipt = {state:'packed',version:'v1'};
+      await route.fulfill({json:receipt});
+    });
+    await local.reload();
+    await local.click('#canvas [data-stage="release"]');
+    await local.click('#lens [data-act=releasePlan]');
+    await local.fill('#modal [name=version]', 'v1');
+    await local.click('#modal [data-act=confirm]');
+    await local.getByText('生成交付包？',{exact:true}).waitFor();
+    assert.deepEqual(operations,['releasePlan']);
+    await local.click('#modal [data-act=confirm]');
+    await local.waitForSelector('#lens [data-act=releaseBundle]');
+    assert.deepEqual(operations,['releasePlan','releaseStart']);
+    const download = local.waitForEvent('download');
+    await local.click('#lens [data-act=releaseBundle]');
+    assert.match((await download).suggestedFilename(), /-v1[.]zip$/);
     await local.close();
     assert.deepEqual(errors, []);
     console.log(

@@ -29,7 +29,7 @@ _LEAD = re.compile("实现|开发|增加|新增|优化|修复|支持|改进|制�
 _CONFIG = re.compile(
     r"配置|分配|切换|设为|换成|改为|改用|换用|使用|(?<!应)用(?!户|途|例|量|时|法|品|水|地|餐)|并行|指派|指定|交给"
 )
-_TOOLS = (("claude", r"claude|克劳德|克劳迪"), ("agy", r"anti[- ]?gravity|agy|反重力"))
+_TOOLS = (("claude", r"claude|克劳德|克劳迪"), ("agy", r"anti[- ]?gravity|agy|反重力"), ("codex", r"codex"))
 # Commands that this parser never turns into an action.
 _FORBID = re.compile(
     r"批准|审批|approve|部署|下线|删除|重置|合并代码|修改权限|授权|运行命令|执行命令|上传|推送"
@@ -167,13 +167,13 @@ def model_context(text, roles):
         skills={k: s["name"] for k, s in skills.SKILLS.items()},
         question=(
             "仅提取意图，返回 JSON。action 仅 create/assign/role/show/auto/run/init/library/ask。"
-            "step 只能用 roles 键。assign 另给 tools 数组（claude 或 agy）和 skill 键。"
+            "step 只能用 roles 键。assign 另给 tools 数组（claude、agy 或 codex）和 skill 键。"
             "没有明确行动时选 ask，不得执行或批准任何操作。"
         ),
     )
 
 
-_TOOL_NAMES = {"claude": "Claude Code", "agy": "Antigravity"}
+_TOOL_NAMES = {"claude": "Claude Code", "agy": "Antigravity", "codex": "Codex"}
 _ENABLE = "在主机开启调用后，选中这个需求说「开始执行」即可领取。"
 _REASONS = {
     "mention": "按 @ 转达给指定成员，不改动配置。",
@@ -273,7 +273,7 @@ def draft(store, p, execute, infer=None, *, remote=False, sample=False):
         skill = result.get("skill") or ""
         if (
             not isinstance(tools, list)
-            or not all(k in ("claude", "agy") for k in tools)
+            or not all(k in prof.TOOLS_AVAILABLE for k in tools)
             or len(set(tools)) != len(tools)
             or not isinstance(skill, str)
             or (skill and skill not in skills.SKILLS)
@@ -296,7 +296,7 @@ def draft(store, p, execute, infer=None, *, remote=False, sample=False):
         scope = "本项目新需求默认，不影响已有需求" if default else "仅需求 " + task["id"]
         effect = "保存配置不调用模型" + ("。并行执行时每位成员都会调用模型，可能产生费用" if len(new_tools) > 1 and not sample else "")
         lines = [
-            " · ".join([label, roles[step]] + choices) + (" · 并行" if len(tools) == 2 else ""),
+            " · ".join([label, roles[step]] + choices) + (" · 并行" if len(tools) > 1 else ""),
             "作用域：" + scope,
             f"模板：{old_name} → {new_name}" + ("" if skill else "（不变）"),
             f"成员：{_members(old_tools)} → {_members(new_tools)}" + ("" if tools else "（不变）"),

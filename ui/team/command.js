@@ -1,3 +1,4 @@
+import { draftMap } from './drafts.js';
 import {
   matchMembers,
   mentionIndex,
@@ -9,7 +10,7 @@ import {
   askBlocker,
   missingTools,
 } from './directory.js';
-const engines = { claude: 'Claude Code', agy: 'Antigravity' };
+const engines = { claude: 'Claude Code', agy: 'Antigravity', codex: 'Codex' };
 const operations = {
   startCheck: '确认验证',
   create: '确认创建',
@@ -130,7 +131,7 @@ export function createCommand({
   }
 
   const dock = document.querySelector('#dock');
-  const drafts = new Map();
+  const drafts = draftMap('main');
   // Only a boolean crosses the native boundary. Include drafts on other tasks.
   window.relayCombHasDrafts = () => Boolean(
     drafts.size || mounted?.input.value || window.relayCombHasAskDrafts?.() || window.relayCombHasFormDrafts?.()

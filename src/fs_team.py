@@ -14,6 +14,7 @@ import time
 import uuid
 import webbrowser
 from fs_team_verify import Checks
+from fs_team_release import Releases
 from fs_team_control import Control, SPECIAL, remote_allowed
 
 from fs_sync import config_dir
@@ -28,6 +29,7 @@ from fs_team_profiles import workflows
 
 UI = Path(__file__).resolve().parents[1] / "ui" / "team"
 ASSETS = {
+    "/release.js": ("release.js", "text/javascript"),
     # Synthetic examples only. HTML is text until rendered in a sandboxed frame.
     "/examples/requirement.md": ("examples/requirement.md", "text/plain"),
     "/examples/review.pdf": ("examples/review.pdf", "application/pdf"),
@@ -53,6 +55,7 @@ ASSETS = {
     "/learning.css": ("learning.css", "text/css"),
     "/learning.js": ("learning.js", "text/javascript"),
     "/command.css": ("command.css", "text/css"),
+    "/drafts.js": ("drafts.js", "text/javascript"),
     "/command.js": ("command.js", "text/javascript"),
     "/": ("page.html", "text/html"),
     "/directory.js": ("directory.js", "text/javascript"),
@@ -72,6 +75,7 @@ class Host:
     def __init__(self, store, transport=None):
         self.store = store
         self.checks = Checks(store)
+        self.releases = Releases(store)
         self.control = Control(self)
         self.transport = transport
         if hasattr(transport, "bins"):
@@ -231,6 +235,10 @@ class Host:
         require(isinstance(p,dict) and isinstance(p.get("op"),str))
         if remote:
             require(remote_allowed(p, self.control.allow_run),"请在项目主机执行这项操作")
+        if p["op"] in ("releasePlan", "releaseStart", "releaseStatus", "releaseBundle"):
+            require(not remote and getattr(self, "preview", "") == "project" and not self.closed.is_set(),
+                    "仅本机项目负责人可执行")
+            return self.releases.command(p)
         if p["op"] in ("planCheck", "startCheck", "stopCheck"):
             require(not remote and self.transport and getattr(self, "preview", "") != "sample"
                     and not self.closed.is_set(), "仅限本机项目开启调用后使用")
@@ -315,10 +323,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if not owner and not secrets.compare_digest(token, "Bearer " + s.viewer):
                 return self.answer(403, {})
             host = s.host
+            private_drafts = owner and not remote and getattr(host, "preview", "") == "project"
+            draft_route = self.path == "/drafts"
+            if draft_route and not private_drafts:
+                return self.answer(403, {})
             if write:
                 if (
                     not owner
-                    or self.path != "/command"
+                    or (self.path != "/command" and not draft_route)
                     or self.headers.get_all("Origin") != ["http://" + s.authority]
                 ):
                     return self.answer(403, {})
@@ -327,9 +339,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 ):
                     return self.answer(415, {})
                 size = int(self.headers.get("Content-Length", "0"))
-                if not 0 < size <= 65536:
+                if not 0 < size <= (2 * 1024 * 1024 if draft_route else 65536):
                     return self.answer(413, {})
                 payload = json.loads(self.rfile.read(size))
+                if draft_route:
+                    return self.answer(200, host.store.private_drafts(payload, write=True))
                 if remote:
                     with host.control.guard:
                         if not host.control.remote(token):
@@ -350,6 +364,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     return self.answer(403, {})
                 seq = int(self.path[len("/archive/") :])
                 return self.answer(200, host.store.archived_documents(seq))
+            if draft_route:
+                return self.answer(200, host.store.private_drafts())
             if self.path == "/call-preview":
                 if remote or not owner or getattr(host, "preview", "") != "project":
                     return self.answer(403, {})
@@ -368,6 +384,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                             run["activity"] = host.activity[run["id"]]
                     if hasattr(host, "preview"):
                         result["preview"] = host.preview
+                    if private_drafts:
+                        result["draftStore"] = True
                     if owner and not remote:
                         if result.get("preview") == "project" and not host.transport:
                             result["pendingCalls"] = host.store.call_plan(False, reversed(result["tasks"]))["count"]
@@ -437,7 +455,7 @@ def main(args):
     parser.add_argument(
         "--execute",
         action="store_true",
-        help="Allow unlimited calls to Claude Code and Antigravity, plus separately confirmed Codex checks with selected briefs and files. Charges may apply.",
+        help="Allow unlimited calls to Claude Code, Codex and Antigravity, plus separately confirmed local checks with selected briefs and files. Charges may apply.",
     )
     parser.add_argument("--port", type=int, default=0)
     parser.add_argument(

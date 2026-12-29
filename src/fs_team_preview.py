@@ -87,8 +87,7 @@ def launch(project=None, mode="0"):
         store = stack.enter_context(project_store(root))
         if project and transport is None:
             installed = {k for k, v in Transport().bins.items() if v}
-            if installed:
-                store.available = installed
+            store.available = installed
         host = Host(store, transport)
         host.preview = "project" if project else "sample"
         server = stack.enter_context(serve(host))

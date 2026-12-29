@@ -256,6 +256,17 @@ async function check(page) {
   await expectRoster();
   assert.equal(count('assign'), 1);
   console.log('PASS all roles linked, creation and assignment confirmed separately');
+  await enter('@产品经理 改用 Claude、Codex 和 Antigravity 并行');
+  await control('apply').waitFor();
+  await apply();
+  await member('pm.codex').waitFor();
+  await expectRoster();
+  assert.equal(await page.locator('#canvas [data-member^="pm."]').count(), 3);
+  await enter('@产品经理 改用 Claude 和 Antigravity 并行');
+  await control('apply').waitFor();
+  await apply();
+  await member('pm.codex').waitFor({ state: 'detached' });
+  console.log('PASS three-provider PM roster and reassignment');
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await get('#canvas [data-stage=pm]').click();
   await page.setViewportSize({ width: 820, height: 580 });

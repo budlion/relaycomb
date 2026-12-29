@@ -211,7 +211,7 @@ export function createWorkspace({
       onAction(op) {
         if (op === 'initialize' && localOwner()) return openSetup();
         if (op === 'library') return openLibrary();
-        if (['recipe', 'history'].includes(op)) {
+        if (op === 'recipe') {
           dismiss();
           viewer.graph();
           shell.classList.add('show-work');
@@ -321,7 +321,7 @@ export function createWorkspace({
         ? action('current', ic('branch') + '<span>' + esc(t.title) + '</span><small>' + esc(t.id) + '</small>')
         : '<small>暂无需求</small>');
     html += '<p>' + esc(stage) + '</p>';
-    if (d.localCheck) {
+    if (d.localCheck && ['running','failed','interrupted'].includes(d.localCheck.status)) {
       const check = d.localCheck;
       html += heading('最近本地验证') + '<p>' + esc(check.goal) + '</p><small>' +
         esc(check.stage + ' · ' + (STATUS_LABELS[check.status] || check.status)) + '</small>';
@@ -349,7 +349,7 @@ export function createWorkspace({
           .join('');
     if (files) html += docs.length > 3
       ? '<details data-group="delivery"><summary>交付物 · ' + docs.length + '</summary>' + files + '</details>'
-      : heading('交付物') + files;
+      : heading('本轮交付') + files;
     if (d.preview === 'sample') {
       html +=
         '<details data-group="examples" open><summary>示例文件</summary>' +
@@ -368,10 +368,12 @@ export function createWorkspace({
           .join('') + '</details>';
     }
     html += '<section class="local-files"></section>';
-    const rest = d.tasks.filter((x) => x !== t);
+    const rest = d.tasks.filter(x => x !== t && !x.done.release &&
+      (x.draft || x.ready.some(k => x.problems[k] || x.choices?.[k]?.length ||
+        ['approve','release','integrate','qa','review'].includes(k))));
     if (rest.length)
       html +=
-        heading('其他需求') +
+        heading('其他待处理') +
         rest
           .map((x) =>
             btn(
@@ -428,7 +430,9 @@ export function createWorkspace({
         body += '<p class="claim-state">等待开启调用 · 确认后自动领取</p>';
       }
     }
-    const flows = (current.flows || []).filter(f => f.rev === current.rev);
+    // Keep all handoffs in memory. Collapse duplicate starts and conversational echoes here.
+    const flows = (current.flows || []).filter(f => f.rev === current.rev && f.label !== '执行中' &&
+      !current.messages.some(m => m.answer === f.text || m.question === f.text));
     const row = f => '<div class="flow-line"><time>' +
       esc(new Date(f.at * 1000).toLocaleTimeString('zh-CN', {hour12:false})) + '</time><span>' +
       esc((titles[f.from] || f.from) + ' → ' + (titles[f.to] || f.to)) +
@@ -505,7 +509,7 @@ export function createWorkspace({
     log.scrollTop = follow ? log.scrollHeight : offset;
   }
   function tick() {
-    if (document.hidden) return;
+    if (document.hidden || document.documentElement.classList.contains("team-occluded")) return;
     for (const time of shell.querySelectorAll('time[data-start]')) {
       const seconds = Math.max(0, Math.floor(Date.now()/1000) - Number(time.dataset.start));
       const label = seconds >= 3600 && time.classList.contains('rc6g-elapsed')
@@ -515,7 +519,21 @@ export function createWorkspace({
     }
   }
   setInterval(tick, 1000);
+  function setLayout(classic) {
+    if (classic === legacy || document.querySelector('dialog[open]')) return;
+    chat();
+    viewer.graph();
+    legacy = classic;
+    try { localStorage.setItem('team.layout', legacy ? 'classic' : 'chat'); } catch {}
+    apply(prefs, true);
+    layout();
+    lastLog = '';
+    navigate('graph');
+    ($('#top .layout-switch [aria-pressed=true]') || $('#dock textarea'))?.focus({ preventScroll: true });
+  }
+  window.teamLayout = setLayout;
   function layoutSwitch() {
+    if (document.documentElement.classList.contains('native-team')) return '';
     const segment = (classic, label) =>
       '<button type="button" aria-pressed="' + (classic === legacy) + '"' +
       (classic === legacy ? '' : ' data-desk="layout"') + '>' + label + '</button>';
@@ -554,7 +572,7 @@ export function createWorkspace({
         pendingExample?.abort();
         dismiss();
         viewer.switchScope(scope, next, new Set(d.tasks.map(scopeOf)));
-      }
+      } else viewer.switchScope(next, next, new Set(d.tasks.map(scopeOf)));
       scope = next;
     }
     if (lastTask !== t) {
@@ -665,20 +683,7 @@ export function createWorkspace({
       }
       return;
     }
-    if (op === 'layout') {
-      chat();
-      viewer.graph();
-      legacy = !legacy;
-      try {
-        localStorage.setItem('team.layout', legacy ? 'classic' : 'chat');
-      } catch {}
-      apply(prefs, true);
-      layout();
-      lastLog = '';
-      navigate('graph');
-      $('#top .layout-switch [aria-pressed=true]')?.focus({ preventScroll: true });
-      return;
-    }
+    if (op === 'layout') return setLayout(!legacy);
     if (op === 'all-files') {
       overview(true);
       const list = panel.querySelector('[data-group=delivery]');
@@ -691,6 +696,19 @@ export function createWorkspace({
     }
     if (op === 'overview') {
       overview(panel.hidden);
+      return;
+    }
+    if (op === 'handoff') {
+      dismiss();
+      viewer.graph();
+      shell.classList.add('show-work');
+      navigate('history');
+      const destination = [...document.querySelectorAll('#document [data-flow]')].find(el => el.dataset.flow === key);
+      if (destination) {
+        destination.closest('details').open = true;
+        destination.focus({preventScroll:true});
+        destination.scrollIntoView({block:'center'});
+      }
       return;
     }
     if (op === 'history') {

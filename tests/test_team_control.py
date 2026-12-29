@@ -169,6 +169,20 @@ class ControlTests(unittest.TestCase):
         self.assertEqual(3, self.store.summary()["queued"])
         self.model.call.assert_not_called()
 
+    def test_shared_grant_limits_scope_and_original_deadline(self):
+        start = self.call("shareStart", grantID="first", allowRun=True)["token"]
+        deadline = self.host.control.expires
+        tokens = [self.call("shareAdd", grantID=str(i))["token"] for i in range(7)]
+        with self.assertRaises(ValueError):
+            self.call("shareAdd", grantID="overflow")
+        self.assertEqual(deadline, self.host.control.expires)
+        self.assertTrue(self.host.control.remote("Bearer " + start))
+        self.host.control.expires = 0
+        with self.assertRaises(ValueError):
+            self.call("shareAdd", grantID="late")
+        self.assertFalse(any(self.host.control.remote("Bearer " + token) for token in [start, *tokens]))
+        self.assertFalse(self.host.control.allow_run)
+
     def test_client_session_scope_rotation_and_immediate_revoke(self):
         server = serve(self.host)
         thread = threading.Thread(target=server.serve_forever, daemon=True)
@@ -217,6 +231,20 @@ class ControlTests(unittest.TestCase):
             self.assertGreaterEqual(request(remote, op)[0], 400)
         self.assertGreaterEqual(request(remote, "create", goal="受限", flow=1, picks={"ui": ["x"]})[0], 400)
         self.assertEqual(200, request(remote, "create", goal="远程目标", flow=1)[0])
+        # Reinviting must not rotate an active session, widen permissions or
+        # extend the host deadline. Revoking a sibling leaves the first intact.
+        expiry = self.host.control.expires
+        self.assertGreaterEqual(request(remote, "shareAdd", grantID="second")[0], 400)
+        self.assertGreaterEqual(request(server.owner, "shareAdd", grantID="second", allowRun=True)[0], 400)
+        sibling = request(server.owner, "shareAdd", grantID="second")[1]["token"]
+        self.assertNotEqual(sibling, remote)
+        self.assertFalse(request(sibling)[1]["allowRun"])
+        self.assertEqual(200, request(remote)[0])
+        self.assertEqual(expiry, self.host.control.expires)
+        self.assertGreaterEqual(request(sibling, "shareDrop", grantID="second")[0], 400)
+        self.assertEqual(200, request(server.owner, "shareDrop", grantID="second")[0])
+        self.assertEqual(403, request(sibling)[0])
+        self.assertEqual(200, request(remote)[0])
         fresh = request(server.owner, "shareStart", allowRun=True)[1]["token"]
         self.assertEqual(403, request(remote)[0])
         self.assertEqual(200, request(fresh)[0])

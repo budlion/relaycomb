@@ -13,13 +13,13 @@ private struct TeamViewState: Codable, Equatable {
               ["graph", "history", "recipe"].contains(tab) else { return false }
         func node(_ key: String) -> Bool {
             ["lead", "pm", "design", "approve", "tech", "handoff", "core", "ui", "integrate", "qa",
-             "review", "release", "impact", "art", "change", "chat", "claude", "agy"].contains(key)
+             "review", "release", "impact", "art", "change", "chat", "claude", "agy", "codex"].contains(key)
                 || key.range(of: #"\Arole_[0-9a-f]{12}\z"#, options: .regularExpression) != nil
         }
         guard selected.isEmpty || node(selected) else { return false }
         if person.isEmpty { return true }
         let parts = person.components(separatedBy: ".")
-        return parts.count == 2 && node(parts[0]) && ["claude", "agy"].contains(parts[1])
+        return parts.count == 2 && node(parts[0]) && ["claude", "agy", "codex"].contains(parts[1])
     }
 
     static func message(_ body: Any) -> Self? {
@@ -97,10 +97,19 @@ private struct ShareRequest: Encodable {
     let op: String
     let allowRun: Bool?
 
-    init(enable: Bool, allowRun: Bool = false) {
-        op = enable ? "shareStart" : "shareStop"
-        self.allowRun = enable ? allowRun : nil
+    let grantID: UUID?
+
+    init(_ op: String, id: UUID? = nil, allowRun: Bool? = nil) {
+        self.op = op
+        self.allowRun = allowRun
+        grantID = id
     }
+}
+
+private struct HostedGrant: Identifiable {
+    let id: UUID
+    let number: Int
+    let link: ProjectRelay
 }
 
 // Only the owning loopback process can receive this project's read request.
@@ -146,17 +155,17 @@ private final class SummaryReader: NSObject, URLSessionTaskDelegate {
     }
 
     // Only the local host can grant a separate, revocable invitation.
-    func share(_ enable: Bool, allowRun: Bool = false) async throws -> RelayInvite? {
+    func share(_ change: ShareRequest) async throws -> RelayInvite? {
         var command = request
         let origin = "http://127.0.0.1:\(port)"
         command.url = URL(string: origin + "/command")
         command.httpMethod = "POST"
         command.setValue(origin, forHTTPHeaderField: "Origin")
         command.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        command.httpBody = try JSONEncoder().encode(ShareRequest(enable: enable, allowRun: allowRun))
+        command.httpBody = try JSONEncoder().encode(change)
         guard let (body, response) = try? await client.data(for: command, delegate: self),
               (response as? HTTPURLResponse)?.statusCode == 200, body.count < 4096 else { throw RelayFailure.grant }
-        if !enable { return nil }
+        if ["shareStop", "shareDrop"].contains(change.op) { return nil }
         struct Grant: Decodable { let token: String }
         guard let grant = try? JSONDecoder().decode(Grant.self, from: body),
               request.value(forHTTPHeaderField: "Authorization") != "Bearer " + grant.token,
@@ -182,6 +191,9 @@ private final class SummaryReader: NSObject, URLSessionTaskDelegate {
     @Published private(set) var sharedUntil: Date?
     @Published private(set) var sharedExecution = false
     @Published private(set) var relay: ProjectRelay?
+    @Published private(set) var grants: [HostedGrant] = []
+    private var grantNumber = 0
+    private(set) var previousRoute: (kind: RelayKind, target: String)?
     @Published var relayNotice = ""
     private var invitationStamp: Int?
     @Published private(set) var browser: Workbench.Browser?
@@ -270,6 +282,8 @@ private final class SummaryReader: NSObject, URLSessionTaskDelegate {
         reader = nil
         browser?.shutdown()
         browser = nil
+        grants.forEach { $0.link.stop() }
+        grants = []
         relay?.stop()
         relay = nil
         hosting = false
@@ -286,19 +300,16 @@ private final class SummaryReader: NSObject, URLSessionTaskDelegate {
         relayNotice = ""
         do {
             let expires = Date().addingTimeInterval(8 * 3600)
-            guard let invite = try await reader.share(true, allowRun: allowRun),
+            let id = UUID()
+            guard let invite = try await reader.share(ShareRequest("shareStart", id: id, allowRun: allowRun)),
                   relay === tunnel else { throw RelayFailure.grant }
             try await tunnel.start(invite)
             guard relay === tunnel else { tunnel.stop(); throw RelayFailure.grant }
             sharedExecution = allowRun
             sharedUntil = expires
             hosting = true
-            tunnel.onDisconnect = { [weak self, weak tunnel] in
-                Task {
-                    guard let self, self.relay === tunnel, self.hosting else { return }
-                    await self.stopHosting(lost: true)
-                }
-            }
+            grantNumber = 0
+            recordGrant(id, tunnel)
             return invite
         } catch {
             if relay === tunnel { await stopHosting() }
@@ -306,19 +317,79 @@ private final class SummaryReader: NSObject, URLSessionTaskDelegate {
         }
     }
 
+    private func recordGrant(_ id: UUID, _ tunnel: ProjectRelay) {
+        grantNumber += 1
+        grants.append(HostedGrant(id: id, number: grantNumber, link: tunnel))
+        tunnel.onDisconnect = { [weak self, weak tunnel] in
+            Task {
+                guard let self, let tunnel, self.hosting,
+                      let grant = self.grants.first(where: { $0.link === tunnel }) else { return }
+                if tunnel.kind == .ssh || self.grants.count == 1 {
+                    await self.stopHosting(lost: true)
+                } else {
+                    await self.revoke(grant, disconnected: true)
+                }
+            }
+        }
+    }
+
+    func reinvite() async throws -> RelayInvite {
+        guard hosting, !remote, grants.count < 8, let relay, let reader,
+              let end = sharedUntil, end > Date() else { throw RelayFailure.grant }
+        // SSH already forwards this project port. TLS pairs are one-to-one,
+        // so each extra invitation needs its own independent room.
+        let link = relay.kind == .ssh ? relay : ProjectRelay(kind: .tls, target: relay.target, hosting: true)
+        let id = UUID()
+        do {
+            guard let invite = try await reader.share(ShareRequest("shareAdd", id: id)),
+                  hosting, sharedUntil == end, self.reader === reader else { throw RelayFailure.grant }
+            if link !== relay { try await link.start(invite) }
+            guard hosting, sharedUntil == end, end > Date(), self.reader === reader else { throw RelayFailure.grant }
+            recordGrant(id, link)
+            return invite
+        } catch {
+            if link !== relay { link.stop() }
+            _ = try? await reader.share(ShareRequest("shareDrop", id: id))
+            throw error
+        }
+    }
+
+    func revoke(_ grant: HostedGrant, disconnected: Bool = false) async {
+        guard hosting, let reader, grants.contains(where: { $0.id == grant.id }) else { return }
+        if grants.count == 1 { await stopHosting(lost: disconnected); return }
+        clearInvitation()
+        grants.removeAll { $0.id == grant.id }
+        relay = grants.first?.link
+        if !grants.contains(where: { $0.link === grant.link }) { grant.link.stop() }
+        do {
+            _ = try await reader.share(ShareRequest("shareDrop", id: grant.id))
+            if disconnected && self.reader === reader && hosting {
+                relayNotice = "邀请 #\(grant.number) 的中继断开。其他连接仍可用，可在托管菜单重新邀请。"
+            }
+        } catch {
+            // If the host cannot confirm revocation, do not leave an old
+            // bearer usable through a sibling's forwarded port.
+            guard self.reader === reader, hosting else { return }
+            await stopHosting()
+            relayNotice = "未能核实撤销结果，已关闭托管通道。请检查本机服务后重新授权。"
+        }
+    }
+
     func stopHosting(lost: Bool = false, expired: Bool = false) async {
         guard !remote, let relay, let reader else { return }
         clearInvitation()
+        grants.forEach { $0.link.stop() }
+        grants = []
         relay.stop()
         hosting = false
         sharedUntil = nil
         sharedExecution = false
         var notice = lost ? "中继断开，邀请已失效。本机任务仍在运行。" : ""
         if expired { notice = "8 小时授权已到期，托管已停止。本机任务继续运行，远程开发需重新托管并发出新邀请。" }
-        do { _ = try await reader.share(false) }
+        do { _ = try await reader.share(ShareRequest("shareStop")) }
         catch {
             guard self.relay === relay else { return }
-            do { _ = try await reader.share(false) }
+            do { _ = try await reader.share(ShareRequest("shareStop")) }
             catch { notice = "通道已关闭，但未能确认撤销邀请。请关闭此项目以终止本机授权。" }
         }
         guard self.relay === relay else { return }
@@ -351,6 +422,7 @@ private final class SummaryReader: NSObject, URLSessionTaskDelegate {
 
     func join(_ tunnel: ProjectRelay, invite: RelayInvite) async throws {
         guard remote, !tunnel.hosting, !checkingSample else { throw RelayFailure.invite }
+        previousRoute = (tunnel.kind, tunnel.target)
         relay = tunnel
         try await tunnel.start(invite)
         guard relay === tunnel else { tunnel.stop(); throw RelayFailure.invite }
@@ -381,7 +453,7 @@ private final class SummaryReader: NSObject, URLSessionTaskDelegate {
             FileManager.default.homeDirectoryForCurrentUser.path + "/.local/bin"
     }
     static func tools(on path: String) -> [String] {
-        [("claude", "Claude Code"), ("agy", "Antigravity")].compactMap { binary, name in
+        [("claude", "Claude Code"), ("agy", "Antigravity"), ("codex", "Codex")].compactMap { binary, name in
             let found = path.split(separator: ":").contains { folder in
                 let file = String(folder) + "/" + binary
                 var dir: ObjCBool = false
@@ -404,9 +476,10 @@ private final class SummaryReader: NSObject, URLSessionTaskDelegate {
         }
         let path = Self.launchPath
         if enableCalls && Self.tools(on: path).isEmpty {
-            relayNotice = "未找到 Claude Code 或 Antigravity。当前会话已保留，请安装并登录至少一种工具后重新检测。"
+            relayNotice = "未找到 Claude Code、Codex 或 Antigravity。当前会话已保留，请安装并登录至少一种工具后重新检测。"
             return
         }
+        let switching = browser != nil && project != nil && callsEnabled != enableCalls
         stop()
         error = ""
         let task = Process(), parent = Pipe(), answer = Pipe()
@@ -444,7 +517,7 @@ private final class SummaryReader: NSObject, URLSessionTaskDelegate {
                         self.restored = self.project != nil
                     } else {
                         self.error = [
-                            "tools": "请安装并登录至少一款工具（Claude Code 或 Antigravity CLI），或关闭执行后重试。",
+                            "tools": "请安装并登录至少一款工具（Claude Code、Codex 或 Antigravity CLI），或关闭执行后重试。",
                             "project": "请选择含有提交记录的 Git 根目录，并关闭该项目的其他工作台。",
                             "git": "请安装 Git 或 Xcode 命令行工具后重试。"
                         ][line] ?? "请检查 Python 3、Git 和本机目录权限后重试。"
@@ -456,8 +529,16 @@ private final class SummaryReader: NSObject, URLSessionTaskDelegate {
             } catch { }
             DispatchQueue.main.async {
                 guard self.child === task else { return }
+                let rollback = switching && self.browser == nil
                 self.stop()
-                if self.error.isEmpty { self.error = "本机工作台已停止。请检查 Python 3 和 Git 后重新打开。" }
+                if rollback {
+                    // The project lock permits only one host. Relaunch idle once,
+                    // never resume a paid provider automatically after a failure.
+                    self.open()
+                    self.relayNotice = "切换失败，正在以关闭调用模式恢复项目和已保存草稿。"
+                } else if self.error.isEmpty {
+                    self.error = "本机工作台已停止。请检查 Python 3 和 Git 后重新打开。"
+                }
             }
         }
     }
@@ -527,7 +608,7 @@ private final class SummaryReader: NSObject, URLSessionTaskDelegate {
         if hosts > 0 { lines.append("\(hosts) 个项目的托管和邀请将失效，控制端会断开。") }
         if remote > 0 { lines.append("\(remote) 个远程连接将断开，主机任务继续运行。") }
         if samples > 0 { lines.append("离线示例会重置。") }
-        lines.append("所有未提交的草稿会丢失。")
+        lines.append("本机项目保留已保存的文字草稿。离线示例和远程连接中的草稿会清空。")
         return lines.joined(separator: "\n")
     }
 
@@ -674,6 +755,21 @@ private final class SummaryReader: NSObject, URLSessionTaskDelegate {
 }
 
 // Keep WebKit under the translucent titlebar and reserve its actual height in CSS.
+private enum TeamCommand: String, CaseIterable {
+    case home = "0", switcher = "k", open = "o", team = "1", monitor = "2"
+    var key: KeyEquivalent { KeyEquivalent(rawValue.first!) }
+    var title: String {
+        switch self {
+        case .home: return "项目总览"
+        case .switcher: return "切换项目"
+        case .open: return "打开项目"
+        case .team: return "工作台"
+        case .monitor: return "监控"
+        }
+    }
+    static let layout = Notification.Name("RelayComb.teamLayout")
+}
+
 final class TeamWebView: WKWebView {
     static let barHeight: CGFloat = 52
     var reportWindowMode: ((Bool) -> Void)?
@@ -691,6 +787,12 @@ final class TeamWebView: WKWebView {
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
+        let center = NotificationCenter.default
+        center.removeObserver(self, name: NSWindow.didChangeOcclusionStateNotification, object: nil)
+        if let window {
+            center.addObserver(self, selector: #selector(syncMotion), name: NSWindow.didChangeOcclusionStateNotification, object: window)
+        }
+        syncMotion()
         // Returning from the monitor may reattach the same view without a resize.
         reportedWindowMode = nil
         syncWindowMode()
@@ -712,8 +814,15 @@ final class TeamWebView: WKWebView {
         }
     }
 
+    @objc private func syncMotion() {
+        guard appliedInset != nil else { return }
+        let paused = window?.occlusionState.contains(.visible) != true
+        evaluateJavaScript("document.documentElement.classList.toggle('team-occluded', \(paused))")
+    }
+
     func documentReady() {
         appliedInset = -1
+        syncMotion()
         updateInset()
     }
 
@@ -889,6 +998,11 @@ final class TeamWebView: WKWebView {
         self.port = port
         super.init()
         controller.add(self, name: "teamPreferences")
+        let keys = TeamCommand.allCases.map { [$0.title, $0.rawValue.uppercased()] }
+        if let encoded = try? JSONEncoder().encode(keys) {
+            controller.addUserScript(WKUserScript(source: "window.teamShortcuts = " + String(decoding: encoded, as: UTF8.self),
+                                                   injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        }
         if let saved = UserDefaults.standard.data(forKey: key),
            let value = try? JSONDecoder().decode(Settings.self, from: saved), value.valid,
            let encoded = try? JSONEncoder().encode(value) {
@@ -1005,7 +1119,7 @@ private struct CallPlan: Decodable, Equatable {
         let rev: Int
         let tools: [String]
         var providers: String {
-            tools.map { ["agy": "Antigravity", "claude": "Claude Code"][$0] ?? $0 }.joined(separator: "、")
+            tools.map { ["agy": "Antigravity", "claude": "Claude Code", "codex": "Codex"][$0] ?? $0 }.joined(separator: "、")
         }
     }
     let jobs: [Job]
@@ -1019,7 +1133,6 @@ private struct CallCard: View {
     let confirm: () -> Void
     @State private var plan: CallPlan?
     @State private var draftWarning = false
-    @State private var discardDrafts = false
     @State private var tools = Session.tools(on: Session.launchPath)
     @State private var loading = true
     @State private var changed = false
@@ -1040,10 +1153,11 @@ private struct CallCard: View {
         let found = Session.tools(on: Session.launchPath)
         if submit, latest != nil, latest == plan, stopping || (found == tools && !found.isEmpty) {
             guard let web = session.browser?.view else { return }
-            // Drafts must stay in the web view. An unreadable page is also unsafe to replace silently.
-            let pending = try? await web.evaluateJavaScript("window.relayCombHasDrafts()") as? Bool
+            // Await a durable local commit. Only a boolean crosses the native boundary.
+            let saved = try? await web.callAsyncJavaScript("return await window.relayCombFlushDrafts()",
+                                                          arguments: [:], in: nil, contentWorld: .page) as? Bool
             guard !Task.isCancelled, session.browser?.view === web else { return }
-            if pending != false && !discardDrafts {
+            if saved != true {
                 draftWarning = true
                 return
             }
@@ -1051,7 +1165,6 @@ private struct CallCard: View {
             return
         }
         draftWarning = false
-        discardDrafts = false
         changed = submit
         tools = found
         plan = latest
@@ -1106,7 +1219,7 @@ private struct CallCard: View {
                 if !stopping {
                     if tools.isEmpty {
                         HStack {
-                            Label("请安装并登录 Claude Code 或 Antigravity。", systemImage: "exclamationmark.triangle")
+                            Label("请安装并登录 Claude Code、Codex 或 Antigravity。", systemImage: "exclamationmark.triangle")
                             Button("重新检测") { Task { await refresh() } }
                         }
                     } else {
@@ -1115,10 +1228,9 @@ private struct CallCard: View {
                     Label("自动领取未暂停的任务。节点可向其他成员补问，超时或服务中断可自动重试一次。调用次数不限，可能产生费用。", systemImage: "creditcard")
                 }
                 if draftWarning {
-                    Toggle("确认丢弃本项目所有未发送的草稿并重启", isOn: $discardDrafts)
-                        .toggleStyle(.checkbox).foregroundStyle(.primary)
+                    Text("草稿尚未保存，当前窗口已保留。请检查连接或关闭弹窗后再试。").foregroundStyle(.orange)
                 } else {
-                    Label("切换调用状态将重启本项目。", systemImage: "arrow.clockwise")
+                    Label("切换前将保存本机文字草稿，重启后不会自动发送。", systemImage: "arrow.clockwise")
                 }
                 if session.hosting {
                     Label("远程托管将断开，恢复时需重新邀请。", systemImage: "network")
@@ -1129,7 +1241,7 @@ private struct CallCard: View {
                 Spacer()
                 Button("取消", action: cancel).keyboardShortcut(.cancelAction)
                 Button(label) { Task { await refresh(submit: true) } }
-                    .disabled(loading || plan == nil || (!stopping && tools.isEmpty) || (draftWarning && !discardDrafts))
+                    .disabled(loading || plan == nil || (!stopping && tools.isEmpty))
                     .buttonStyle(.borderedProminent).tint(accent)
             }.controlSize(.large).buttonBorderShape(.capsule).padding(.top, 4)
         }
@@ -1145,11 +1257,13 @@ private struct RelaySheet: View {
     @ObservedObject var workspace: TeamWorkspace
     let project: Session?
     var replacing: Session? = nil
+    var adding = false
     @Environment(\.dismiss) private var dismiss
     @State private var kind: RelayKind = .ssh
     @State private var target = ""
     @State private var entered = ""
     @State private var granted: RelayInvite?
+    @State private var grantedNumber: Int?
     @State private var consent = false
     @State private var allowRun = false
     @State private var copied = false
@@ -1160,6 +1274,23 @@ private struct RelaySheet: View {
     private var valid: Bool {
         !checkingSample && !busy && consent && kind.accepts(target) &&
             (project != nil || RelayInvite(entered) != nil)
+    }
+
+    private func addInvite(_ session: Session) {
+        guard let link = session.relay, session.hosting, !busy else { return }
+        busy = true
+        failure = ""
+        allowRun = session.sharedExecution
+        target = link.target
+        Task {
+            defer { busy = false }
+            do {
+                granted = try await session.reinvite()
+                grantedNumber = session.grants.last?.number
+            } catch {
+                failure = "未生成新邀请，请检查托管状态、到期时间和中继容量后重试。"
+            }
+        }
     }
 
     private func connect() {
@@ -1174,6 +1305,7 @@ private struct RelaySheet: View {
             do {
                 if let project {
                     granted = try await project.host(tunnel, allowRun: allowRun)
+                    grantedNumber = project.grants.last?.number
                 } else if let invite {
                     try await workspace.join(tunnel, invite: invite, replacing: replacing)
                     dismiss()
@@ -1189,7 +1321,7 @@ private struct RelaySheet: View {
         Picker("中转方式", selection: $kind) {
             ForEach(RelayKind.allCases, id: \.self) { mode in Text(mode.rawValue).tag(mode) }
         }.pickerStyle(.segmented).labelsHidden()
-        .onChange(of: kind) { target = ""; consent = false; failure = "" }
+        .onChange(of: kind) { target = replacing?.previousRoute?.kind == kind ? replacing?.previousRoute?.target ?? "" : ""; consent = false; failure = "" }
         VStack(alignment: .leading, spacing: 6) {
             Text(kind == .ssh ? "受信任的 SSH 别名" : "受信任的 TLS 中继地址").font(.headline)
             TextField(kind == .ssh ? "示例  home-relay" : "server.example.com:443", text: $target)
@@ -1240,7 +1372,7 @@ private struct RelaySheet: View {
             Label(project == nil ? "连接远程开发" : "远程托管 · " + (project?.name ?? ""),
                   systemImage: "network").font(.title2.weight(.semibold)).lineLimit(1)
             if let granted {
-                Label("托管已开启", systemImage: "checkmark.shield.fill").foregroundStyle(.teal)
+                Label("邀请 #\(grantedNumber ?? 1) 已生成", systemImage: "checkmark.shield.fill").foregroundStyle(.teal)
                 Text(allowRun ? "已授权查看、登记、执行和调整当前需求成员。" : "只允许查看和登记需求。")
                 if let end = project?.sharedUntil {
                     Text("\(target) · 到期 " + end.formatted(date: .abbreviated, time: .shortened))
@@ -1260,6 +1392,22 @@ private struct RelaySheet: View {
                         if copied { dismiss() } else { confirmWithoutCopy = true }
                     }.buttonStyle(.borderedProminent).tint(.teal)
                 }
+            } else if adding, let project {
+                Text("生成新邀请").font(.headline)
+                Text("原邀请和连接保留。新邀请沿用当前权限和到期时间。请仅分享给可信任的控制端。")
+                if let end = project.sharedUntil, let link = project.relay {
+                    Text(link.kind.rawValue + " · " + link.target + " · 到期 " + end.formatted(date: .abbreviated, time: .shortened))
+                        .foregroundStyle(.secondary)
+                }
+                Text(project.sharedExecution ? "可查看、登记、执行和调整当前需求成员。执行可能产生费用。" : "只允许查看和登记。")
+                if !failure.isEmpty { Text(failure).foregroundStyle(.orange) }
+                HStack {
+                    if busy { ProgressView().controlSize(.small) }
+                    Spacer()
+                    Button("取消") { dismiss() }.disabled(busy)
+                    Button("生成邀请") { addInvite(project) }
+                        .buttonStyle(.borderedProminent).tint(.teal).disabled(busy || !project.hosting)
+                }
             } else {
                 settings.disabled(busy)
                 HStack {
@@ -1273,12 +1421,18 @@ private struct RelaySheet: View {
         }
         .controlSize(.large).buttonBorderShape(.capsule)
         .padding(24).frame(width: 466).presentationBackground(.ultraThinMaterial)
+        .onAppear {
+            if let route = replacing?.previousRoute {
+                kind = route.kind
+                target = route.target
+            }
+        }
         .interactiveDismissDisabled(busy || (granted != nil && !copied))
         .alert("还没有复制邀请，要关闭吗？", isPresented: $confirmWithoutCopy) {
             Button("返回复制", role: .cancel) {}
             Button("仍然关闭") { dismiss() }
         } message: {
-            Text("关闭后托管继续，但无法找回邀请。要发新邀请，需在「托管中」菜单停止托管并重新授权，已连接的控制端会断开。")
+            Text("关闭后无法找回这份邀请。可在「托管中」菜单生成新邀请，或撤销未使用的邀请。")
         }
     }
 }
@@ -1302,17 +1456,39 @@ private struct ProjectRow: View {
         }.frame(minWidth: 42, alignment: .trailing)
     }
 
-    // Project summaries stay count-only. Let the project's existing page pick
-    // its own pending ticket, without exporting titles or drafts to the home.
+    // Keep /summary count-only. This ephemeral row belongs to the visible home
+    // and never enters project restoration or the remote monitoring feed.
+    private struct Ticket: Decodable, Equatable {
+        let id, stage, title, owner, reason: String
+        let rev: Int
+    }
+    @State private var ticket: Ticket?
+
+    private func readPending() async {
+        ticket = nil
+        guard !workspacePicker, let view = session.browser?.view else { return }
+        while !Task.isCancelled, view === session.browser?.view {
+            let raw = try? await view.evaluateJavaScript("JSON.stringify(window.relayCombPending?.() ?? null)") as? String
+            guard !Task.isCancelled else { return }
+            let next = raw.flatMap { try? JSONDecoder().decode(Ticket.self, from: Data($0.utf8)) }
+            if next != ticket { ticket = next }
+            try? await Task.sleep(for: .seconds(3))
+        }
+    }
+
     private func showPending() {
         choose()
         guard let view = session.browser?.view else { return }
-        view.evaluateJavaScript("window.relayCombShowPending?.()")
+        var args: [String: Any] = [:]
+        if let ticket { args = ["id": ticket.id, "rev": ticket.rev, "stage": ticket.stage] }
+        view.callAsyncJavaScript("window.relayCombShowPending?.(expected)",
+                                 arguments: ["expected": args.isEmpty ? NSNull() : args as Any],
+                                 in: nil, in: .page, completionHandler: nil)
     }
 
     private var pending: Bool {
         !workspacePicker && session.error.isEmpty && !session.unavailable &&
-        session.browser != nil && (session.summary?.waiting ?? 0) > 0
+        session.browser != nil && (ticket != nil || (session.summary?.waiting ?? 0) > 0)
     }
 
     @ViewBuilder private var status: some View {
@@ -1366,7 +1542,15 @@ private struct ProjectRow: View {
                                     .accessibilityLabel("当前项目")
                             }
                         }
-                        Text(detail).font(.caption).foregroundStyle(.secondary)
+                        if pending, let ticket {
+                            HStack(spacing: 6) {
+                                Text(ticket.title).font(.body.weight(.medium))
+                                Text(ticket.owner).foregroundStyle(.secondary)
+                                Text(ticket.reason).foregroundStyle(.orange).layoutPriority(1)
+                            }.font(.callout).help([ticket.title, ticket.owner, ticket.reason].joined(separator: " · "))
+                        } else {
+                            Text(detail).font(.caption).foregroundStyle(.secondary)
+                        }
                     }.lineLimit(1)
                     Spacer(minLength: 0)
                     status
@@ -1376,7 +1560,7 @@ private struct ProjectRow: View {
             if pending {
                 Button(action: showPending) {
                     HStack(spacing: 4) {
-                        Text("\(session.summary?.waiting ?? 0) 待处理").monospacedDigit()
+                        Text("\(max(1, session.summary?.waiting ?? 0)) 待处理").monospacedDigit()
                         Image(systemName: "chevron.right").font(.caption2)
                     }
                 }
@@ -1389,6 +1573,7 @@ private struct ProjectRow: View {
         }
         .padding(.horizontal, 14).padding(.vertical, 11)
         .background(.teal.opacity(highlighted ? 0.14 : hovering ? 0.07 : 0), in: RoundedRectangle(cornerRadius: 14))
+        .task(id: session.browser.map { ObjectIdentifier($0.view) }) { await readPending() }
         .onHover { hovering = $0 }
         .alert("关闭「\(session.name)」？", isPresented: $confirming) {
             Button("取消", role: .cancel) {}
@@ -1397,7 +1582,7 @@ private struct ProjectRow: View {
             Text(session.remote ? "只断开本机连接，主机上的任务会继续运行。" :
                 session.sample ? "此示例的任务与草稿会清空。" :
                 (session.hosting ? "托管将停止，邀请将失效。" : "") +
-                "该项目下次不会自动打开。正在执行的任务会停止，未提交的输入会丢失。已登记的需求和其他项目不受影响。")
+                "该项目下次不会自动打开。正在执行的任务会停止，本机已保存的文字草稿可在重新打开后恢复。已登记的需求和其他项目不受影响。")
         }
     }
 }
@@ -1484,7 +1669,7 @@ private struct QueueButton: View {
         Button("项目队列 · \(workspace.projects.count)", systemImage: "square.stack.3d.up") {
             workspace.picking = true
         }
-        .labelStyle(.titleAndIcon).keyboardShortcut("k").help("切换项目 (⌘K)")
+        .labelStyle(.titleAndIcon).keyboardShortcut(TeamCommand.switcher.key).help("切换项目 (⌘K)")
     }
 }
 
@@ -1651,7 +1836,7 @@ private struct ProjectHome: View {
         HStack(spacing: 16) {
             HomeEntry(symbol: "folder.badge.plus", title: "打开项目…", detail: "选择一个或多个 Git 仓库",
                       accent: .teal, primary: true) { workspace.choose() }
-                .keyboardShortcut("o")
+                .keyboardShortcut(TeamCommand.open.key)
             HomeEntry(symbol: "network", title: "连接远程开发", detail: "通过 SSH 或 TLS 中继加入",
                       accent: .indigo) { joining = true }
                 .disabled(checkingSample)
@@ -1670,7 +1855,7 @@ private struct ProjectHome: View {
             }
             Spacer()
             Button("打开项目…", systemImage: "folder.badge.plus") { workspace.choose() }
-                .keyboardShortcut("o")
+                .keyboardShortcut(TeamCommand.open.key)
             Button("连接远程开发", systemImage: "network") { joining = true }
                 .disabled(checkingSample)
             Button("离线示例", systemImage: "play") { workspace.open() }
@@ -1768,6 +1953,8 @@ private struct TeamSurface: View {
     @State private var reconnecting = false
     @State private var disconnecting = false
     @State private var confirmStopHosting = false
+    @State private var addingInvite = false
+    @State private var revokeGrant: HostedGrant?
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.colorSchemeContrast) private var contrast
 
@@ -1787,7 +1974,7 @@ private struct TeamSurface: View {
 
     @ViewBuilder private var navigationButtons: some View {
         Button("项目总览", systemImage: "house") { workspace.show(nil) }
-            .labelStyle(.iconOnly).keyboardShortcut("0").help("项目总览 (⌘0)")
+            .labelStyle(.iconOnly).keyboardShortcut(TeamCommand.home.key).help("项目总览 (⌘0)")
         if !checkingSample {
             TeamModePicker(monitoring: false, switchMode: showMonitor)
         }
@@ -1808,7 +1995,16 @@ private struct TeamSurface: View {
                         Text("到期时间 " + end.formatted(date: .abbreviated, time: .shortened))
                     }
                     Divider()
-                    Text("如需新邀请，请停止托管后重新授权")
+                    Button("生成新邀请…", systemImage: "person.badge.plus") { addingInvite = true }
+                        .disabled(session.grants.count >= 8)
+                    if session.grants.count >= 8 { Text("最多 8 份，请先撤销不用的邀请") }
+                    if session.grants.count > 1 {
+                        Menu("撤销指定邀请") {
+                            ForEach(session.grants) { grant in
+                                Button("邀请 #\(grant.number)…") { revokeGrant = grant }
+                            }
+                        }
+                    }
                     Button("停止托管…", systemImage: "stop.circle") { confirmStopHosting = true }
                 } else {
                     Button("远程托管…", systemImage: "network") { sharing = true }
@@ -1825,7 +2021,7 @@ private struct TeamSurface: View {
             }
         }
         Button("打开项目…", systemImage: "folder") { workspace.choose() }
-            .labelStyle(.titleAndIcon).keyboardShortcut("o")
+            .labelStyle(.titleAndIcon).keyboardShortcut(TeamCommand.open.key)
     }
 
     private var material: some View {
@@ -1908,6 +2104,13 @@ private struct TeamSurface: View {
         }
         .sheet(isPresented: $reconnecting) { RelaySheet(workspace: workspace, project: nil, replacing: session) }
         .sheet(isPresented: $sharing) { RelaySheet(workspace: workspace, project: session) }
+        .sheet(isPresented: $addingInvite) { RelaySheet(workspace: workspace, project: session, adding: true) }
+        .alert(item: $revokeGrant) { grant in
+            Alert(title: Text("撤销邀请 #\(grant.number)？"),
+                  message: Text("使用该邀请的控制端将断开，其他邀请继续有效。"),
+                  primaryButton: .destructive(Text("撤销")) { Task { await session.revoke(grant) } },
+                  secondaryButton: .cancel(Text("取消")))
+        }
         .onChange(of: session.hosting) { if !session.hosting { sharing = false } }
         .alert("断开与远程项目的连接？", isPresented: $disconnecting) {
             Button("取消", role: .cancel) {}
@@ -2035,6 +2238,10 @@ private struct TeamWindow: View {
                 await checkSample()
             }
         }
+        .onReceive(NotificationCenter.default.publisher(for: TeamCommand.layout)) { event in
+            guard !monitoring, let classic = event.object as? Bool else { return }
+            workspace.current?.browser?.view.evaluateJavaScript("window.teamLayout?.(\(classic))")
+        }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in
             workspace.stopAll()
         }
@@ -2083,8 +2290,9 @@ private struct TeamWindow: View {
         }
         await verify("offline invitation validation, loopback SSH and TLS launch options") { ProjectRelay.checkOffline() }
         await verify("opt-in remote execution, missing tools, transient failure, revocation and disconnection") {
-            ShareRequest(enable: true).allowRun == false && ShareRequest(enable: true, allowRun: true).allowRun == true &&
-            ShareRequest(enable: false).allowRun == nil && Session.tools(on: "").isEmpty && Session.checkRecovery()
+            ShareRequest("shareStart", allowRun: false).allowRun == false && ShareRequest("shareStart", allowRun: true).allowRun == true &&
+            ShareRequest("shareStop").allowRun == nil && ShareRequest("shareAdd", id: UUID()).allowRun == nil &&
+            Session.tools(on: "").isEmpty && Session.checkRecovery()
         }
         workspace.open()
         guard let session = workspace.current else { exit(1) }
@@ -2285,6 +2493,29 @@ private struct TeamWindow: View {
             await verifyChrome("window restored after full screen", fullScreen: false)
         }
 
+        for classic in [true, false] {
+            NotificationCenter.default.post(name: TeamCommand.layout, object: classic)
+            await verify(classic ? "View menu selects Classic" : "View menu restores chat and shares native shortcuts") {
+                (try? await view.evaluateJavaScript("""
+                    !!document.querySelector('.shell') &&
+                    document.querySelector('.shell').classList.contains('workbench') !== \(classic) &&
+                    !document.querySelector('#top .layout-switch') &&
+                    window.teamShortcuts?.length === \(TeamCommand.allCases.count)
+                    """)) as? Bool == true
+            }
+        }
+        await verify("home pending projection selects a specific requirement and responsible node") {
+            (try? await view.evaluateJavaScript("""
+                (() => {
+                    const item = window.relayCombPending();
+                    if (!item?.title || !item.owner || !item.reason || !item.stage || !item.rev) return false;
+                    window.relayCombShowPending(item);
+                    const active = document.querySelector("#rail .ticket[aria-pressed=true]");
+                    return active?.dataset.act === 'switch:' + item.id &&
+                        document.querySelector('#lens').dataset.node === item.id + '|' + item.stage + '|graph';
+                })()
+                """)) as? Bool == true
+        }
         await verify("unsent workbench draft") {
             (try? await view.evaluateJavaScript("""
                 (() => {
@@ -2364,9 +2595,15 @@ private struct TeamWindow: View {
             .defaultSize(width: 1320, height: 840)
             .windowToolbarStyle(.unified)
             .commands {
+                CommandGroup(after: .toolbar) {
+                    Menu("工作台布局") {
+                        Button("对话") { NotificationCenter.default.post(name: TeamCommand.layout, object: false) }
+                        Button("经典") { NotificationCenter.default.post(name: TeamCommand.layout, object: true) }
+                    }.disabled(monitoring)
+                }
                 CommandMenu("RelayComb") {
-                    Button("工作台") { monitoring = false }.keyboardShortcut("1")
-                    Button("监控") { monitoring = true }.keyboardShortcut("2")
+                    Button("工作台") { monitoring = false }.keyboardShortcut(TeamCommand.team.key)
+                    Button("监控") { monitoring = true }.keyboardShortcut(TeamCommand.monitor.key)
                     Divider()
                     Button("在正式版打开监控与设备连接…") {
                         let app = URL.applicationSupportDirectory

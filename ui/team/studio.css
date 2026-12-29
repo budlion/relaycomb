@@ -369,6 +369,11 @@ details[data-member-key]:not([open]) > .member-tools {
   accent-color: var(--teal);
   margin: 0;
 }
+.pickers label small {
+  display: block;
+  font-weight: 400;
+  overflow-wrap: anywhere;
+}
 .pickers label {
   box-shadow: inset 0 0 0 1px var(--line);
 }

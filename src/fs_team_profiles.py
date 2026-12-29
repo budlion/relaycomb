@@ -5,7 +5,7 @@ import secrets
 import uuid
 from fs_team_roles import name_key, validate
 import fs_team_skills as skills
-from fs_team_worker import TOOLS, git
+from fs_team_worker import PROVIDERS, TOOLS, git
 
 GUIDES = {
     "lead": ("超级节点", "分配任务，协调交接，通过名字或角色召集讨论。"),
@@ -27,7 +27,7 @@ PEOPLE = ("Ada Alex Alice Aria Ben Blake Cora Chloe Cole Dean Eden Ella Emma Eva
           "Grace Hugo Iris Jade Jay Joel Kai Lana Leo Liam Lily Lucas Maya Mia Milo Nina Noah "
           "Owen Paige Quinn Ray Reed Robin Sam Sean Sky Tess Theo Toby Vera Zoe").split()
 MODES = ("git", "local", "custom")
-TOOLS_AVAILABLE = ("claude", "agy")
+TOOLS_AVAILABLE = tuple(PROVIDERS)
 TEAM = "@team"
 
 
@@ -40,8 +40,14 @@ def config(db):
     db.execute("CREATE TABLE IF NOT EXISTS team_profile(slot INTEGER PRIMARY KEY, data TEXT NOT NULL)")
     row = db.execute("SELECT data FROM team_profile WHERE slot=1").fetchone()
     if row:
-        return json.loads(row[0])
-    names = secrets.SystemRandom().sample(PEOPLE, len(GUIDES) * 2)
+        settings = json.loads(row[0])
+        # Upgrade existing profiles without changing assignments, names or queued work.
+        if "lead.codex" not in settings["people"]:
+            for role in settings["templates"]:
+                settings["people"].setdefault(role + ".codex", _staff(settings)[0])
+            save(db, settings)
+        return settings
+    names = secrets.SystemRandom().sample(PEOPLE, len(GUIDES) * len(TOOLS_AVAILABLE))
     people = {role + "." + tool: names.pop() for role in GUIDES for tool in TOOLS_AVAILABLE}
     settings = dict(people=people, templates={k: template(k) for k in GUIDES},
                     advisors={k: ["claude"] for k in GUIDES if k not in TOOLS})
@@ -153,7 +159,7 @@ def recipients(task, payload):
         if not isinstance(roles, list) or any(not isinstance(k, str) or k not in roles_allowed for k in roles):
             raise ValueError("请选择角色")
         targets = [k + "." + routed(task, k)[0] for k in roles]
-    if not isinstance(targets, list) or not 1 <= len(targets) <= len(roles_allowed) * 2:
+    if not isinstance(targets, list) or not 1 <= len(targets) <= len(roles_allowed) * len(TOOLS_AVAILABLE):
         raise ValueError("请选择收件成员")
     for member in targets:
         if not isinstance(member, str):

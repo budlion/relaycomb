@@ -93,6 +93,58 @@ class Preview(unittest.TestCase):
             self.assertNotIn("remaining", state)
             self.assertNotIn("freeCalls", state)
 
+    def test_three_provider_cli_barrier_and_rediscovery(self):
+        self.init_project()
+        self.env["PATH"] = str(self.home) + os.pathsep + "/usr/bin:/bin"
+        script = """#!/bin/sh
+set -eu
+read_payload=$(cat)
+test -n "$read_payload"
+name=${0##*/}
+pwd > "$HOME/$name.ready"
+for i in $(seq 1 60); do
+  if [ -f "$HOME/claude.ready" ] && [ -f "$HOME/agy.ready" ] && [ -f "$HOME/codex.ready" ]; then
+    case "$name" in
+      claude) echo '{"type":"result","result":"Claude report"}' ;;
+      agy) echo '{"event":"result","result":{"status":"SUCCESS","response":"Agy report"}}' ;;
+      codex)
+        case "$*" in *"--sandbox read-only"*"--json -"*) ;; *) exit 22;; esac
+        echo '{"type":"thread.started","thread_id":"fixture"}'
+        echo '{"type":"item.completed","item":{"type":"reasoning","text":"never display"}}'
+        echo '{"type":"item.completed","item":{"type":"agent_message","text":"Codex report"}}'
+        echo '{"type":"turn.completed"}'
+        ;;
+    esac
+    exit 0
+  fi
+  sleep 0.05
+done
+exit 21
+"""
+        def install(name):
+            path = self.home / name
+            path.write_text(script)
+            path.chmod(0o700)
+        install("codex")
+        with self.launch(str(self.home), "--execute"):
+            self.assertEqual(["codex"], self.request()["defaults"]["pm"])
+            install("claude")
+            install("agy")
+            self.assertCountEqual(["claude", "agy", "codex"], self.request(dict(op="detectTools"))["available"])
+            plan = self.request(dict(op="intent", text="给产品经理配置 Claude、Codex 和 Antigravity 并行"))
+            self.assertCountEqual(["claude", "agy", "codex"], plan["body"]["tools"])
+            self.request(dict(plan["body"], request="setup"))
+            self.request(dict(op="create", goal="搜索条", flow=1, request="create", auto=True))
+            for _ in range(80):
+                task = self.request()["tasks"][0]
+                if task["choices"].get("pm"):
+                    break
+                time.sleep(.1)
+            self.assertCountEqual(["Claude report", "Agy report", "Codex report"],
+                                  [c["text"] for c in task["choices"].get("pm", [])])
+            self.assertEqual(3, len({p.read_text() for p in self.home.glob("*.ready")}))
+            self.assertNotIn("never display", str(self.request()))
+
     def test_execute_enables_only_an_explicit_project_and_starts_idle(self):
         self.init_project()
         stub = self.home / "claude"

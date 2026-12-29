@@ -1,3 +1,4 @@
+import { draftMap, hasJournal } from './drafts.js';
 import { answerQuestion } from './ask-data.js';
 
 const prompts = ['查看项目队列', '查看当前分工', '列出验收缺口'];
@@ -8,6 +9,29 @@ const reduced = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 export function createAsk({ root, context, modal, ic, esc, openBox, localOwner, importSuggestion }) {
   const find = (s) => root.querySelector(s);
   const sessions = new Map();
+  const saved = draftMap('ask');
+  function save() {
+    if (!hasJournal()) return;
+    const { text, role, member, detached, notes } = current;
+    if (!text && !notes.length) return saved.delete(scope);
+    saved.set(scope, JSON.stringify({ text, role, member, detached,
+      notes: notes.map(v => ({q: v.q, title: summary(v)})) }));
+  }
+  function newSession(ctx) {
+    const session = { items: [], text: '', notes: [], role: ctx.role, member: ctx.member };
+    if (!saved.has(scope)) return session;
+    try {
+      const entry = JSON.parse(saved.get(scope));
+      if (typeof entry.text === 'string') session.text = entry.text;
+      if (typeof entry.role === 'string' && Object.hasOwn(ctx.titles, entry.role)) session.role = entry.role;
+      if (typeof entry.member === 'string' && Object.hasOwn(ctx.data.people || {}, entry.member)) session.member = entry.member;
+      session.detached = entry.detached === true;
+      if (Array.isArray(entry.notes))
+        session.notes = entry.notes.filter(v => typeof v?.q === 'string' && typeof v.title === 'string')
+          .map(({q, title}) => ({q, title}));
+    } catch { /* Invalid drafts never become actions. */ }
+    return session;
+  }
   let current,
     scope,
     pinned = false,
@@ -110,7 +134,7 @@ export function createAsk({ root, context, modal, ic, esc, openBox, localOwner, 
       dismiss();
       scope = next;
       if (!sessions.has(scope))
-        sessions.set(scope, { items: [], text: '', notes: [], role: ctx.role, member: ctx.member });
+        sessions.set(scope, newSession(ctx));
       current = sessions.get(scope);
       composing = false;
     }
@@ -238,7 +262,7 @@ export function createAsk({ root, context, modal, ic, esc, openBox, localOwner, 
     const session = current;
     openBox(
       '随手问草稿',
-      '<p>仅保留在当前窗口，关闭项目后清空。</p>' +
+      (hasJournal() ? '<p>仅保存在本机项目中。</p>' : '<p>仅保留在当前窗口，关闭项目后清空。</p>') +
         session.notes
           .map(
             (v, j) =>
@@ -250,6 +274,7 @@ export function createAsk({ root, context, modal, ic, esc, openBox, localOwner, 
     for (const b of modal.querySelectorAll('[data-remove]'))
       b.onclick = () => {
         session.notes.splice(+b.dataset.remove, 1);
+        if (current === session) save();
         if (current === session) render();
         if (current === session && session.notes.length) drafts();
         else modal.close();
@@ -291,6 +316,7 @@ export function createAsk({ root, context, modal, ic, esc, openBox, localOwner, 
       current.detached = !current.detached;
       current.role = current.detached ? '' : context().role;
       current.member = current.detached ? '' : context().member;
+      save();
       dismiss(true);
       labelScope(context());
     }
@@ -300,6 +326,7 @@ export function createAsk({ root, context, modal, ic, esc, openBox, localOwner, 
     if (op === 'actions') actions(b, v, index);
     if (op === 'save') {
       if (!current.notes.includes(v)) current.notes.push(v);
+      save();
       render();
       find('.askSaved').focus({ preventScroll: true });
     }
@@ -311,6 +338,7 @@ export function createAsk({ root, context, modal, ic, esc, openBox, localOwner, 
   });
   input.oninput = () => {
     current.text = input.value;
+    save();
     resize();
   };
   input.addEventListener('compositionstart', () => (composing = true));
@@ -329,6 +357,7 @@ export function createAsk({ root, context, modal, ic, esc, openBox, localOwner, 
     const q = input.value.trim();
     if (!q || composing) return;
     input.value = current.text = '';
+    save();
     resize();
     ask(q);
   };
