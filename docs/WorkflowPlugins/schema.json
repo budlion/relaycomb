@@ -1,0 +1,51 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "RelayComb Team workflow v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "id", "version", "name", "scope", "nodes"],
+  "properties": {
+    "schemaVersion": {"const": 1},
+    "id": {"type": "string", "not": {"const": "default"}, "maxLength": 48, "pattern": "^[a-z][a-z0-9]*(-[a-z0-9]+)*$"},
+    "version": {"type": "string", "pattern": "^(0|[1-9][0-9]{0,8})([.](0|[1-9][0-9]{0,8})){2}$"},
+    "name": {"$ref": "#/$defs/name"},
+    "scope": {"enum": ["auto", "godot"]},
+    "review": {"enum": ["project", "serial", "parallel"], "default": "project"},
+    "nodes": {
+      "type": "object",
+      "minProperties": 1,
+      "additionalProperties": false,
+      "properties": {
+        "release": {
+          "allOf": [
+            {"$ref": "#/$defs/node"},
+            {"properties": {"kind": {"enum": ["git", "local", "custom"]}}}
+          ]
+        }
+      },
+      "patternProperties": {
+        "^(lead|pm|design|approve|tech|handoff|core|ui|integrate|qa|review|impact|art)$": {
+          "allOf": [
+            {"$ref": "#/$defs/node"},
+            {"properties": {"kind": {"const": "role"}}}
+          ]
+        }
+      }
+    }
+  },
+  "$defs": {
+    "name": {"type": "string", "minLength": 1, "maxLength": 36, "pattern": "^[^\\r\\n]*\\S[^\\r\\n]*$"},
+    "node": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "instructions", "kind", "target"],
+      "properties": {
+        "name": {"$ref": "#/$defs/name"},
+        "instructions": {"type": "string", "maxLength": 1200, "pattern": "\\S"},
+        "kind": {"type": "string"},
+        "target": {"const": ""},
+        "skill": {"type": "string", "minLength": 1}
+      }
+    }
+  }
+}

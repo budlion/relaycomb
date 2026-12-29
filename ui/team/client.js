@@ -4,6 +4,7 @@ import { createWorkspace } from './workspace.js';
 import { createDirectory } from './directory.js';
 import { createSetup } from './setup.js';
 import { createAsk } from './ask.js';
+import { workflowPlugins } from './plugins.js';
 import { createCommand, describePlan } from './command.js';
 import { createLearning } from './learning.js';
 import { bindDelivery, deliveryPreview, renderFlow } from './delivery.js';
@@ -374,7 +375,9 @@ function openLibrary() {
     titles[k],
   );
 }
+const openPlugins = workflowPlugins({ api, refresh, openBox, modal, esc, ic, flash, getData: () => data });
 const { openCommand, syncCommand, importSuggestion } = createCommand({
+  openPlugins,
   ...extras,
   submit,
   focus,
@@ -1988,7 +1991,7 @@ function dialogFor(op, k) {
   const checked = (name) => modal.querySelector('[name="' + name + '"]')?.checked === true;
   const items = () => lines(value('items'));
   const requirements = () => field('items', '验收要求 · 每行一项', t.items.join('\n'));
-  if (op === 'new') return brief({ api, submit, openBox, esc, ic, flow, remote: data.remote, execute: data.execute, sample: data.preview === 'sample' });
+  if (op === 'new') return brief({ plugins: data.workflowPlugins, api, submit, openBox, esc, ic, flow, remote: data.remote, execute: data.execute, sample: data.preview === 'sample' });
   if (op === 'addRole') return addRole(t);
   if (op === 'setup') return configure(t, k, false);
   if (op === 'duty' && localOwner()) {

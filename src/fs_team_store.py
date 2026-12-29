@@ -13,6 +13,7 @@ import uuid
 
 from fs_team_model import dependencies, dry_run, parse_policy, ready, validate_paths
 import fs_team_profiles as prof
+import fs_team_plugins as plugins
 import fs_team_learning as learning
 import fs_team_skills as skills
 from fs_team_scope import plan
@@ -208,6 +209,7 @@ class Store:
             CREATE UNIQUE INDEX IF NOT EXISTS seats ON runs(seat)
                 WHERE status IN ('reserved','running','stopping','unknown');
             CREATE TABLE IF NOT EXISTS requests(id TEXT PRIMARY KEY, result TEXT);
+            CREATE TABLE IF NOT EXISTS workflow_plugins(id TEXT PRIMARY KEY, manifest TEXT);
             CREATE TABLE IF NOT EXISTS agents(step TEXT PRIMARY KEY, tools TEXT NOT NULL);
         """)
         with self.db:
@@ -531,8 +533,8 @@ class Store:
 
     def create(self, p):
         preset = p.get("developmentTemplate", "default")
-        if preset not in ("default", "godot"):
-            raise ValueError("无效的开发模板")
+        plugin = None if preset == "default" else plugins.resolve(self.db, preset, p.get("templateDigest"))
+        godot = bool(plugin and plugin["scope"] == "godot")
         policy = self.policy()
         require(p.get("flow") == policy["version"])
         n = self.db.execute("SELECT COUNT(*) FROM tasks WHERE id!=?", (prof.TEAM,)).fetchone()[0] + 1
@@ -544,7 +546,7 @@ class Store:
             require(isinstance(p.get("picks", {}), dict))
             if p.get("picks") and any(p["picks"].values()):
                 require(p.get("base") == base, "项目提交已变化，请重新选择文件")
-            paths = plan(self.root, base, "T-" + str(n), goal, p.get("picks"), godot=preset == "godot")
+            paths = plan(self.root, base, "T-" + str(n), goal, p.get("picks"), godot=godot)
             p = dict(p, title=goal.splitlines()[0][:60], items=p.get("items") or [goal[:300]])
         require(
             all(
@@ -585,13 +587,13 @@ class Store:
         )
         if p.get("autoOnEnable") is True:
             t["resumeAuto"] = True
-        if preset == "godot":
-            prof.apply_godot(self.db, t)
-        platform = skills.infer_platform(t["goal"]) if preset == "default" else None
+        platform = None if godot else skills.infer_platform(t["goal"])
         if platform:
             for node, chosen in (("ui", platform), ("design", skills.PLATFORM[platform])):
                 if t["templates"][node] == prof.template(node):
                     t["templates"][node]["skill"] = chosen
+        if plugin:
+            plugins.apply(t, plugin)
         self.schedule(t)
         self.log(t, "超级节点已登记需求", dict(items=t["items"], base=base, flow=t["flow"]))
         return t["id"]

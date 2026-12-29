@@ -1,6 +1,5 @@
 """Project identities and template snapshots. Templates are never shell commands."""
 import json
-from pathlib import Path
 import re
 import secrets
 import uuid
@@ -35,24 +34,6 @@ TEAM = "@team"
 def template(step):
     label, text = GUIDES[step]
     return dict(name=label, instructions=text, kind="git" if step == "release" else "role", target="")
-
-
-def apply_godot(db, task):
-    """Use bundled data only. Never read templates from the managed game."""
-    path = Path(__file__).resolve().parents[1] / "docs/Godot/templates.zh.json"
-    try:
-        nodes = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError) as exc:
-        raise ValueError("Godot 模板不可用，请检查工作台安装包") from exc
-    if not isinstance(nodes, dict) or set(nodes) != set(GUIDES):
-        raise ValueError("Godot 模板节点不完整")
-    for key, node in nodes.items():
-        expected = "local" if key == "release" else "role"
-        if (not isinstance(node, dict) or node.get("kind") != expected
-                or node.get("target") != "" or set(node) != {"kind", "target", "instructions", "name"}):
-            raise ValueError("Godot 模板字段无效")
-        patch_template(db, task, key, node, None, None)
-    task["developmentTemplate"] = "godot"
 
 
 def config(db):
@@ -124,6 +105,16 @@ def patch_template(db, task, step, data, root, base):
         raise ValueError("请选择节点")
     if task and (step in task["done"] or step in task.get("choices", {}) or step in task["opinions"]):
         raise ValueError("本节点已有交付，请为新需求修改默认模板")
+    values = template_values(step, data)
+    check_workflow(root, base, values)
+    if task:
+        task.setdefault("templates", {})[step] = values
+    else:
+        settings["templates"][step] = values
+        save(db, settings)
+
+
+def template_values(step, data):
     values = {}
     for key, limit in (("name", 36), ("instructions", 1200), ("target", 160)):
         value = data.get(key, "")
@@ -140,12 +131,7 @@ def patch_template(db, task, step, data, root, base):
     if "skill" in data:
         skills.briefing(data["skill"])
         values["skill"] = data["skill"]
-    check_workflow(root, base, values)
-    if task:
-        task.setdefault("templates", {})[step] = values
-    else:
-        settings["templates"][step] = values
-        save(db, settings)
+    return values
 
 
 def check_workflow(root, base, values):

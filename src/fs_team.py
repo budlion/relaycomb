@@ -25,10 +25,13 @@ from fs_team_worker import MODEL_TIMEOUT, RETRY_DELAY, transient_failure
 from fs_team_redaction import redact
 from fs_team_skills import suggest
 from fs_team_roles import preview as preview_role
+import fs_team_plugins as plugins
 from fs_team_profiles import workflows
 
 UI = Path(__file__).resolve().parents[1] / "ui" / "team"
 ASSETS = {
+    "/plugins.js": ("plugins.js", "text/javascript"),
+    "/plugins.css": ("plugins.css", "text/css"),
     "/release.js": ("release.js", "text/javascript"),
     "/relaycomb-release.yml": ("relaycomb-release.yml", "text/plain"),
     # Synthetic examples only. HTML is text until rendered in a sandboxed frame.
@@ -243,6 +246,10 @@ class Host:
         require(isinstance(p,dict) and isinstance(p.get("op"),str))
         if remote:
             require(remote_allowed(p, self.control.allow_run),"请在项目主机执行这项操作")
+            require(p.get("developmentTemplate", "default") == "default", "请在项目主机选择模板")
+        if p["op"] in ("pluginPreview", "pluginInstall", "pluginRemove", "pluginExport"):
+            require(not remote and not self.closed.is_set(), "请在项目主机管理模板")
+            return plugins.command(self.store, p)
         if p["op"] in ("releasePlan", "releaseStart", "releaseStatus", "releaseBundle"):
             require(not remote and getattr(self, "preview", "") == "project" and not self.closed.is_set(),
                     "仅本机项目负责人可执行")
@@ -395,6 +402,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     if private_drafts:
                         result["draftStore"] = True
                     if owner and not remote:
+                        result["workflowPlugins"] = plugins.catalog(host.store.db)
                         if result.get("preview") == "project" and not host.transport:
                             result["pendingCalls"] = host.store.call_plan(False, reversed(result["tasks"]))["count"]
                         result["engines"]=dict(host.control.engines)

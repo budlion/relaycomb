@@ -1,6 +1,6 @@
 # 团队工作台 · 6.0.0 Beta 4
 
-[Godot 游戏开发模板](Godot/README.md) · [Godot delivery guide](Godot/README.en.md)
+[工作流模板插件与示例](WorkflowPlugins/README.md) · [Godot 游戏开发模板](Godot/README.md) · [Godot delivery guide](Godot/README.en.md)
 
 [English](#english)
 

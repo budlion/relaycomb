@@ -1,0 +1,22 @@
+{
+  "schemaVersion": 1,
+  "id": "offline-first",
+  "version": "1.0.0",
+  "name": "离线优先",
+  "scope": "auto",
+  "review": "serial",
+  "nodes": {
+    "pm": {
+      "kind": "role",
+      "target": "",
+      "name": "离线需求分析",
+      "instructions": "明确断网、恢复连接和重复提交的用户场景，分别定义验收条件。"
+    },
+    "qa": {
+      "kind": "role",
+      "target": "",
+      "name": "离线验收",
+      "instructions": "逐项验证断网与重连，记录复现步骤，核对数据一致性。"
+    }
+  }
+}

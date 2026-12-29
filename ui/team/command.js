@@ -104,6 +104,7 @@ function confirmButtonLabel(body, calls) {
 }
 
 export function createCommand({
+  openPlugins,
   api,
   svg,
   providers,
@@ -206,7 +207,7 @@ export function createCommand({
       '<div class="command-result" role="status" tabindex="-1"></div>' +
       '<div class="targets" id="addressees" role="listbox" aria-label="节点、角色与成员" hidden></div>' +
       '<div class="route" hidden><small role="status"></small><button type="button" data-command="dispatch">派发任务</button></div>' +
-      '<div class="wb-only skill-options" hidden><button type="button" data-skill="parallel">并行开发</button><button type="button" data-skill="verify">本地验证</button><button type="button" data-skill="review">评审设计</button><button type="button" data-skill="setup">配置节点</button><button type="button" data-skill="status">查询进度</button><button type="button" data-skill="library">角色库</button></div>'+
+      '<div class="wb-only skill-options" hidden><button type="button" data-skill="parallel">并行开发</button><button type="button" data-skill="verify">本地验证</button><button type="button" data-skill="review">评审设计</button><button type="button" data-skill="setup">配置节点</button><button type="button" data-skill="status">查询进度</button><button type="button" data-skill="library">角色库</button><button type="button" data-skill="plugins">工作流模板</button></div>'+
       '<div class="command-editor"><button type="button" class="wb-only" data-desk="pick" title="打开文件预览" aria-label="打开文件预览">'+ic('plus')+'</button><button type="button" class="wb-only" data-command="skills">/ 技能</button>' +
       '<button type="button" data-command="mention" title="选择节点、角色或成员" aria-label="选择节点、角色或成员">@</button>' +
       '<textarea name="command" rows="1" aria-label="给超级节点的指令" placeholder="提需求、配节点，或 @ 成员对话…" title="回车发送，Shift + 回车换行" aria-autocomplete="list" aria-controls="addressees"></textarea>' +
@@ -589,6 +590,7 @@ export function createCommand({
     async function preview(tool) {
       const text = input.value.trim();
       if (!text || busy || pending || composing || !current()) return;
+      if (openPlugins(text)) return clear();
       if (Array.from(text).length > 1200) return notice('指令最多 1200 字，请精简后再试。', true);
       if (!sameTask()) return notice('当前项目或需求已切换，请重新输入。', true);
       if (tool && getData().remote) return notice('远程工作台已禁用按模型提炼，请使用规则解析。', true);
@@ -863,6 +865,7 @@ export function createCommand({
       const skill=button.dataset.skill;
       if(skill&&!pending){
         if(input.value==='/') input.value='';
+        if(skill==='plugins'){edit();return openPlugins()}
         if(skill==='library'){edit();return openLibrary()}
         const snippet={parallel:'/并行 ',verify:'/验证 ',review:'@设计师 请评审以下内容并提出修改建议：',setup:'给界面开发配置 iOS 开发者，用 Claude 和 Antigravity 并行',status:'查看测试进度'}[skill];
         input.value=snippet+(input.value?' '+input.value:'');edit();input.focus();return;
