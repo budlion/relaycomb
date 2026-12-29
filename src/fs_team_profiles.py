@@ -1,5 +1,6 @@
 """Project identities and template snapshots. Templates are never shell commands."""
 import json
+from pathlib import Path
 import re
 import secrets
 import uuid
@@ -34,6 +35,24 @@ TEAM = "@team"
 def template(step):
     label, text = GUIDES[step]
     return dict(name=label, instructions=text, kind="git" if step == "release" else "role", target="")
+
+
+def apply_godot(db, task):
+    """Use bundled data only. Never read templates from the managed game."""
+    path = Path(__file__).resolve().parents[1] / "docs/Godot/templates.zh.json"
+    try:
+        nodes = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise ValueError("Godot 模板不可用，请检查工作台安装包") from exc
+    if not isinstance(nodes, dict) or set(nodes) != set(GUIDES):
+        raise ValueError("Godot 模板节点不完整")
+    for key, node in nodes.items():
+        expected = "local" if key == "release" else "role"
+        if (not isinstance(node, dict) or node.get("kind") != expected
+                or node.get("target") != "" or set(node) != {"kind", "target", "instructions", "name"}):
+            raise ValueError("Godot 模板字段无效")
+        patch_template(db, task, key, node, None, None)
+    task["developmentTemplate"] = "godot"
 
 
 def config(db):

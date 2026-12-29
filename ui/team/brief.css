@@ -25,6 +25,25 @@
   color: var(--soft);
   opacity: 1;
 }
+.brief .brief-template {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.brief-template select {
+  max-width: 72%;
+  background: var(--low);
+  color: var(--ink);
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  padding: 7px 10px;
+  font: inherit;
+}
+.brief-preset-note {
+  color: var(--ink);
+  line-height: 1.5;
+}
 .brief-options {
   min-width: 0;
   background: var(--low);

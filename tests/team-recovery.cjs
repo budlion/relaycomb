@@ -54,7 +54,13 @@ async function main() {
       await page.fill('[name=goal]','未登记需求');
       await page.keyboard.press('Escape');
       assert.equal(await page.evaluate(()=>window.relayCombFlushDrafts()),true);
-      await page.route('**/drafts',route=>route.abort());
+      // A keepalive flush on pagehide can outlive Playwright's route. Keep the
+      // simulated outage in the document through its final save attempt.
+      await page.evaluate(() => {
+        const request = window.fetch.bind(window);
+        window.fetch = (url, options) => url === '/drafts' && options?.method === 'POST'
+          ? Promise.reject(new TypeError('offline')) : request(url, options);
+      });
       await compose.fill('保存失败时留在当前窗口');
       assert.equal(await page.evaluate(()=>window.relayCombFlushDrafts()),false);
       assert.equal(await compose.inputValue(),'保存失败时留在当前窗口');

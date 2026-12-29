@@ -104,8 +104,10 @@ def _layout(files, lane):
     return "src", "py" if lane == "core" else "js"
 
 
-def _fresh(root, names, files, lane, key, goal):
+def _fresh(root, names, files, lane, key, goal, godot_root=None):
     folder, ext = _layout(files, lane)
+    if godot_root is not None:
+        folder, ext = godot_root + "scripts/" + lane, "gd"
     # Avoid copying arbitrary user text or identifiers into a portable filename.
     label = next((word for pattern, word in (
         ("搜索|查找|search", "Search"), ("登录|登陆|login", "Login"),
@@ -114,7 +116,8 @@ def _fresh(root, names, files, lane, key, goal):
         ("同步|sync", "Sync"), ("游戏|game", "Game"), ("设置|setting", "Settings"),
     ) if re.search(pattern, goal, re.I)), "Feature")
     stem = key.replace("-", "") + label + ("Core" if lane == "core" else "View")
-    for parent in dict.fromkeys([folder, "src", "features", "relaycomb"]):
+    parents = [folder] if godot_root is not None else [folder, "src", "features", "relaycomb"]
+    for parent in dict.fromkeys(parents):
         parts = parent.split("/")
         if any(_alias("/".join(parts[:i+1])) in names for i in range(len(parts))):
             continue
@@ -128,7 +131,7 @@ def _fresh(root, names, files, lane, key, goal):
     raise ValueError("无法自动分配安全的新文件，请从项目中选择文件")
 
 
-def plan(root: Path, base: str, key: str, goal: str, picks=None) -> dict:
+def plan(root: Path, base: str, key: str, goal: str, picks=None, *, godot=False) -> dict:
     """Return two disjoint scopes. The caller must still validate selected text via source()."""
     if not isinstance(key, str) or not re.fullmatch(r"T-[0-9]{1,16}", key) or not isinstance(goal, str):
         raise ValueError("需求编号或目标无效")
@@ -140,6 +143,11 @@ def plan(root: Path, base: str, key: str, goal: str, picks=None) -> dict:
     if any(not isinstance(v, list) or len(v) > 10 for v in selected.values()):
         raise ValueError("每个节点最多选择 10 个文件")
     names, files = _index(root, base, any(selected.values()))
+    godot_root = None
+    if godot:
+        godot_root = ""
+        if "project.godot" not in names and "game/project.godot" in names:
+            godot_root = "game/"
     total = 0
     for lane, paths in selected.items():
         for path in paths:
@@ -147,7 +155,7 @@ def plan(root: Path, base: str, key: str, goal: str, picks=None) -> dict:
                 raise ValueError("请选择当前提交中可用的源码文件")
             total += files[path]
         if not paths:
-            selected[lane] = [_fresh(root, names, files, lane, key, goal)]
+            selected[lane] = [_fresh(root, names, files, lane, key, goal, godot_root)]
     if total > LIMIT:
         raise ValueError("所选文件合计不得超过 48,000 字节")
     validate_paths(selected["core"], selected["ui"])

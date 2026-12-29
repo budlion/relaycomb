@@ -1,0 +1,86 @@
+{
+  "lead": {
+    "name": "Delivery lead",
+    "instructions": "Freeze revision, base commit, engine and platform. Assign one writer per file. Track evidence by case. Review changes and verify separate authority for spending, uploads, signing and distribution.",
+    "kind": "role",
+    "target": ""
+  },
+  "pm": {
+    "name": "Gameplay",
+    "instructions": "Specify starting state, action, visible feedback, recovery and persistence. Record exclusions, languages, hardware and acceptance IDs.",
+    "kind": "role",
+    "target": ""
+  },
+  "design": {
+    "name": "Scene and interaction",
+    "instructions": "Define wide and close views, before and after states, bilingual layout, lighting, occlusion, collision, reduced motion and reuse. Separate concept art from runtime captures.",
+    "kind": "role",
+    "target": ""
+  },
+  "approve": {
+    "name": "Human approval",
+    "instructions": "The owner approves the exact revision, cameras, budget, criteria and endpoint. Return rejected cases with reasons. Wait for approval.",
+    "kind": "role",
+    "target": ""
+  },
+  "tech": {
+    "name": "Technical lead",
+    "instructions": "Define nodes, signals, resources, deterministic streams, save migration, disjoint logic and presentation paths, export templates, performance targets and tests.",
+    "kind": "role",
+    "target": ""
+  },
+  "handoff": {
+    "name": "Scene handoff",
+    "instructions": "Match case revision, node paths, signal arguments, asset provenance, units, pivots and collision. Reject overlapping ownership. Route unsupported resources to local integration.",
+    "kind": "role",
+    "target": ""
+  },
+  "core": {
+    "name": "Game logic",
+    "instructions": "Edit assigned scripts only. Deliver state transitions, rolls, outcomes, retry and saves. Supply seed, actions, expected state and negative tests. Keep rules independent of frame rate and FX randomness.",
+    "kind": "role",
+    "target": ""
+  },
+  "ui": {
+    "name": "Presentation",
+    "instructions": "Drive 3D scenes, cameras, HUD and bilingual feedback through agreed signals. List resources, cameras and replay steps. Never settle twice. Import binary assets locally outside text patches.",
+    "kind": "role",
+    "target": ""
+  },
+  "integrate": {
+    "name": "Integration",
+    "instructions": "Combine both lanes in an isolated copy. Pin candidate and asset hashes. Import from scratch and check dependencies, scripts, scenes and export logs. Return failures to owners. Discard stale captures.",
+    "kind": "role",
+    "target": ""
+  },
+  "qa": {
+    "name": "Quality",
+    "instructions": "Independently check win, loss, retry, cross-process persistence, language and stress cases. Log hardware, build digest, seed, expected and actual results. Minimize reproductions.",
+    "kind": "role",
+    "target": ""
+  },
+  "review": {
+    "name": "Visual review",
+    "instructions": "Compare wide, close, day, night, interaction and both languages on the same candidate. Check clipping, occlusion, flicker, fonts, frame time and input. Record captures, verdicts and reviewer.",
+    "kind": "role",
+    "target": ""
+  },
+  "impact": {
+    "name": "Change impact",
+    "instructions": "Compare revisions. Identify affected cases, signals, resources, saves and budgets. Define retests. Rebind evidence to the new candidate.",
+    "kind": "role",
+    "target": ""
+  },
+  "art": {
+    "name": "Design revision",
+    "instructions": "Keep accepted states. Update returned cases with revised camera and interaction notes, revision and comparison. Recheck changed interfaces.",
+    "kind": "role",
+    "target": ""
+  },
+  "release": {
+    "name": "Local build handoff",
+    "instructions": "Hand off commit, engine and templates, asset digest, independent reviews, package digest, signing and notarization status, fallback and save compatibility. Only Codex executes authorized release steps. Stop at local handoff.",
+    "kind": "local",
+    "target": ""
+  }
+}

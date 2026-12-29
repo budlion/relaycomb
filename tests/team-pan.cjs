@@ -21,7 +21,11 @@ async function checkPan(page, url) {
   await port.waitFor();
   assert(await port.evaluate((el) => el.clientWidth > el.querySelector('.rc6g-canvas').offsetWidth));
   await check(0, 12);
-  const { x, y } = await port.boundingBox();
+  // The live preview replaces its initial port as the first task starts.
+  const { x, y } = await port.evaluate(el => {
+    const rect = el.getBoundingClientRect();
+    return { x: rect.x, y: rect.y };
+  });
   await page.mouse.move(x + 28, y + 50);
   await page.mouse.down();
   await page.mouse.move(x + 148, y + 124, { steps: 5 });

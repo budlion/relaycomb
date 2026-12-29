@@ -1,5 +1,7 @@
 # 团队工作台 · 6.0.0 Beta 4
 
+[Godot 游戏开发模板](Godot/README.md) · [Godot delivery guide](Godot/README.en.md)
+
 [English](#english)
 
 在主机上协调多个 Git 项目和多条需求，也可从另一台 Mac 接入已托管的项目。超级节点负责派工和转达，图上的连线表示工作之间的交付关系。工作台可用独立 Mac 测试版或从源码启动。5.9.0 客户端、上报服务、远程网页和 MCP 插件没有执行入口。

@@ -530,6 +530,9 @@ class Store:
                     t["problems"][step] = "未找到所选工具，请调整节点成员。"
 
     def create(self, p):
+        preset = p.get("developmentTemplate", "default")
+        if preset not in ("default", "godot"):
+            raise ValueError("无效的开发模板")
         policy = self.policy()
         require(p.get("flow") == policy["version"])
         n = self.db.execute("SELECT COUNT(*) FROM tasks WHERE id!=?", (prof.TEAM,)).fetchone()[0] + 1
@@ -541,7 +544,7 @@ class Store:
             require(isinstance(p.get("picks", {}), dict))
             if p.get("picks") and any(p["picks"].values()):
                 require(p.get("base") == base, "项目提交已变化，请重新选择文件")
-            paths = plan(self.root, base, "T-" + str(n), goal, p.get("picks"))
+            paths = plan(self.root, base, "T-" + str(n), goal, p.get("picks"), godot=preset == "godot")
             p = dict(p, title=goal.splitlines()[0][:60], items=p.get("items") or [goal[:300]])
         require(
             all(
@@ -582,7 +585,9 @@ class Store:
         )
         if p.get("autoOnEnable") is True:
             t["resumeAuto"] = True
-        platform = skills.infer_platform(t["goal"])
+        if preset == "godot":
+            prof.apply_godot(self.db, t)
+        platform = skills.infer_platform(t["goal"]) if preset == "default" else None
         if platform:
             for node, chosen in (("ui", platform), ("design", skills.PLATFORM[platform])):
                 if t["templates"][node] == prof.template(node):

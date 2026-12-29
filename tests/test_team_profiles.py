@@ -89,6 +89,35 @@ class Profiles(unittest.TestCase):
         self.assertEqual(2, len(self.store.get(task)["messages"]))
         self.assertEqual(["pm"], self.store.view()["tasks"][0]["ready"])
 
+    def test_godot_is_per_request_and_survives_reopen(self):
+        previous = self.create(execute=False)
+        self.command("template", step="core", template=dict(name="Custom", instructions="Keep", kind="role"))
+        (self.root / "game").mkdir()
+        (self.root / "game/project.godot").write_text("config_version=5")
+        git(self.root, "add", "game/project.godot")
+        git(self.root, "commit", "-qm", "fixture")
+        key = self.create("macOS 风车", developmentTemplate="godot", execute=False)
+        following = self.create(execute=False)
+        self.store.db.close()
+        self.open_store()
+        task = self.store.get(key)
+        self.assertEqual("godot", task["developmentTemplate"])
+        self.assertEqual(set(ROLES), set(task["templates"]))
+        self.assertEqual("local", task["templates"]["release"]["kind"])
+        self.assertEqual("玩法逻辑", task["templates"]["core"]["name"])
+        for lane in ("core", "ui"):
+            path, = task["paths"][lane]
+            self.assertTrue(path.startswith("game/scripts/" + lane + "/") and path.endswith(".gd"))
+        self.assertNotIn("developmentTemplate", self.store.get(previous))
+        self.assertEqual("Custom", self.store.get(following)["templates"]["core"]["name"])
+        self.assertFalse(self.store.view()["runs"])
+
+    def test_unknown_development_template_fails_closed(self):
+        for value in ("Godot ", None, {}, "../unsafe"):
+            with self.assertRaises(ValueError):
+                self.create(developmentTemplate=value, execute=False)
+        self.assertFalse(self.store.view()["tasks"])
+
     def test_goal_only_is_inert_and_full_brief_survives_reopen(self):
         goal = "增加搜索\n" + "允许筛选任务" * 75
         task = self.create(goal, execute=False, items=[], picks=dict(core=[], ui=[]))
