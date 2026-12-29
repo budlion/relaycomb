@@ -1109,6 +1109,11 @@ window.relayCombReadPending = async () => {
   }
   return window.relayCombPending();
 };
+window.relayCombShowDispatched = async key => {
+  await window.relayCombReadPending();
+  if (data?.remote && !modal.open && !busy && id !== key && data.tasks.some(t => t.id === key))
+    switchTask(key);
+};
 window.relayCombShowPending = (expected) => {
   if (!data || modal.open || busy) return;
   const t = expected && data.tasks.find(x => x.id === expected.id);

@@ -216,6 +216,9 @@ class Store:
                 token TEXT PRIMARY KEY, run TEXT NOT NULL, at INTEGER NOT NULL, state TEXT NOT NULL);
             CREATE INDEX IF NOT EXISTS dispatch_by_run ON dispatch_attempts(run,state);
             CREATE UNIQUE INDEX IF NOT EXISTS waiting_dispatch ON dispatch_attempts(run) WHERE state='waiting';
+            CREATE TABLE IF NOT EXISTS delegation_identity(
+                singleton INTEGER PRIMARY KEY CHECK(singleton=1), value TEXT NOT NULL);
+            INSERT OR IGNORE INTO delegation_identity VALUES(1,lower(hex(randomblob(16))));
             CREATE TABLE IF NOT EXISTS requests(id TEXT PRIMARY KEY, result TEXT);
             CREATE TABLE IF NOT EXISTS request_payloads(id TEXT PRIMARY KEY, digest TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS workflow_plugins(id TEXT PRIMARY KEY, manifest TEXT);
@@ -259,7 +262,7 @@ class Store:
             for item in entries:
                 require(isinstance(item, list) and len(item) == 3 and
                         all(isinstance(x, str) for x in item) and
-                        item[0] in ("main", "form", "ask", "review", "snooze") and len(item[1]) <= 4096)
+                        item[0] in ("main", "form", "ask", "review", "snooze", "delegation") and len(item[1]) <= 4096)
             content = encode(entries)
             require(len(content.encode()) <= 2 * 1024 * 1024)
             self.db.execute("INSERT OR REPLACE INTO private_drafts VALUES(?,?,?)", (project, version + 1, content))
@@ -640,6 +643,8 @@ class Store:
         require(p.get("flow") == policy["version"])
         n = self.db.execute("SELECT COUNT(*) FROM tasks WHERE id!=?", (prof.TEAM,)).fetchone()[0] + 1
         base = head(self.root)
+        if p.get("request", "").startswith("delegate:"):
+            require(p["base"] == base, "主机代码已变化，请先同步版本")
         paths = {k: p.get(k) for k in DEVELOPMENT}
         if "goal" in p:
             goal = clean(p["goal"])
@@ -708,9 +713,40 @@ class Store:
         settings = prof.config(self.db)
         return dict(t, agents=self.defaults(), templates=settings["templates"], extra=settings.get("extra", []))
 
-    def change(self, p, execute):
+    def dispatch_project(self):
+        with self.lock:
+            return self.db.execute("SELECT value FROM delegation_identity WHERE singleton=1").fetchone()[0]
+
+    def dispatch_status(self, request):
+        with self.lock:
+            row = self.db.execute("SELECT result FROM requests WHERE id=?", (request,)).fetchone()
+            if not row:
+                return dict(id="", state="unknown", reason="未查到回执，请在主机核对后再决定")
+            t = self.get(json.loads(row[0]))
+            receipt = t["done"].get("release", {}).get("receipt", {})
+            active = self.db.execute("SELECT status FROM runs WHERE task=? AND ended IS NULL",
+                                     (t["id"],)).fetchall()
+            statuses = {r[0] for r in active}
+            if "unknown" in statuses or receipt.get("state") in ("unknown", "unverified"):
+                state, reason = "unknown", "执行结果待核对"
+            elif t["problems"] or "paused" in statuses or receipt.get("state") == "failed":
+                state, reason = "blocked", "请打开需求处理异常"
+            elif receipt.get("state") in ("checking", "waiting"):
+                state, reason = "running", "正在等待发布回执"
+            elif "release" in t["done"]:
+                state, reason = "done", "已记录交付决定"
+            elif t.get("choices") or set(allowed(t)) & {"approve", "release", "integrate", "qa", "review"}:
+                state, reason = "review", "打开需求查看交付物"
+            elif active or t["auto"]:
+                state, reason = "running", "执行中" if "running" in statuses else "已进入主机队列"
+            else:
+                state, reason = "blocked", "请在主机查看当前进度"
+            return dict(id=t["id"], state=state, reason=reason)
+
+    def change(self, p, execute, *, delegated=False):
         op = p.get("op")
         request = clean(p.get("request"), 80)
+        require(delegated == request.startswith("delegate:"), "委派回执标识不可复用")
         # Bind a retry to its original command, including task revision and member.
         # Keep the two-column receipt format readable by earlier app versions.
         canonical = json.dumps(p, sort_keys=True, separators=(",", ":"), allow_nan=False)
@@ -774,6 +810,8 @@ class Store:
                 result = "template"
             elif op == "create":
                 require(not execute or not p.get("autoOnEnable"), "已开启执行，请直接选择是否自动领取")
+                if delegated:
+                    p = dict(p, flow=self.policy()["version"])
                 result = self.create(p)
             elif op == "policy":
                 words = clean(p.get("text"), 240)

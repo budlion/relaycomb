@@ -192,6 +192,21 @@ async def verify(folder, server, transport):
         assert await request(local, token, "/review-insights.js")
         await request(project, server.owner, op="shareStop")
         await request(local, token, status=403)
+    # Use a fresh execution grant. No worker thread is started in this fixture.
+    token = (await request(project, server.owner, op="shareStart", allowRun=True))["token"]
+    async with transport(folder, project, token, endpoint) as local:
+        info = await request(local, token, "/summary")
+        assert info["dispatchReady"]
+        receipt = dict(key=str(uuid.uuid4()), project=info["dispatchProject"])
+        send = dict(op="delegate", base=info["dispatchBase"], goal="合成委派", **receipt)
+        delegated = await request(local, token, **send)
+    async with transport(folder, project, token, endpoint) as local:
+        result = await request(local, token, op="delegateStatus", **receipt)
+        assert result["id"] == delegated["id"] and result["state"] == "running"
+        assert await request(local, token, **send) == delegated
+        await request(project, server.owner, op="shareStop")
+        await request(local, token, **send, status=403)
+    print(f"PASS {transport.__name__}: delegation, reconnect, replay, revoke")
     print(f"PASS {transport.__name__}: {task}, disconnect/rejoin, replay once, private history denied, JS, revoke")
 
 
@@ -213,9 +228,10 @@ async def main(folder):
             raise AssertionError("No provider calls allowed")
     os.environ["RELAYCOMB_CONFIG_DIR"] = str(folder / "isolated")
     host = Host(store, Synthetic())
+    store.available = {"claude"}  # Synthetic seats only.
     price(25)
     host.preview = "project"
-    host.start()
+    host.store.recover(execute=True)
     server = serve(host)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     try:

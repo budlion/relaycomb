@@ -268,8 +268,43 @@ class Host:
                 thread.start()
             self.wake.wait(1)
 
+    def dispatch_info(self, remote):
+        if getattr(self, "preview", "") != "project":
+            return {}
+        if remote and (not self.control.allow_run or self.control.mobile_session):
+            return {}
+        try:
+            base = head(self.store.root)
+        except (ValueError, OSError):
+            base = ""
+        with self.store.lock:
+            tools = self.store.defaults().get("pm", [])
+            ready = bool(base and self.transport and tools and set(tools) <= self.store.available
+                         and not self.closed.is_set())
+            return dict(dispatchBase=base, dispatchProject=self.store.dispatch_project(), dispatchReady=ready)
+
+    def delegate(self, p):
+        # HTTP handler holds the invitation guard through the receipt transaction.
+        info = self.dispatch_info(True)
+        require(info and p.get("project") == info["dispatchProject"], "项目或主机授权已变化")
+        key = p.get("key")
+        require(isinstance(key, str) and len(key) == 36 and str(uuid.UUID(key)) == key,
+                "无效的委派标识")
+        request = "delegate:" + key
+        if p["op"] == "delegateStatus":
+            return self.store.dispatch_status(request)
+        require(info["dispatchReady"], "请先在目标主机开启调用")
+        command = dict(op="create", goal=clean(p.get("goal")), base=p.get("base"),
+                       request=request, auto=True)
+        task = self.store.change(command, True, delegated=True)
+        self.wake.set()
+        return dict(id=task)
+
     def command(self, p, remote=False):
         require(isinstance(p,dict) and isinstance(p.get("op"),str))
+        if p["op"] in ("delegate", "delegateStatus"):
+            require(remote, "委派仅适用于已授权的远程连接")
+            return self.delegate(p)
         if remote:
             require(remote_allowed(p, self.control.allow_run),"请在项目主机执行这项操作")
             require(p.get("developmentTemplate", "default") == "default", "请在项目主机选择模板")
@@ -446,6 +481,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
                             return self.answer(403, {})
                         if not remote or host.control.share_pool:
                             summary["portfolio"] = portfolio(remote=remote)
+                if owner:
+                    with host.control.guard:
+                        if remote and not host.control.remote(token):
+                            return self.answer(403, {})
+                        summary.update(host.dispatch_info(remote))
                 return self.answer(200, summary)
             if self.path == "/state":
                 resources = snapshot() if owner and not remote and isinstance(host.transport, Transport) else None
@@ -465,6 +505,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     result = host.store.view(local_files=owner and not remote)
                     result["version"] = version
                     result.update(approval)
+                    if private_drafts:
+                        result["dispatchProject"] = host.store.dispatch_project()
                     if resources:
                         result["resources"] = resources
                     for run in result["runs"]:

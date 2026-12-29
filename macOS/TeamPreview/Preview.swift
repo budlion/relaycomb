@@ -159,6 +159,12 @@ private struct PortfolioTotals {
 
 private struct ProjectSummary: Decodable, Equatable {
     var portfolio: PortfolioMetrics? = nil
+    var dispatchBase, dispatchProject: String?
+    var dispatchReady: Bool?
+
+    func supportsDispatch(base: String) -> Bool {
+        !base.isEmpty && dispatchBase == base && dispatchProject?.isEmpty == false && dispatchReady != nil
+    }
     let running, queued, waiting, total, paused: Int
 }
 
@@ -229,6 +235,31 @@ private final class SummaryReader: NSObject, URLSessionTaskDelegate {
         guard let (data, response) = try? await client.data(for: preview, delegate: self),
               (response as? HTTPURLResponse)?.statusCode == 200, data.count < 4 * 1024 * 1024 else { return nil }
         return try? JSONDecoder().decode(CallPlan.self, from: data)
+    }
+
+    // POST only to this session's existing loopback tunnel. Never copy auth to the page.
+    func dispatch(_ payload: [String: String]) async -> [String: String]? {
+        var command = request
+        let origin = "http://127.0.0.1:\(port)"
+        command.url = URL(string: origin + "/command")
+        command.httpMethod = "POST"
+        command.setValue(origin, forHTTPHeaderField: "Origin")
+        command.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        guard let encoded = try? JSONEncoder().encode(payload), encoded.count <= 65536 else { return nil }
+        command.httpBody = encoded
+        guard let (body, response) = try? await client.data(for: command, delegate: self),
+              (response as? HTTPURLResponse)?.statusCode == 200, body.count < 4096 else { return nil }
+        return Self.receipt(body, status: payload["op"] == "delegateStatus")
+    }
+
+    static func receipt(_ body: Data, status: Bool) -> [String: String]? {
+        struct Receipt: Decodable { let id: String; let state, reason: String? }
+        guard let receipt = try? JSONDecoder().decode(Receipt.self, from: body) else { return nil }
+        let valid = receipt.id.wholeMatch(of: #/T-[1-9][0-9]{0,15}/#) != nil
+        if !status { return valid ? ["id": receipt.id] : nil }
+        guard let state = receipt.state, ["running", "done", "blocked", "review", "unknown"].contains(state),
+              valid || (state == "unknown" && receipt.id.isEmpty) else { return nil }
+        return ["id": receipt.id, "state": state, "reason": String((receipt.reason ?? "").prefix(180))]
     }
 
     // Only the local host can grant a separate, revocable invitation.
@@ -345,7 +376,7 @@ private final class SummaryReader: NSObject, URLSessionTaskDelegate {
     @Published private(set) var callsEnabled = false
     @Published private(set) var summary: ProjectSummary?
     @Published private(set) var unavailable = false
-    private var reader: SummaryReader?
+    fileprivate private(set) var reader: SummaryReader?
     private var polling: Task<Void, Never>?
     private var missed = 0
     private var bookmark: RelayBookmark?
@@ -1336,6 +1367,98 @@ final class TeamWebView: WKWebView {
     }
 }
 
+// Available only to the active, local Git project. An old session ID can recover a
+// receipt after a reconnect, but can never authorize a new dispatch.
+@MainActor private final class DispatchBridge: NSObject, WKScriptMessageHandlerWithReply {
+    private weak var session: Session?
+    private let port: Int
+
+    init(session: Session, port: Int, controller: WKUserContentController) {
+        self.session = session
+        self.port = port
+        super.init()
+        controller.addScriptMessageHandler(self, contentWorld: .page, name: "teamDispatch")
+    }
+
+    func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage,
+                               replyHandler: @escaping @MainActor (Any?, String?) -> Void) {
+        // A definite local refusal is the only safe reason to remove the pending
+        // key. Once a POST starts, a transport error must remain unresolved.
+        func refuse(_ reason: String) {
+            if (message.body as? [String: Any])?["op"] as? String == "send" {
+                replyHandler(["notSent": true], nil)
+            } else {
+                replyHandler(nil, reason)
+            }
+        }
+        let origin = message.frameInfo.securityOrigin
+        guard !checkingSample, message.name == "teamDispatch", message.frameInfo.isMainFrame,
+              origin.protocol == "http", origin.host == "127.0.0.1", origin.port == port,
+              let session, !session.remote, session.project != nil, !session.unavailable,
+              let workspace = session.workspace, workspace.current === session,
+              let web = session.browser?.view, web === message.webView, web.url?.path == "/",
+              let values = message.body as? [String: Any], let op = values["op"] as? String else {
+            return refuse("请在当前本机项目操作")
+        }
+        let connected = workspace.sessions.filter {
+            $0.remote && !$0.unavailable && $0.relay?.isConnected == true && $0.reader != nil
+        }
+        if op == "list" {
+            let hosts = connected.compactMap { target -> [String: Any]? in
+                guard let base = session.summary?.dispatchBase,
+                      let summary = target.summary, summary.supportsDispatch(base: base),
+                      let project = summary.dispatchProject else { return nil }
+                return ["id": target.id.uuidString, "name": target.name, "base": base,
+                        "project": project, "ready": summary.dispatchReady == true]
+            }
+            return replyHandler(["hosts": hosts], nil)
+        }
+        guard let project = values["project"] as? String, !project.isEmpty,
+              let host = values["host"] as? String, ["open", "status", "send"].contains(op) else {
+            return refuse("请重新选择主机")
+        }
+        let matches = connected.filter { $0.summary?.dispatchProject == project }
+        guard let target = matches.first(where: { $0.id.uuidString == host }) ??
+                (op != "send" && matches.count == 1 ? matches.first : nil),
+              let endpoint = target.reader else { return refuse("请先恢复远程连接") }
+        if op == "open" {
+            workspace.show(target)
+            if let task = values["task"] as? String, task.wholeMatch(of: #/T-[1-9][0-9]{0,15}/#) != nil {
+                target.browser?.view.callAsyncJavaScript("await window.relayCombShowDispatched?.(task)",
+                                                       arguments: ["task": task], in: nil, in: .page, completionHandler: nil)
+            }
+            return replyHandler(["ok": true], nil)
+        }
+        guard let key = values["key"] as? String, !key.isEmpty, key.utf8.count <= 128 else {
+            return refuse("缺少委派标识")
+        }
+        Task { @MainActor in
+            var payload = ["op": "delegateStatus", "key": key, "project": project]
+            if op == "send" {
+                guard let base = values["base"] as? String, let goal = values["goal"] as? String,
+                      !goal.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                      let source = session.reader, case .available(let fresh) = await source.read(),
+                      fresh.dispatchBase == base, session.reader === source,
+                      workspace.current === session, session.browser?.view === web,
+                      web.window?.isKeyWindow == true, web.window?.attachedSheet == nil,
+                      target.reader === endpoint, target.relay?.isConnected == true,
+                      target.summary?.supportsDispatch(base: base) == true,
+                      target.summary?.dispatchProject == project, target.summary?.dispatchReady == true else {
+                    return refuse("请核对项目版本和远程执行权限")
+                }
+                payload["op"] = "delegate"
+                payload["base"] = base
+                payload["goal"] = goal
+            }
+            guard let result = await endpoint.dispatch(payload), target.reader === endpoint,
+                  session.browser?.view === web else {
+                return replyHandler(nil, "未取得回执，请恢复连接后核对")
+            }
+            replyHandler(result, nil)
+        }
+    }
+}
+
 @MainActor private final class CallBridge: NSObject, WKScriptMessageHandler, NSPopoverDelegate {
     private weak var session: Session?
     private let port: Int
@@ -1475,6 +1598,7 @@ struct Workbench: NSViewRepresentable {
             let dictation = TeamDictation(port: port, controller: config.userContentController)
             if let local {
                 _ = CallBridge(session: local, port: port, controller: config.userContentController)
+                _ = DispatchBridge(session: local, port: port, controller: config.userContentController)
             }
             if let local, local.savedProject != nil {
                 _ = TeamViewBridge(session: local, port: port, controller: config.userContentController)
@@ -1499,6 +1623,7 @@ struct Workbench: NSViewRepresentable {
         func shutdown() {
             view.configuration.userContentController.removeScriptMessageHandler(forName: "teamDictate")
             view.configuration.userContentController.removeScriptMessageHandler(forName: "teamCalls")
+            view.configuration.userContentController.removeScriptMessageHandler(forName: "teamDispatch", contentWorld: .page)
             view.configuration.userContentController.removeScriptMessageHandler(forName: "teamView")
             view.configuration.userContentController.removeScriptMessageHandler(forName: "teamPreferences")
             view.uiDelegate = nil
@@ -2998,6 +3123,17 @@ private struct TeamWindow: View {
         }
         await verify("isolated project restore, home, recency, zero calls, replaced folder and explicit close", attempts: 1) {
             (try? TeamWorkspace.checkRestore()) == true
+        }
+        await verify("dispatch baseline, legacy host and minimal receipt", attempts: 1) {
+            var state = ProjectSummary(running: 0, queued: 0, waiting: 0, total: 0, paused: 0)
+            guard !state.supportsDispatch(base: "a") else { return false }
+            state.dispatchBase = "a"
+            state.dispatchProject = "example"
+            state.dispatchReady = true
+            return state.supportsDispatch(base: "a") && !state.supportsDispatch(base: "b") &&
+                SummaryReader.receipt(Data(#"{"id":"T-1","extra":"ignore"}"#.utf8), status: false) == ["id": "T-1"] &&
+                SummaryReader.receipt(Data(#"{"id":"","state":"unknown"}"#.utf8), status: true)?["state"] == "unknown" &&
+                SummaryReader.receipt(Data(#"{"id":"","state":"done"}"#.utf8), status: true) == nil
         }
         await verify("offline invitation validation, loopback SSH and TLS launch options") { ProjectRelay.checkOffline() }
         await verify("offline mobile QR, approval, reconnect and session teardown", attempts: 1) {

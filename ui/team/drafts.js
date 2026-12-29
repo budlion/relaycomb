@@ -67,7 +67,7 @@ export async function loadDrafts(key, notify, bridge) {
   version = state.version;
   for (const [group, scope, text] of state.entries) groups.get(group)?.set(scope, text);
   active = true;
-  return state.entries.filter(([group]) => !['review', 'snooze', 'view', 'receipt'].includes(group)).length;
+  return state.entries.filter(([group]) => !['review', 'snooze', 'view', 'receipt', 'delegation'].includes(group)).length;
 }
 
 // Coalesce edits while a write is in flight. A committed snapshot always precedes a restart.

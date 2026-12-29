@@ -418,3 +418,10 @@
     }
   }
 }
+
+.dispatch-summary { min-width: 0; overflow-wrap: anywhere; }
+.dispatch-summary summary { cursor: pointer; padding: 4px 0; }
+.dispatch-summary summary span { display: inline-block; max-width: calc(100% - 7em);
+  vertical-align: bottom; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dispatch-summary strong { margin-inline-start: 8px; font-weight: 500; color: var(--accent, inherit); }
+.dispatch-summary p { margin: 4px 0; }

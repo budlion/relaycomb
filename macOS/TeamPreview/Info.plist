@@ -5,8 +5,8 @@
 <key>CFBundleIconFile</key><string>RelayComb</string>
 <key>CFBundleIdentifier</key><string>app.relaycomb.team.preview</string>
 <key>CFBundleName</key><string>RelayComb Team</string>
-<key>CFBundleVersion</key><string>8</string>
-<key>CFBundleShortVersionString</key><string>6.3.0</string>
+<key>CFBundleVersion</key><string>9</string>
+<key>CFBundleShortVersionString</key><string>7.0.0</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>LSMinimumSystemVersion</key><string>14.0</string>
 <key>NSLocalNetworkUsageDescription</key><string>允许你批准的 iPad 或 Android 设备通过本地网络连接当前项目。</string>
