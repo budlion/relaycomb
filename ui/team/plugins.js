@@ -4,23 +4,24 @@ function intent(text) {
   if (!raw) return { action: 'list' };
   const index = raw.indexOf('{');
   const command = (index < 0 ? raw : raw.slice(0, index)).trim();
-  const install = /安装|导入|更新|重装|升级|install|import|update/i;
-  const remove = /移除|删除|卸载|remove|uninstall/i;
-  const exporting = /导出|export/i;
+  // Parse the leading action only. A request mentioning an update to a template
+  // inside a longer sentence is not permission to open the plugin manager.
+  const verb = /^(安装|导入|更新|重装|升级|移除|删除|卸载|导出|install\b|import\b|update\b|remove\b|uninstall\b|export\b)\s*/i;
   const subject = /工作流|插件|workflow|模板|template|plugin/i;
   const manage = /^(?:请|帮我|请帮我)?\s*(?:列出|查看|管理|显示|打开)?\s*(?:(?:已安装|所有|全部)的?)?\s*(?:(?:workflow|工作流)\s*)?(?:模板|插件)(?:列表|管理)?[。？?]?$/i;
   const slash = /^\/(?:模板|工作流|插件|workflow|plugins?|template)/i.test(command);
-  const recognized = manage.test(command);
-  const action = recognized ? 'list' : remove.test(command) ? 'remove' : exporting.test(command) ? 'export' :
-    install.test(command) ? 'install' : 'list';
+  if (manage.test(command)) return { action:'list' };
+  const body = command.replace(/^\/(?:模板|工作流|插件|workflow|plugins?|template)\s+/i, '')
+    .replace(/^\/?(?:请帮我|帮我|请)?\s*(?:把|将)?\s*/, '');
+  const actionWord = body.match(verb)?.[1];
+  const action = !actionWord ? 'list' : /移除|删除|卸载|remove|uninstall/i.test(actionWord) ? 'remove'
+    : /导出|export/i.test(actionWord) ? 'export' : 'install';
   const manifest = (!command || /^```(?:json)?$/i.test(command) || slash) && /"schemaVersion"\s*:/.test(raw) && /"nodes"\s*:/.test(raw);
-  if (!slash && !manifest && !recognized &&
-      !(subject.test(command) && (action !== 'list' || command.startsWith('/')))) return null;
+  if (!slash && !manifest && !(actionWord && subject.test(command))) return null;
   if (manifest || (action === 'install' && index >= 0)) {
     return { action: 'install', source: raw.slice(index).replace(/\s*```\s*$/, '') };
   }
-  const target = command.replace(/^\/(?:模板|工作流|插件|workflow|plugins?|template)\s+(?=安装|导入|移除|卸载|删除|导出|install|remove|export|uninstall)/i, '').replace(/^\/?(?:请帮我|帮我|请)?\s*(?:把|将)?/, '')
-    .replace(/^\s*(?:安装|导入|更新|重装|升级|移除|删除|卸载|导出|uninstall|install|import|update|remove|export)\s*/i, '')
+  const target = body.replace(verb, '')
     .replace(/^(?:(?:工作流|workflow)\s*)?(?:模板|插件|template|plugins?)\s*/i, '')
     .replace(/^(?:工作流|workflow)\s+/i, '')
     .replace(/\s*(?:(?:工作流|workflow)\s*)?(?:模板|插件|template|plugins?)[。！!]?$/i, '')

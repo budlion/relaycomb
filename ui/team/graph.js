@@ -478,8 +478,7 @@ function attachPan(port) {
   let activePointer = null;
   let startX = 0;
   let startY = 0;
-  let startLeft = 0;
-  let startTop = 0;
+  let origin;
 
   port.addEventListener('pointerdown', (event) => {
     if (event.pointerType !== 'mouse' || event.button !== 0) return;
@@ -492,8 +491,7 @@ function attachPan(port) {
     activePointer = event.pointerId;
     startX = event.clientX;
     startY = event.clientY;
-    startLeft = port.scrollLeft;
-    startTop = port.scrollTop;
+    origin = graphOffset(port);
     port.classList.add('rc6g-panning');
     if (typeof port.setPointerCapture === 'function') {
       port.setPointerCapture(event.pointerId);
@@ -502,8 +500,11 @@ function attachPan(port) {
 
   port.addEventListener('pointermove', (event) => {
     if (event.pointerId !== activePointer) return;
-    port.scrollLeft = startLeft - (event.clientX - startX);
-    port.scrollTop = startTop - (event.clientY - startY);
+    // A compact layout can change the scroll origin during a gesture.
+    positionGraph(port, {
+      x: origin.x - (event.clientX - startX),
+      y: origin.y - (event.clientY - startY),
+    });
   });
 
   const endPan = (event) => {
@@ -737,7 +738,10 @@ export function drawGraph(host, states, selected, impacted, select, onMember) {
   const names = new Map(stages.map((stage) => [stage.id, stage.title]));
   const flows = messages(host, st, names);
   const prevPort = host.querySelector('.rc6g-port');
-  const offset = prevPort && flows.sameScope ? graphOffset(prevPort) : undefined;
+  // Keep the pointer-capturing element connected while live status changes.
+  // Switching tasks replaces the viewport and ends its gesture.
+  const reuse = prevPort && flows.sameScope;
+  const offset = reuse ? graphOffset(prevPort) : undefined;
   if (prevPort) portResize.unobserve(prevPort);
   const activeEl = doc.activeElement;
   const prevFocusKey =
@@ -751,16 +755,20 @@ export function drawGraph(host, states, selected, impacted, select, onMember) {
     tones[stage.id] = classifyStatus(labels[stage.id]);
   }
 
-  const root = el(doc, 'div', `rc6g rc6g-mode-${mode}`);
+  const root = reuse ? prevPort.parentElement : doc.createElement('div');
+  root.className = `rc6g rc6g-mode-${mode}`;
   root.setAttribute('role', 'region');
   root.setAttribute(
     'aria-label',
     mode === 'serial' ? '团队协作流程图（先质量后设计）' : '团队协作流程图（设计与质量并行）',
   );
 
-  const port = el(doc, 'div', 'rc6g-port');
-  port.setAttribute('tabindex', '-1');
-  attachPan(port);
+  const port = reuse ? prevPort : el(doc, 'div', 'rc6g-port');
+  if (!reuse) {
+    port.setAttribute('tabindex', '-1');
+    attachPan(port);
+    root.appendChild(port);
+  }
 
   const canvas = el(doc, 'div', 'rc6g-canvas');
   canvas.style.height = height + 'px';
@@ -965,12 +973,12 @@ export function drawGraph(host, states, selected, impacted, select, onMember) {
   canvas.appendChild(tagFrag);
   const space = el(doc, 'div', 'rc6g-space');
   space.appendChild(canvas);
-  port.appendChild(space);
-  root.appendChild(port);
+  port.replaceChildren(space);
+  while (port.nextSibling) port.nextSibling.remove();
   root.appendChild(makeLegend(doc, mode, port, hostId, compact));
   flows.activity(root, tones, selectedStage);
 
-  host.replaceChildren(root);
+  if (!reuse) host.replaceChildren(root);
   const running = root.querySelectorAll('.rc6g-running');
   if (running.length) {
     const observer = new IntersectionObserver(entries => {

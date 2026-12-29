@@ -113,11 +113,32 @@ sys.exit(0 if result.testsRun > len(result.skipped) and result.wasSuccessful() e
 """
 
 
+def selected_xcode():
+    """Match the system selection used by the isolated compiler environment."""
+    if sys.platform != "darwin":
+        return None
+    try:
+        path = subprocess.check_output(
+            ["/usr/bin/xcode-select", "--print-path"], env={"PATH": "/usr/bin:/bin"},
+            stderr=subprocess.DEVNULL, text=True, timeout=5,
+        ).strip()
+        developer = Path(path).resolve()
+    except (OSError, subprocess.SubprocessError, RuntimeError, ValueError):
+        return None
+    # Never grant an arbitrary parent or a symlink target outside Applications.
+    if re.fullmatch(r"/Applications/Xcode[ a-zA-Z0-9._-]*[.]app/Contents/Developer", str(developer)):
+        return developer.parent.parent
+    return None
+
+
 def verify(folder, stop):
     exe = Path(sys.executable).resolve()
     roots = {str(folder.resolve()), str(Path(sys.base_prefix).resolve()), str(exe.parent),
-             "/System", "/usr", "/Library/Developer", "/Applications/Xcode.app/Contents/Developer",
+             "/System", "/usr", "/Library/Developer",
              "/opt/homebrew/Cellar", "/private/etc"}
+    xcode = selected_xcode()
+    if xcode:
+        roots.add(str(xcode / "Contents/Developer"))
     profile = """(version 1)(deny default)
 (allow sysctl-read)
 (allow file-read* %s (literal "/dev/null" "/dev/urandom" "/dev/random"))

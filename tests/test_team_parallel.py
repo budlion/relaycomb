@@ -164,3 +164,58 @@ test('integration', () => assert.equal(require('./a')+require('./b')+require('./
         (self.root/"sum_test.go").write_text('package sum\nimport "testing"\nfunc TestSum(t *testing.T) {if Sum(2,3)!=5 {t.Fail()}}\n')
         p.verify_project(self.root,p.checks(["go.mod"]),self.stop,self.state.update)
         self.assertEqual(self.state["exitCode"],0)
+
+    @patch("fs_team_verify.sys.platform", "darwin")
+    @patch("fs_team_verify.subprocess.check_output")
+    def test_selected_toolchain_boundary(self, output):
+        from fs_team_verify import selected_xcode
+        for name in ("Xcode.app", "Xcode-27.2.app", "Xcode Beta.app"):
+            output.return_value = "/Applications/" + name + "/Contents/Developer\n"
+            self.assertEqual(selected_xcode(), Path("/Applications") / name)
+        for path in ("/", "/Applications", "/tmp/Xcode.app/Contents/Developer",
+                     "/Applications/Xcode.app/Contents", "/Library/Developer/CommandLineTools"):
+            output.return_value = path
+            self.assertIsNone(selected_xcode())
+        output.side_effect = OSError()
+        self.assertIsNone(selected_xcode())
+
+    @unittest.skipUnless(os.getenv("RELAY_VERIFY_MAC") and p.shutil.which("cargo"), "macOS Cargo")
+    def test_cargo(self):
+        (self.root/"Cargo.toml").write_text('[package]\nname="fixture"\nversion="0.1.0"\nedition="2021"\n')
+        (self.root/"Cargo.lock").write_text('version = 3\n[[package]]\nname = "fixture"\nversion = "0.1.0"\n')
+        (self.root/"src").mkdir()
+        (self.root/"src/lib.rs").write_text('#[test] fn sum(){assert_eq!(1+1,2);}')
+        p.verify_project(self.root,p.checks(["Cargo.toml"]),self.stop,self.state.update)
+        self.assertEqual(self.state["exitCode"],0)
+
+    @unittest.skipUnless(os.getenv("RELAY_VERIFY_MAC") and p.shutil.which("swift"), "macOS SwiftPM")
+    def test_swiftpm_isolated_xctest(self):
+        (self.root/"Package.swift").write_text("""// swift-tools-version: 5.9
+import PackageDescription
+let package = Package(name: "Fixture", platforms: [.macOS(.v14)], targets: [
+    .target(name: "Fixture"), .testTarget(name: "FixtureTests", dependencies: ["Fixture"])
+])
+""")
+        sources = self.root/"Sources/Fixture"
+        tests = self.root/"Tests/FixtureTests"
+        sources.mkdir(parents=True)
+        tests.mkdir(parents=True)
+        (sources/"Sum.swift").write_text("public func sum(_ a:Int,_ b:Int)->Int { a+b }")
+        probe = self.root.parent / "outside"
+        probe.write_text("private")
+        (tests/"SumTests.swift").write_text("""import XCTest
+import Fixture
+final class SumTests: XCTestCase {
+    func testSum() {
+        XCTAssertEqual(Fixture.sum(1,1), 2)
+        let external = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("outside")
+        XCTAssertThrowsError(try Data(contentsOf: external))
+        XCTAssertThrowsError(try Data().write(to: external))
+    }
+}
+""")
+        p.verify_project(self.root,p.checks(["Package.swift"]),self.stop,self.state.update)
+        self.assertEqual(self.state["exitCode"],0)
+        self.assertEqual(probe.read_text(), "private")

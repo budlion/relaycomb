@@ -21,7 +21,7 @@ async function checkPan(page, url) {
   await port.waitFor();
   assert(await port.evaluate((el) => el.clientWidth > el.querySelector('.rc6g-canvas').offsetWidth));
   await check(0, 12);
-  // The live preview replaces its initial port as the first task starts.
+  // The live preview can redraw as the first task starts.
   const { x, y } = await port.evaluate(el => {
     const rect = el.getBoundingClientRect();
     return { x: rect.x, y: rect.y };
@@ -35,7 +35,7 @@ async function checkPan(page, url) {
   await port.locator('[data-stage=design][aria-pressed=true]').waitFor();
   await check(120, 86);
   await page.setViewportSize({ width: 650, height: 880 });
-  await page.locator('#canvas .rc6g-compact').waitFor({ state: 'attached' });
+  await page.locator('#canvas .rc6g-compact .rc6g-port').waitFor({ state: 'visible' });
   await check(120, 86);
 }
 
@@ -79,6 +79,7 @@ async function main() {
       ];
       const render = () => drawGraph(host, { flowScope: 'fresh', flows }, 'pm', [], () => {});
       render();
+      window.drawPanTest = (scope, status) => drawGraph(host, {flowScope: scope, pm: status}, 'pm', [], () => {});
       window.finishPair = () => {
         flows.push(
           { ...start, live: false, id: 3, label: '返回', text: '# 需求已整理 **说明**：核对 `API`' },
@@ -118,6 +119,24 @@ async function main() {
     await strip.locator('summary').click();
     assert.equal(await strip.locator('li').count(), 4);
     assert.equal(await tip.count(), 0);
+    // Force a refresh halfway through a captured drag, then switch tasks before release.
+    await page.setViewportSize({ width: 1600, height: 900 });
+    await page.evaluate(() => window.drawPanTest('A', '执行中'));
+    const port = page.locator('#live-test .rc6g-port');
+    const scroll = () => port.evaluate(el => [el.scrollLeft, el.scrollTop]);
+    const before = await scroll();
+    await page.mouse.move(30, 60);
+    await page.mouse.down();
+    await page.mouse.move(70, 90);
+    await page.evaluate(() => window.drawPanTest('A', '已交付'));
+    await page.mouse.move(150, 134);
+    assert.deepEqual(await scroll(), [before[0] - 120, before[1] - 74]);
+    await page.evaluate(() => window.drawPanTest('B', '执行中'));
+    await page.mouse.move(200, 150);
+    await page.mouse.up();
+    assert.deepEqual(await scroll(), before);
+    assert.equal(await page.locator('#live-test .rc6g-panning').count(), 0);
+    console.log('PASS drag continues on live refresh and stops on task change');
     console.log('PASS initial live start, serial notifications, unobstructed graph and activity history');
   } finally {
     lines.close();

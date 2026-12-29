@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import subprocess
 import tempfile
 import threading
 import time
@@ -297,8 +298,24 @@ def develop(root, spec, stop, update):
             raise ValueError("已停止或基线变化，验证失效")
 
 
+def swift_profile(profile):
+    # Foundation stages atomic replacements outside TMPDIR. Allow writes
+    # only to Swift's randomized staging folders, without directory listing.
+    try:
+        system_temp = subprocess.check_output(
+            ["/usr/bin/getconf", "DARWIN_USER_TEMP_DIR"], env={}, text=True, timeout=5
+        ).strip()
+        root = str(Path(system_temp).resolve())
+    except (OSError, subprocess.SubprocessError, RuntimeError, ValueError) as error:
+        raise ValueError("无法定位 Swift 临时目录") from error
+    if not re.fullmatch(r"/private/var/folders/[A-Za-z0-9_-]+/[A-Za-z0-9_-]+/T", root):
+        raise ValueError("Swift 临时目录不在预期的系统路径内")
+    pattern = "^" + root + "/TemporaryItems/NSIRD_swift-(test|driver)_" + "[A-Za-z0-9]" * 6 + "(/[^/]+)?$"
+    return profile + '\n(allow file-write-create file-write-data file-write-mode file-write-unlink (regex #"' + pattern + '"))'
+
+
 def verify_project(check,commands,stop,update):
-    from fs_team_verify import invoke
+    from fs_team_verify import invoke, selected_xcode
     from fs_team_redaction import redact
     import sys
     if sys.platform != "darwin":
@@ -308,20 +325,50 @@ def verify_project(check,commands,stop,update):
         home=str(Path(tmp).resolve())
         cwd=str(check.resolve())
         roots=[cwd,home,"/System","/usr","/opt/homebrew","/private/etc","/dev","/bin","/sbin",
-               "/Library/Developer","/Applications/Xcode.app","/private/var/db/dyld","/private/preboot"]
+               "/Library/Developer","/private/var/db/dyld","/private/preboot"]
+        if any(argv[0] == "swift" for argv in commands):
+            roots.append("/Library/Apple/System/Library/PrivateFrameworks")
+        xcode = selected_xcode() if any(argv[0] in ("swift", "cargo", "go") for argv in commands) else None
+        if xcode:
+            roots.extend([str(xcode), "/Library/Preferences/com.apple.dt.Xcode.plist"])
         profile="""(version 1)(allow default)(deny network*)(deny file-write*)(deny file-read-data)
 (allow file-read-data (literal "/") %s)
 (allow file-write* (literal "/dev/null") (subpath %s) (subpath %s))
 (deny file-write* (subpath %s))"""%(
             " ".join("(subpath "+json.dumps(p)+")" for p in roots),json.dumps(home),json.dumps(cwd),
             json.dumps(cwd+"/.git"))
-        env=dict(HOME=home,TMPDIR=home,LANG="en_US.UTF-8",PATH="/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin",
+        env=dict(HOME=home,TMPDIR=home+"/",LANG="en_US.UTF-8",PATH="/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin",
                  GOCACHE=home+"/cache",GOPATH=home+"/go",GOPROXY="off",GOSUMDB="off",
                  CARGO_HOME=home+"/cargo",npm_config_offline="true")
+        if xcode:
+            developer = xcode / "Contents/Developer"
+            tools = developer / "Toolchains/XcodeDefault.xctoolchain/usr/bin"
+            sdk = developer / "Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk"
+            env.update(DEVELOPER_DIR=str(developer), SDKROOT=str(sdk.resolve()), xcrun_nocache="1",
+                       PATH=str(tools) + ":" + env["PATH"])
         for argv in commands:
             exe=shutil.which(argv[0],path=env["PATH"])
             if not exe:
                 raise ValueError("未安装工具 "+argv[0])
+            command_profile = profile
+            if argv[0] == "swift":
+                command_profile = swift_profile(profile)
+                env.update(CLANG_MODULE_CACHE_PATH=home+"/clang", SWIFTPM_MODULECACHE_OVERRIDE=home+"/modules",
+                           CFFIXED_USER_HOME=home, XDG_CACHE_HOME=home+"/cache")
+                # macOS rejects nested sandbox_apply. Keep the host's outer
+                # sandbox-exec policy for SwiftPM and every child process.
+                # The native backend respects our private scratch directory.
+                argv = [*argv, "--disable-sandbox", "--build-system", "native",
+                        "--scratch-path", home+"/build", "--cache-path", home+"/swift-cache",
+                        "--config-path", home+"/config",
+                        "--security-path", home+"/security"]
+                if xcode:
+                    frameworks = str(developer / "Platforms/MacOSX.platform/Developer/Library/Frameworks")
+                    libs = str(developer / "Platforms/MacOSX.platform/Developer/usr/lib")
+                    argv += ["-Xswiftc", "-I" + libs, "-Xlinker", "-L" + libs,
+                             "-Xlinker", "-rpath", "-Xlinker", libs,
+                             "-Xswiftc", "-F" + frameworks, "-Xlinker", "-F" + frameworks,
+                             "-Xlinker", "-rpath", "-Xlinker", frameworks]
             if argv[0]=="node":
                 # Require the runtime that gates networking too. Do not grant worker,
                 # child process, native addon, filesystem write or network permission.
@@ -330,7 +377,7 @@ def verify_project(check,commands,stop,update):
                     raise ValueError("本地验证需要 Node 26 或更高版本")
                 command=[exe, "--permission","--allow-fs-read="+cwd,*argv[1:]]
             else:
-                command=["/usr/bin/sandbox-exec","-p",profile,exe,*argv[1:]]
+                command=["/usr/bin/sandbox-exec","-p",command_profile,exe,*argv[1:]]
             code,log=invoke(command,check,stop,180,env)
             logs.append(redact(log))
             update(log="\n".join(logs)[-16000:],exitCode=code)

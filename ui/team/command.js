@@ -105,6 +105,7 @@ function confirmButtonLabel(body, calls) {
 
 export function createCommand({
   openPlugins,
+  openTemplate,
   api,
   svg,
   providers,
@@ -590,6 +591,20 @@ export function createCommand({
     async function preview(tool) {
       const text = input.value.trim();
       if (!text || busy || pending || composing || !current()) return;
+      // Explicit role edits take precedence over imported workflow templates.
+      // Keep the original draft until the user has reviewed the existing instructions.
+      const phrase = text.split(/[，,。；;\n]/, 1)[0].trim().replace(/^(?:请帮我|请|帮我)?\s*(?:给|为|把|将)?\s*/, '');
+      const roleEdit = phrase.match(/^[@＠]?(.{1,48}?)\s*(?:的)?(?:更新|修改|编辑|调整|配置)\s*(?:角色|节点)?模板$/u)
+        || phrase.match(/^(?:更新|修改|编辑|调整|配置)\s*[@＠]?(.{1,48}?)\s*的?(?:角色|节点)?模板$/u);
+      if (roleEdit && !text.includes('{')) {
+        const roles = new Set(known.options.filter(o => o.label === roleEdit[1].trim()).map(o => o.role));
+        if (roles.size > 1) return notice('请明确要修改哪个节点的模板。', true);
+        if (roles.size === 1) {
+          try { await openTemplate([...roles][0]); }
+          catch (error) { if (current()) notice(error.message, true); }
+          return;
+        }
+      }
       if (openPlugins(text)) return clear();
       if (Array.from(text).length > 1200) return notice('指令最多 1200 字，请精简后再试。', true);
       if (!sameTask()) return notice('当前项目或需求已切换，请重新输入。', true);

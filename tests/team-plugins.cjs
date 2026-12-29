@@ -38,6 +38,25 @@ async function main() {
       await yes.click();
       await page.waitForSelector('#modal[open]', { state:'detached' });
     }
+    const commands = [];
+    page.on('request', req => {
+      if (req.method() === 'POST' && new URL(req.url()).pathname === '/command')
+        commands.push(req.postDataJSON().op);
+    });
+    for (const text of ['请给设计师更新模板，让他优先评审无障碍', '更新设计师模板', '@设计师 更新模板']) {
+      await input.fill(text);
+      await input.press('Enter');
+      await page.waitForSelector('#modal[open]');
+      assert.equal(await page.textContent('#modalTitle'), '设计师模板');
+      assert.ok(await page.isVisible('#modal [name=instructions]'));
+      await page.click('#modal [data-act=close]');
+      assert.equal(await input.inputValue(), text);
+    }
+    assert.deepEqual(commands, []);
+    const manifest = require('../docs/WorkflowPlugins/example.json');
+    await say('/安装模板 ' + JSON.stringify(manifest));
+    assert.deepEqual(JSON.parse(await page.inputValue('#wf-json')), manifest);
+    await page.click('#modal [data-act=close]');
     await say('/模板');
     await page.click('[data-wf=import]');
     await page.setInputFiles('#wf-file', require.resolve('../docs/WorkflowPlugins/example.json'));

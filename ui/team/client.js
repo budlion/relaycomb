@@ -378,6 +378,7 @@ function openLibrary() {
 const openPlugins = workflowPlugins({ api, refresh, openBox, modal, esc, ic, flash, getData: () => data });
 const { openCommand, syncCommand, importSuggestion } = createCommand({
   openPlugins,
+  openTemplate,
   ...extras,
   submit,
   focus,
@@ -669,6 +670,12 @@ function pickedTools() {
   if (data.execute && missing.length)
     throw Error(missing.map(key => tools[key]).join('、') + ' 未安装，请更换成员或重新检测工具。');
   return choices;
+}
+async function openTemplate(k) {
+  const current = task();
+  if (!canEdit(current, k) || !specOf(current, k)) throw Error('这个节点需要在项目主机上配置。');
+  const workflows = k === 'release' ? (await api({ op: 'workflows' })).workflows : [];
+  if (current?.id === task()?.id && !modal.open && canEdit(task(), k)) configure(task(), k, true, workflows);
 }
 function configure(t, k, isTemplate, workflows = [], suggested) {
   const scope = () => (data.remote ? t : modal.querySelector('[name=scope]')?.value === 'current' ? t : null);
@@ -2369,12 +2376,7 @@ document.addEventListener('click', async (e) => {
     }
     if (op === 'library') return openLibrary();
     if (op === 'initialize') return openSetup();
-    if (op === 'template') {
-      const current = task();
-      const result = k === 'release' ? await api({ op: 'workflows' }) : {};
-      if (current?.id === task()?.id) configure(current, k, true, result.workflows);
-      return;
-    }
+    if (op === 'template') return await openTemplate(k);
     if (op === 'jump') {
       modal.close();
       focus(k);
