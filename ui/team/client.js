@@ -340,7 +340,7 @@ const extras = {
   refresh,
   titles,
 };
-const { openSetup, skillPicker, bindSkillPicker, openLibrary: showLibrary } = createSetup(extras);
+const { bindMemberRecommendation, openSetup, skillPicker, bindSkillPicker, openLibrary: showLibrary } = createSetup(extras);
 const { openLearning, learningRow } = createLearning(extras);
 function roleDraft(text, skill) {
   if (!localOwner()) return flash('新增角色将修改后续需求，请在主机操作。');
@@ -745,6 +745,7 @@ function configure(t, k, isTemplate, workflows = [], suggested) {
             ? '可选 1–3 位成员。多人并行时每人调用一次，完成后由你选用结果。'
             : '审批与发布由你确认。可选择多位成员提供独立意见。',
         );
+      const refreshRecommendation = bindMemberRecommendation(box, k, scope);
       const probe = box.querySelector('[data-probe]');
       if (probe) probe.onclick = async () => {
         const status = probe.nextElementSibling;
@@ -752,6 +753,7 @@ function configure(t, k, isTemplate, workflows = [], suggested) {
         try {
           const { available } = await api({ op: 'detectTools' });
           data.available = available;
+          refreshRecommendation();
           for (const el of box.querySelectorAll('[data-found]'))
             el.textContent = available.includes(el.dataset.found) ? '' : '未安装';
           status.textContent = '检测到 ' + available.length + ' 个工具 · 登录状态在执行时验证';
@@ -990,7 +992,9 @@ function resourceDetails() {
     timer(info.until) + '</small>' + (info.reason ? toggle(key, true, '') : '') + '</div>').join('');
   const controls = providers ? '<section class="dispatch-controls">' + providers +
     '<div>' + toggle('project',r.projectPaused,'本项目') + toggle('all',r.paused,'全部项目') +
-    '</div><small>仅影响新派发，运行中的任务会继续。</small></section>' : '';
+    '</div><div>' + btn('dispatchPriority:' + (r.priority ? 'normal' : 'high'),
+      r.priority ? '恢复普通优先级' : '优先处理本项目') +
+    '</div><small>不打断运行。可运行的任务最多被优先项目超越 3 次。</small></section>' : '';
   return '<small>' + esc(policy) + timer(r.reset) + '</small>' + controls + waiting.map(item =>
     '<p>' + esc('#' + item.position + ' ' + (tools[item.tool] || item.tool) + ' · ' + item.label) +
     '<br><small>' + esc(item.reason) + '</small></p>').join('');
@@ -2534,6 +2538,30 @@ document.addEventListener('click', async (e) => {
   }
   const [op, k] = b.dataset.act.split(':');
   try {
+    if (['mobileApprovalGrant','mobileApprovalRevoke','mobileApprove'].includes(op)) {
+      const t = task();
+      if (!t || !t.ready.includes('approve')) return flash('请重新核对最新方案。');
+      const grant = data.mobileApproval;
+      const approving = op === 'mobileApprove';
+      const revoking = op === 'mobileApprovalRevoke';
+      const body = revoking ? {op,nonce:grant?.nonce} : {op,id:t.id,rev:t.rev,seq:t.seq,confirmed:true,
+        ...(approving ? {nonce:grant?.nonce,request:crypto.randomUUID()} : {session:data.mobileApprovalSession})};
+      return openBox(revoking ? '撤销本次授权？' : approving ? '批准本版方案？' : '允许已连接的移动设备批准？',
+        '<p>' + esc(t.title) + ' · r' + t.rev + '</p><p>' +
+        (revoking ? '该设备将不能再批准本次方案。' : approving ?
+          '仅批准当前版本，不含发布。自动执行的任务将继续，可能产生模型费用。' :
+          '仅此版本，5 分钟内有效一次。批准后自动任务可继续调用模型。发布仍需在主机确认。') + '</p>',
+        revoking ? '撤销授权' : approving ? '确认批准' : '限时授权', async () => {
+          await api(body);
+          modal.close();
+          await refresh(true);
+        });
+    }
+    if (op === 'dispatchPriority' && localOwner()) {
+      await api({op,enabled:k === 'high'});
+      await refresh(true);
+      return;
+    }
     if (op === 'dispatchGate' && localOwner()) {
       b.disabled = true;
       try {

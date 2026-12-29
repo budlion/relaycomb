@@ -99,10 +99,12 @@ private enum SummaryState {
 private struct ShareRequest: Encodable {
     let op: String
     let allowRun: Bool?
+    let mobile: Bool?
 
     let grantID: UUID?
 
-    init(_ op: String, id: UUID? = nil, allowRun: Bool? = nil) {
+    init(_ op: String, id: UUID? = nil, allowRun: Bool? = nil, mobile: Bool? = nil) {
+        self.mobile = mobile
         self.op = op
         self.allowRun = allowRun
         grantID = id
@@ -431,7 +433,7 @@ private final class SummaryReader: NSObject, URLSessionTaskDelegate {
         mobilePhase = .starting
         let end = Date().addingTimeInterval(8 * 3600)
         do {
-            guard let grant = try await reader.share(ShareRequest("shareStart", id: UUID(), allowRun: allowRun)),
+            guard let grant = try await reader.share(ShareRequest("shareStart", id: UUID(), allowRun: allowRun, mobile: true)),
                   mobile === link else { throw RelayFailure.grant }
             try link.start(grant) { [weak self, weak link] event in
                 guard let self, let link, self.mobile === link else { return }

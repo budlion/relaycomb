@@ -269,7 +269,15 @@ export function createWorkspace({
   layout();
   // Snoozing only folds the local prompt. Never mutate the task or its scheduler.
   const snoozed = draftMap('snooze');
+  function grantFor(t,d) {
+    const g = d.mobileApproval;
+    return g && t && g.id === t.id && g.rev === t.rev && g.seq === t.seq ? g : null;
+  }
   function reviewActions(t, d) {
+    const granted = grantFor(t,d);
+    const mobile = d.mobileApprovalAvailable || granted
+      ? btn(granted ? 'mobileApprovalRevoke' : 'mobileApprovalGrant',
+          granted ? '撤销移动授权' : '授权移动评审') : '';
     const toggle = (label) => action('snooze', ic('clock', 14) + '<span>' + label + '</span>', label);
     const controls = snoozed.has(scope)
       ? toggle('恢复提醒')
@@ -278,7 +286,7 @@ export function createWorkspace({
         toggle('暂缓') +
         '<small>' + approvalHint(t,d) + '</small>';
     const link = action('current', ic('flow', 14) + '<b>待你评审</b><span>r' + esc(t.rev) + '</span>', '查看方案');
-    return '<div class="desk-review"><div class="flow-outcome" role="status">' + link + '</div>' + controls + '</div>';
+    return '<div class="desk-review"><div class="flow-outcome" role="status">' + link + '</div>' + controls + mobile + '</div>';
   }
   function collectDocuments(t, d, archive = null) {
     const docs = [];
@@ -442,7 +450,7 @@ export function createWorkspace({
       action('overview', ic('close'), '收起执行概览') +
       '</div>';
     html +=
-      heading(reviewing ? (d.remote ? '等待主机评审' : '待你评审') : '当前需求') +
+      heading(reviewing ? (d.remote && !grantFor(t,d) ? '等待主机评审' : '待你评审') : '当前需求') +
       (t
         ? action('current', ic('branch') + '<span>' + esc(t.title) + '</span><small>' + esc(t.id) + '</small>')
         : '<small>暂无需求</small>');
@@ -546,7 +554,7 @@ export function createWorkspace({
       runs.map((r) => [r.id, r.status, r.resourceWait, r.activity]),
       d.discussion.seq,
       d.localCheck?.updated, d.localCheck?.token,
-      d.writable, reviewing, t?.auto, d.preview, d.execute,
+      d.mobileApprovalAvailable, d.mobileApproval, d.mobileApprovalSession, d.writable, reviewing, t?.auto, d.preview, d.execute,
     ]);
     if (lastLog === key) return;
     const changed = log.dataset.scope !== scope;
@@ -660,7 +668,10 @@ export function createWorkspace({
         (important && !failed ? '<p class="flow-warning" role="status">' + esc(alert.label + ' · ' + alert.text) + '</p>' : '') +
         (reviewing ? reviewBrief(t) : result) +
         (docs.length ? deliveryStrip(docs,t.rev) : '') +
-        (reviewing && localOwner() ? reviewActions(t,d) : t && !failed && (!running.length || runs.length > running.length) ?
+        (reviewing && d.remote && grantFor(t,d) ? '<div class="desk-review">' +
+          btn('mobileApprove', ic('check',14) + '评审并批准 r' + t.rev, 'desk-approve') +
+          '<small>限本版 · 剩余 <time data-reset="' + Number(d.mobileApproval.until) + '"></time></small></div>' :
+        reviewing && localOwner() ? reviewActions(t,d) : t && !failed && (!running.length || runs.length > running.length) ?
           '<div class="flow-outcome" role="status">' + action('current', ic('branch',14) + esc(reviewing && d.remote ? '等待主机评审' : stage), '查看当前节点') + '</div>' : '') +
         '</section>';
     }
@@ -782,7 +793,7 @@ export function createWorkspace({
     const currentRuns = t ? active(t).filter(r => r.rev == null || r.rev === t.rev) : [];
     const primary = currentRuns.find(executing) || currentRuns.find(waitingForResource);
     const awaitingReview = t && stepNow(t) === 'approve';
-    const priority = awaitingReview ? (d.remote || !d.writable ? '待主机评审' : '待你评审')
+    const priority = awaitingReview ? ((d.remote && !grantFor(t,d)) || !d.writable ? '待主机评审' : '待你评审')
       : pending ? titles[pending] + '需核对'
       : primary ? (waitingForResource(primary) ? '排队中' : '执行中') : '';
     const target = awaitingReview ? 'current' : pending ? 'attention:' + pending : primary ? 'run:' + primary.id : '';

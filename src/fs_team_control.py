@@ -11,7 +11,7 @@ import fs_team_intent as intent
 import fs_team_learning as learning
 import fs_team_profiles as prof
 import fs_team_skills as skills
-from fs_team_store import require
+from fs_team_store import allowed, clean, encode, fingerprint, require
 from fs_team_worker import PROVIDERS, Transport, head, tool_message
 
 SPECIAL = {
@@ -22,6 +22,8 @@ SPECIAL = {
     "actionsCheck",
     "actionsEnable",
     "learnModel",
+    "mobileApprovalGrant",
+    "mobileApprovalRevoke",
     "shareStart",
     "shareAdd",
     "shareDrop",
@@ -69,6 +71,8 @@ class Control:
         self.store = host.store
         self.github = github.Actions(self.store.root)
         self.invitations = {}
+        self.mobile_session = None
+        self.approval = None
         self.allow_run = False
         self.expires = 0
         self.engines = {}
@@ -81,8 +85,82 @@ class Control:
         with self.guard:
             if time.monotonic() >= self.expires:
                 self.invitations.clear()
+                self.approval = self.mobile_session = None
                 self.allow_run = False
             return any(secrets.compare_digest(token, "Bearer " + value) for value in self.invitations.values())
+
+    def _mobile_active(self):
+        return (self.mobile_session and self.allow_run and len(self.invitations) == 1
+                and not self.host.closed.is_set() and time.monotonic() < self.expires)
+
+    def approval_view(self, remote):
+        # Caller holds guard, then store.lock. Nonces never enter the event log.
+        if not self._mobile_active():
+            return {}
+        info = {} if remote else dict(mobileApprovalAvailable=True, mobileApprovalSession=self.mobile_session)
+        if self.approval:
+            ticket, deadline = self.approval
+            task = self.store.get(ticket["id"])
+            if (time.monotonic() >= deadline or time.time() >= ticket["until"]
+                    or task["seq"] != ticket["seq"] or task["rev"] != ticket["rev"]):
+                self.approval = None
+            else:
+                info["mobileApproval"] = dict(ticket)
+        return info
+
+    def _approval_task(self, payload):
+        task = self.store.get(clean(payload.get("id"), 30))
+        require(payload.get("confirmed") is True and all(type(payload.get(k)) is int and
+                payload[k] == task[k] for k in ("rev", "seq")) and "approve" in allowed(task)
+                and self.store.on_baseline(task["base"]), "请重新核对当前方案和 Git 版本")
+        return task
+
+    def _manage_approval(self, payload):
+        with self.guard, self.store.lock:
+            require(self._mobile_active(), "请先连接一台已获执行权限的移动设备")
+            if payload["op"] == "mobileApprovalRevoke":
+                require(self.approval and self.approval[0]["nonce"] == payload.get("nonce"),
+                        "授权已变化，请刷新")
+                self.approval = None
+                return {}
+            require(payload.get("session") == self.mobile_session, "移动连接已变化，请重新确认")
+            task = self._approval_task(payload)
+            now = time.monotonic()
+            deadline = min(self.expires, now + 300)
+            require(deadline > now, "移动连接授权已过期")
+            ticket = dict(id=task["id"], rev=task["rev"], seq=task["seq"],
+                          until=int(time.time() + deadline - now), nonce=secrets.token_urlsafe(24))
+            self.approval = (ticket, deadline)
+            self.mobile_session = secrets.token_urlsafe(24)  # no replay of the grant request
+            return dict(mobileApproval=ticket.copy())
+
+    def approve_mobile(self, payload, token):
+        # A separate command, never an expansion of the normal remote allowlist.
+        with self.guard, self.store.lock:
+            require(self.remote(token) and self._mobile_active() and self.approval,
+                    "请在主机重新授权本次方案评审")
+            ticket, deadline = self.approval
+            require(all(ticket[k] == payload.get(k) for k in ("id", "rev", "seq", "nonce")),
+                    "方案或授权已变化，请刷新")
+            request = clean(payload.get("request"), 80)
+            s = self.store
+            with s.tx():
+                t = self._approval_task(payload)
+                require(not s.db.execute("SELECT 1 FROM requests WHERE id=?", (request,)).fetchone(),
+                        "该请求已处理，请核对记录")
+                require(self._mobile_active() and time.monotonic() < deadline and time.time() < ticket["until"],
+                        "方案授权已过期，请在主机重新授权")
+                # Reuse the local approval transition with a fixed command, never forward user fields.
+                execute = self.host.transport is not None
+                s.edit(t, {"op": "approve"}, execute)
+                if execute:
+                    s.schedule(t)
+                s.log(t, "移动端一次性批准方案，未授权发布", dict(rev=t["rev"], seq=ticket["seq"]))
+                s.db.execute("INSERT INTO requests VALUES(?,?)", (request, encode(t["id"])))
+                s.db.execute("INSERT INTO request_payloads VALUES(?,?)", (request, fingerprint(payload)))
+            self.approval = None
+            self.host.wake.set()
+            return dict(id=t["id"])
 
     def release(self):
         with self.store.lock:
@@ -226,6 +304,9 @@ class Control:
         h = self.host
         if remote:
             require(remote_allowed(p, self.allow_run), "仅限本机项目负责人")
+        if op in ("mobileApprovalGrant", "mobileApprovalRevoke"):
+            require(not remote and getattr(h, "preview", "") == "project", "仅允许本机项目负责人操作")
+            return self._manage_approval(p)
         if op == "detectTools":
             require(not remote and getattr(h, "preview", "") == "project", "仅限本机项目检测工具")
             bins = Transport().bins
@@ -239,6 +320,7 @@ class Control:
             require(getattr(h, "preview", "") == "project", "仅允许托管本机项目")
             with self.guard:
                 if op == "shareStop":
+                    self.mobile_session = self.approval = None
                     self.invitations.clear()
                     self.allow_run = False
                     self.expires = 0
@@ -248,6 +330,8 @@ class Control:
                 key = p.get("grantID", uuid.uuid4().hex if op == "shareStart" else "")
                 require(isinstance(key, str) and 1 <= len(key) <= 64, "邀请标识无效")
                 if op == "shareDrop":
+                    if key in self.invitations:
+                        self.mobile_session = self.approval = None
                     self.invitations.pop(key, None)
                     if not self.invitations:
                         self.allow_run = False
@@ -261,6 +345,9 @@ class Control:
                     require(self.invitations and time.monotonic() < self.expires, "请先重新授权托管")
                     require("allowRun" not in p, "追加邀请不能修改权限")
                     require(key not in self.invitations and len(self.invitations) < 8, "请先撤销不再使用的邀请")
+                self.approval = None
+                self.mobile_session = (secrets.token_urlsafe(24) if op == "shareStart" and p.get("mobile") is True
+                                       and self.allow_run else None)
                 self.invitations[key] = secrets.token_urlsafe(32)
                 return dict(token=self.invitations[key])
         if op == "initialize":

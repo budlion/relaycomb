@@ -18,7 +18,7 @@ from fs_team_release import Releases
 from fs_team_control import Control, SPECIAL, remote_allowed
 
 from fs_sync import config_dir
-from fs_team_resources import snapshot, register_project, control as resource_control
+from fs_team_resources import snapshot, register_project, set_priority, control as resource_control
 from fs_team_store import Store, clean, encode, require
 from fs_team_worker import Transport, ToolFailure, TOOLS, git, head, tool_message
 from fs_team_scope import catalog
@@ -389,16 +389,22 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 payload = json.loads(self.rfile.read(size))
                 if draft_route:
                     return self.answer(200, host.store.private_drafts(payload, write=True))
-                if isinstance(payload, dict) and payload.get("op") == "dispatchGate":
+                if isinstance(payload, dict) and payload.get("op") in ("dispatchGate", "dispatchPriority"):
                     if remote or not isinstance(host.transport, Transport):
                         return self.answer(403, {})
-                    resource_control(payload.get("scope"), payload.get("pause"))
+                    if payload["op"] == "dispatchPriority":
+                        set_priority(payload.get("enabled"))
+                    else:
+                        resource_control(payload.get("scope"), payload.get("pause"))
                     return self.answer(200, {"ok": True})
                 if remote:
                     with host.control.guard:
                         if not host.control.remote(token):
                             return self.answer(403, {})
-                        result = host.command(payload, remote=True)
+                        if isinstance(payload, dict) and payload.get("op") == "mobileApprove":
+                            result = host.control.approve_mobile(payload, token)
+                        else:
+                            result = host.command(payload, remote=True)
                     return self.answer(200, result)
                 return self.answer(200, host.command(payload))
             if self.path.startswith("/verified/"):
@@ -434,8 +440,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return self.answer(200, summary)
             if self.path == "/state":
                 resources = snapshot() if owner and not remote and isinstance(host.transport, Transport) else None
-                with host.store.lock:
+                with host.control.guard, host.store.lock:
+                    if remote and not host.control.remote(token):
+                        return self.answer(403, {})
+                    approval = host.control.approval_view(remote) if owner else {}
                     version = host.store.version
+                    if approval:
+                        version += "-" + hashlib.sha256(encode(approval).encode()).hexdigest()[:16]
                     if resources:
                         version += "-" + hashlib.sha256(encode(resources).encode()).hexdigest()[:16]
                     if self.headers.get("If-None-Match") == version:
@@ -444,6 +455,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                         return
                     result = host.store.view(local_files=owner and not remote)
                     result["version"] = version
+                    result.update(approval)
                     if resources:
                         result["resources"] = resources
                     for run in result["runs"]:

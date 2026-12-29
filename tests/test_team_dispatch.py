@@ -72,3 +72,19 @@ class Dispatch(unittest.TestCase):
             self.assertEqual(queue.snapshot()['providers']['claude']['until'],2181)
             queue.outcome('claude', None)
             self.assertFalse(queue.snapshot()['providers']['claude']['reason'])
+
+    def test_three_bypasses_then_oldest_first(self):
+        import subprocess
+        worker = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
+        self.addCleanup(worker.wait)
+        self.addCleanup(worker.terminate)
+        queue.set_priority(True)
+        with queue.database() as db, db:
+            db.execute("INSERT INTO queue(owner,tool,label) VALUES(?, 'agy','older')", (worker.pid,))
+        for n in range(3):
+            with queue.slot('agy',self.stop):
+                self.assertEqual(queue.snapshot()['running'],1)
+        self.blocked('等待调度')
+        self.assertTrue(queue.snapshot()['priority'])
+        queue.set_priority(False)
+        self.assertFalse(queue.snapshot()['priority'])

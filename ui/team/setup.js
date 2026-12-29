@@ -1,5 +1,74 @@
+// These are workflow conventions, not model quality or login claims.
+const engines = { claude: 'Claude Code', codex: 'Codex', agy: 'Antigravity' };
+const rolePreferences = [
+  ['界面与视觉', 'agy', ['apple', 'material', 'fluent', 'design', 'ui', 'art', 'handoff']],
+  ['工程实现', 'codex', ['core', 'backend', 'frontend', 'ios', 'android', 'windows', 'macos', 'devops', 'integrate']],
+  ['分析与复核', 'claude', ['pm', 'tech', 'impact', 'qa', 'review', 'security', 'lead', 'approve', 'release']],
+];
+
+function memberAdvice(data, role, task) {
+  const skill = (task?.templates || data.templates)?.[role]?.skill || role;
+  const preset = rolePreferences.find(([, , group]) => group.includes(skill));
+  const defaults = data.defaults?.[role] || [];
+  const policy = data.resources || {};
+  const providers = policy.providers || {};
+  const eligible = Object.keys(engines).filter(id => data.available?.includes(id) && !providers[id]?.reason);
+  // Keep busy tools as a last resort. Never bypass a paused provider.
+  const idle = eligible.filter(id => !providers[id]?.busy);
+  const pool = idle.length ? idle : eligible;
+  const tool = [preset?.[1], ...defaults, ...pool].find(id => pool.includes(id));
+  if (!tool) return {reason: '没有可推荐的工具，请检查安装及暂停状态。'};
+  const basis = tool === preset?.[1] ? preset[0] + '偏好' :
+    defaults.includes(tool) ? '项目默认成员' : '可用候选';
+  const wait = policy.paused || policy.projectPaused ? ' · 派发已暂停' :
+    providers[tool]?.busy || policy.reset ? ' · 需排队' : '';
+  return {tool, reason: (data.skills?.[skill]?.name || '当前角色') + ' · ' + basis + wait};
+}
+
 // Keep authority in the existing client. The catalogue and the picker never issue a command.
 export function createSetup({ api, openBox, modal, esc, ic, getData, onChecked }) {
+  function bindMemberRecommendation(box, role, scope) {
+    const pickers = box.querySelector('.pickers');
+    const info = document.createElement('div');
+    info.className = 'info';
+    info.setAttribute('aria-live', 'polite');
+    pickers.after(info);
+    const choices = Array.from(pickers.querySelectorAll('input[name=agents]'));
+    function render(message = '') {
+      const data = getData();
+      const {tool, reason} = memberAdvice(data, role, scope());
+      const hints = !data.remote && data.writable
+        ? (data.learning || []).filter(x => x.role === role && x.status === 'approved').reverse()
+          .sort((a,b) => b.created - a.created).slice(0,5)
+        : [];
+      info.innerHTML = '<small>' + esc(reason) + '</small>' +
+        (tool ? '<button type="button" class="ctrl text" data-recommend>仅选 ' + engines[tool] + '</button>' : '') +
+        (message ? '<small>' + esc(message) + '</small>' : '') +
+        (hints.length ? '<details><summary>已采用经验 · ' + hints.length + '</summary>' +
+          list(hints.map(x => x.text)) + '</details>' : '');
+      const apply = info.querySelector('[data-recommend]');
+      if (!apply) return;
+      apply.onclick = () => {
+        const fresh = getData();
+        if (!fresh.writable || (fresh.remote && !fresh.allowRun)) {
+          info.textContent = '当前不可修改成员。';
+          return;
+        }
+        const next = memberAdvice(fresh, role, scope());
+        if (next.tool !== tool || next.reason !== reason) {
+          render('状态有变化，请重新确认。');
+          info.querySelector('button')?.focus();
+          return;
+        }
+        for (const choice of choices) choice.checked = choice.value === tool;
+        choices.find(choice => choice.value === tool)?.focus();
+        render('仅更改当前勾选，保存后生效。');
+      };
+    }
+    render();
+    return render;
+  }
+
   const action = (key, title, cls = '') =>
     `<button type="button" class="ctrl ${cls}" data-setup="${key}">${title}</button>`;
   const list = (items) => `<ul>${items.map((text) => `<li>${esc(text)}</li>`).join('')}</ul>`;
@@ -415,5 +484,5 @@ export function createSetup({ api, openBox, modal, esc, ic, getData, onChecked }
     }
     filter();
   }
-  return { openSetup, skillPicker, bindSkillPicker, openLibrary };
+  return { openSetup, skillPicker, bindSkillPicker, openLibrary, bindMemberRecommendation };
 }

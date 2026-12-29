@@ -42,6 +42,8 @@ def database():
             db.execute("""CREATE TABLE IF NOT EXISTS gates(
                 scope TEXT PRIMARY KEY, category TEXT, failures INTEGER, until REAL)""")
             db.execute("CREATE TABLE IF NOT EXISTS projects(owner INTEGER PRIMARY KEY, project TEXT)")
+            db.execute("CREATE TABLE IF NOT EXISTS priority(project TEXT PRIMARY KEY)")
+            db.execute("CREATE TABLE IF NOT EXISTS bypass(ticket INTEGER PRIMARY KEY, n INTEGER)")
         yield db
     finally:
         db.close()
@@ -67,6 +69,14 @@ def register_project(root):
 def project_key(db):
     row = db.execute("SELECT project FROM projects WHERE owner=?", (os.getpid(),)).fetchone()
     return row[0] if row else str(os.getpid())
+
+
+def set_priority(enabled):
+    if type(enabled) is not bool:
+        raise ValueError("无效的优先级")
+    with database() as db, db:
+        sql = "INSERT OR IGNORE INTO priority VALUES(?)" if enabled else "DELETE FROM priority WHERE project=?"
+        db.execute(sql, (project_key(db),))
 
 
 def control(scope, pause):
@@ -113,6 +123,13 @@ def inspect(db, now):
     recent = db.execute("SELECT count(*) FROM starts WHERE at>?", (now-WINDOW,)).fetchone()[0]
     blocked = gates(db, now)
     projects = dict(db.execute("SELECT owner, project FROM projects"))
+    preferred = {row[0] for row in db.execute("SELECT project FROM priority")}
+    skipped = dict(db.execute("SELECT ticket,n FROM bypass")) if preferred else {}
+    def rank(row):
+        if not preferred or skipped.get(row["id"], 0) >= 3:
+            return 0
+        return 1 if projects.get(row["owner"]) in preferred else 2
+    rows.sort(key=rank)
     positions = {}
     first = None
     for r in rows:
@@ -159,7 +176,8 @@ def snapshot():
             oldest = db.execute("SELECT min(at) FROM starts WHERE at>?", (now-WINDOW,)).fetchone()[0]
             if oldest is not None:
                 reset = oldest + WINDOW
-        return dict(providers=providers, paused="all" in blocked, projectPaused=project_key(db) in blocked,
+        priority = bool(db.execute("SELECT 1 FROM priority WHERE project=?", (project_key(db),)).fetchone())
+        return dict(priority=priority, providers=providers, paused="all" in blocked, projectPaused=project_key(db) in blocked,
                     reset=reset, limit=LIMIT, perTool=PER_TOOL, perMinute=PER_MINUTE, running=sum(busy.values()),
                     waiting=len(positions), recent=recent, local=local)
 
@@ -183,6 +201,10 @@ def slot(tool, stop, label="节点调用", progress=None):
                     if stop.is_set():
                         raise ValueError("已停止排队")
                     if ticket == first:
+                        for earlier, (_, reason) in positions.items():
+                            if earlier < ticket and reason == "等待调度":
+                                db.execute("INSERT INTO bypass VALUES(?,1) ON CONFLICT(ticket) DO UPDATE SET n=n+1",
+                                           (earlier,))
                         db.execute("UPDATE queue SET started=? WHERE id=?", (now, ticket))
                         db.execute("DELETE FROM starts WHERE at<=?", (now-WINDOW,))
                         db.execute("INSERT INTO starts VALUES(?)", (now,))
@@ -202,6 +224,7 @@ def slot(tool, stop, label="节点调用", progress=None):
         finally:
             with db:
                 db.execute("DELETE FROM queue WHERE id=?", (ticket,))
+                db.execute("DELETE FROM bypass WHERE ticket NOT IN (SELECT id FROM queue)")
                 for row in db.execute("SELECT id, owner, child FROM queue").fetchall():
                     if not alive(row["owner"]) and not alive(row["child"]):
                         db.execute("DELETE FROM queue WHERE id=?", (row["id"],))
