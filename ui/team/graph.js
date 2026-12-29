@@ -452,7 +452,11 @@ function buildEdgeState(edge, tones, selectedStage, impactedSet) {
 }
 
 // Persist offsets from the centered, top-aligned view across layout changes.
+// A narrow chat hides the graph. Defer positioning until layout provides
+// real dimensions, even if the first redraw precedes ResizeObserver.
+const pendingOffsets = new WeakMap();
 export function graphOffset(port) {
+  if (pendingOffsets.has(port)) return pendingOffsets.get(port);
   return {
     x: port.scrollLeft - port.querySelector('.rc6g-canvas').offsetWidth / 2,
     y: port.scrollTop - (parseFloat(port.firstElementChild.style.paddingBlock) || 0),
@@ -460,6 +464,11 @@ export function graphOffset(port) {
 }
 
 export function positionGraph(port, { x = 0, y = 0 } = {}) {
+  if (!port.clientWidth || !port.clientHeight) {
+    pendingOffsets.set(port, {x,y});
+    return;
+  }
+  pendingOffsets.delete(port);
   const space = port.firstElementChild;
   const margin = Math.round(port.clientHeight / 2);
   space.style.paddingBlock = margin + 'px';
@@ -469,7 +478,8 @@ export function positionGraph(port, { x = 0, y = 0 } = {}) {
 
 const portResize = new ResizeObserver((entries) => {
   for (const { target } of entries) {
-    if (target.clientHeight && parseFloat(target.firstElementChild.style.paddingBlock) !== Math.round(target.clientHeight / 2))
+    if (target.clientWidth && target.clientHeight && (pendingOffsets.has(target) ||
+        parseFloat(target.firstElementChild.style.paddingBlock) !== Math.round(target.clientHeight / 2)))
       positionGraph(target, graphOffset(target));
   }
 });
