@@ -146,7 +146,7 @@ def agent(tool, folder, goal, paths, stop):
         args=[binary,"--mode","accept-edits","--sandbox","--disable-slash-commands",
               "--input-format","stream-json","--output-format","stream-json","--print-timeout",f"{MODEL_TIMEOUT}s","-p",""]
         data=(json.dumps(dict(event="user",message=dict(role="user",content=prompt)))+"\n").encode()
-    code, text=invoke(args,folder,stop,MODEL_TIMEOUT,env,data)
+    code, text=invoke(args,folder,stop,MODEL_TIMEOUT,env,data,model=tool)
     if code or tool=="agy" and not re.search(r'"status"\s*:\s*"SUCCESS"',text):
         if re.search("401|unauthorized|not logged|sign in|login required",text,re.I):
             raise ValueError("工具未登录")

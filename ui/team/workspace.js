@@ -32,7 +32,6 @@ export function createWorkspace({
   btn,
   tiny,
   titles,
-  statuses,
   task,
   active,
   who,
@@ -50,6 +49,7 @@ export function createWorkspace({
   openSetup,
   openLibrary,
   localOwner,
+  executing, waitingForResource, runStatus, resourceSummary, resourceDetails,
   autoControl,
   quickAsk,
   importSuggestion,
@@ -419,7 +419,8 @@ export function createWorkspace({
     const current = t || d.discussion;
     const docs = artifacts;
     const runs = active(current).filter(r => r.rev == null || r.rev === current.rev);
-    const running = runs.filter(r => r.status === 'running');
+    const running = runs.filter(executing);
+    const waiting = runs.filter(waitingForResource);
     const heading = (s) => '<h4>' + s + '</h4>';
     const files = docs
       .map((v, i) => action('doc:' + i, ic('page', 15) + '<span>' + esc(v.title) + '</span>' + ic('next', 13)))
@@ -429,7 +430,7 @@ export function createWorkspace({
     let html =
       '<div class="deskrow"><b>执行概览</b><small>' +
       running.length +
-      ' 位运行中</small>' +
+      ' 位运行中' + (waiting.length ? ' · ' + waiting.length + ' 排队' : '') + '</small>' +
       action('overview', ic('close'), '收起执行概览') +
       '</div>';
     html +=
@@ -459,11 +460,15 @@ export function createWorkspace({
                 '<span>' +
                 esc(who(member) || titles[k]) +
                 '</span><small>' +
-                esc(titles[k] + ' · ' + (r.activity?.at(-1) || statuses[r.status])) +
+                esc(waitingForResource(r) ? r.resourceWait : titles[k] + ' · ' + (r.activity?.at(-1) || runStatus(r))) +
                 '</small>',
             );
           })
           .join('');
+    if (resourceSummary()) {
+      html += '<details data-group="resources"><summary>' + esc(resourceSummary()) +
+        '</summary>' + resourceDetails() + '</details>';
+    }
     if (files) html += docs.length > 3
       ? '<details data-group="delivery"><summary>交付物 · ' + docs.length + '</summary>' + files + '</details>'
       : heading('本轮交付') + files;
@@ -521,7 +526,7 @@ export function createWorkspace({
       d.people,
       current.seq,
       stage,
-      runs.map((r) => [r.id, r.status, r.activity]),
+      runs.map((r) => [r.id, r.status, r.resourceWait, r.activity]),
       d.discussion.seq,
       d.localCheck?.updated, d.localCheck?.token,
       d.writable, reviewing, t?.auto, d.preview, d.execute,
@@ -582,7 +587,7 @@ export function createWorkspace({
       if (m.answer) {
         answers.push(m.answer);
         body += '<div class="desk-answer"></div>';
-      } else body += '<p>' + esc(statuses[run?.status] || '暂无回复') + '</p>';
+      } else body += '<p>' + esc(runStatus(run) || '暂无回复') + '</p>';
     }
     if (t?.done.tech && !t.candidate && localOwner() && !t.draft)
       body += btn('proposal', ic('fork') + '提出变更', 'desk-change');
@@ -609,6 +614,17 @@ export function createWorkspace({
         ? '<details data-section="running" class="live-group"><summary>' + running.length +
           ' 位成员执行中 · ' + esc(running[0].activity?.at(-1) || titles[running[0].stage]) + '</summary>' + live + '</details>'
         : live;
+      const queue = waiting.map(r => {
+        const m = current.messages.find(m => m.id === r.id);
+        const role = m?.role || r.stage;
+        const title = who(m?.member || role + '.' + r.tool) || titles[role] || role;
+        return action('run:' + r.id, svg(r.tool, 15) + '<b>' + esc(title) + '</b><span>' +
+          esc(r.resourceWait) + '</span>', title + ' · ' + r.resourceWait);
+      }).join('');
+      const queueSummary = waiting.length > 1
+        ? '<details data-section="waiting" class="live-group"><summary>' + waiting.length +
+          ' 位成员排队中</summary>' + queue + '</details>'
+        : queue;
       const alert = flows.at(-1);
       const important = alert && /中断|退回|分歧|已停止|失败/.test(alert.label);
       const concerns = Object.entries(t?.opinions || {}).filter(([k,text]) => text && t.ready.includes(k))
@@ -620,7 +636,7 @@ export function createWorkspace({
         ['已返回','候选返回','答复','验收通过','决定已记录'].includes(latest.label)
         ? '<div class="flow-content">' + esc(latest.text) + '</div>' : '';
       body += '<section class="latest-flow" aria-label="本轮动态">' +
-        activityHistory(flows, current.messages, t?.id) + sampleLinks + activity + concerns +
+        activityHistory(flows, current.messages, t?.id) + sampleLinks + activity + queueSummary + concerns +
         (failed ? '<div class="flow-warning" role="status">' + failures.map(k =>
           '<p>' + action('failed:' + k, esc(titles[k] || k) + ic('next',14), '查看原因并重试 · ' + (titles[k] || k)) +
           ' ' + esc(t.problems[k]) + '</p>').join('') + '</div>' : '') +

@@ -113,3 +113,7 @@ Scope is remote Team access on iPad and Android, including foldables. Codex owns
 - M4. Before distribution, repeat on physical devices with camera, background/foreground recovery, keyboard and screen reader. Simulator builds and synthetic hinge rectangles do not count as hardware evidence.
 
 Run Go tests with the race detector in macOS/TeamSSH. Run tests/team-mobile-ssh.py with AsyncSSH installed. To include browser checks provide TEAM_MOBILE_BROWSER pointing to Chromium and Playwright on the Node module path. The fixture listens only on loopback.
+
+### Q61 shared execution queue
+
+Claude Code and Antigravity both proposed a separate coordinator with durable tickets and process recovery. Codex chose direct SQLite transactions between project hosts to avoid another service. Each model invocation releases its own ticket before requesting peer input. The queue stores process and tool metadata only. Validate cross-host fairness, cancelled waits, window limits, active children after host exit, project isolation and visibility in the existing overview. Cancelled waiters must never launch.

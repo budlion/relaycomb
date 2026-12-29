@@ -226,6 +226,9 @@ const remember = () => {
       edgeSelection,
     });
 };
+const waitingForResource = r => !!r?.resourceWait && ['reserved','running','queued'].includes(r.status);
+const runStatus = r => waitingForResource(r) ? statuses.queued : statuses[r?.status];
+const executing = r => r.status === 'running' && !waitingForResource(r);
 const pending = (r) => ['queued', 'paused', 'reserved', 'running', 'unknown', 'stopping'].includes(r.status);
 const active = (t) => data.runs.filter((r) => r.task === t.id && pending(r));
 let edgeSelection = null,
@@ -305,7 +308,7 @@ function memberStatus(t, key) {
       (r.stage === role ||
         (r.stage === 'chat' && scope.messages.some((m) => m.id === r.id && m.member === key))),
   );
-  if (live) return statuses[live.status];
+  if (live) return runStatus(live);
   if (t?.choices?.[role]?.some((x) => x.tool === tool)) return '待选用';
   const prev = data.runs.find(
     (r) => r.task === scope.id && r.stage === role && r.tool === tool && r.rev === scope.rev,
@@ -482,7 +485,7 @@ function memberRow(t, key, inline) {
     hour: '2-digit',
     minute: '2-digit',
   });
-  const status = run ? statuses[run.status] : memberStatus(t, key);
+  const status = run ? runStatus(run) : memberStatus(t, key);
   const live = status === '执行中';
   const returned = status === '已返回';
   const icon = live ? '<span class="signal"></span>' : returned ? ic('check', 14) : '';
@@ -511,13 +514,14 @@ function memberRow(t, key, inline) {
     '<div class="member-info" data-person="' + esc(key) + '"' +
     (person === key ? ' aria-current="true"' : '') + '>' +
     row +
+    (waitingForResource(run) ? '<small class="resource-reason">' + esc(run.resourceWait) + '</small>' : '') +
     (canWork() && run
       ? btn(
           'stop:' + run.id,
           ic('stop', 17),
           'icon run-stop',
-          '停止 ' + name + ' 的工作',
-          'title="停止本次工作"',
+          (waitingForResource(run) ? '取消排队 · ' : '停止 ') + name + ' 的工作',
+          waitingForResource(run) ? 'title="取消排队"' : 'title="停止本次工作"',
         )
       : '') +
     (canWork() ? tiny('chat:' + key, '请超级节点联系 ' + name, 'chat') : '') +
@@ -951,9 +955,9 @@ function state(t, k) {
   if (k === 'release' && t.done.release) return releaseLabel(t);
   if (t.done[k]) return completed[k] || '已交付';
   const list = active(t).filter((r) => r.stage === k);
-  const run = list.find((r) => r.status === 'running') || list[0];
+  const run = list.find(executing) || list.find(waitingForResource) || list[0];
   if (run)
-    return list.length > 1 && list.every((r) => r.status === 'running') ? '并行中' : statuses[run.status];
+    return list.length > 1 && list.every(executing) ? '并行中' : runStatus(run);
   if (t.problems[k]) return '需核对';
   if (t.ready.includes(k)) return human[k] || (k === 'handoff' ? '待签收' : '可领取');
   return '待前置';
@@ -966,6 +970,20 @@ function explain(t) {
   const ready = t.ready;
   if (!ready.length) return releaseLabel(t);
   return ready.map((k) => titles[k] + ' · ' + state(t, k)).join('  /  ');
+}
+function resourceSummary() {
+  const r = localOwner() && data.resources;
+  if (!r) return '';
+  return '主机调用 ' + r.running + '/' + r.limit + (r.waiting ? ' · 等待 ' + r.waiting : '');
+}
+function resourceDetails() {
+  const r = localOwner() && data.resources;
+  if (!r) return '';
+  const waiting = (r.local || []).filter(item => item.position > 0).sort((a,b) => a.position - b.position);
+  const policy = '同一工具最多 ' + r.perTool + ' 路 · 近一分钟 ' + r.recent + '/' + r.perMinute + ' 次';
+  return '<small>' + esc(policy) + '</small>' + waiting.map(item =>
+    '<p>' + esc('#' + item.position + ' ' + (tools[item.tool] || item.tool) + ' · ' + item.label) +
+    '<br><small>' + esc(item.reason) + '</small></p>').join('');
 }
 function seats() {
   return ['claude', 'agy', 'codex', 'chat', 'change']
@@ -982,7 +1000,7 @@ function seats() {
           change: '变更核对',
         }[k],
         run ? run.task + ' · ' + titles[run.stage] : data.execute ? '等待任务' : '执行未开启',
-        badge(run ? statuses[run.status] : data.execute ? '空闲' : '关闭', run ? '' : 'dim'),
+        badge(run ? runStatus(run) : data.execute ? '空闲' : '关闭', run ? '' : 'dim'),
         k === 'chat' ? 'emblem' : k === 'change' ? 'tech' : k,
       );
     })
@@ -1019,12 +1037,12 @@ function ticketState(t) {
       'wait',
     );
   if (stages.size > 1) {
-    const live = runs.some((r) => r.status === 'running');
+    const live = runs.some(executing);
     return status(stages.size + ' 个阶段' + (live ? '进行中' : '待执行'), 'flow', live ? 'live' : 'quiet');
   }
   if (runs.length) {
     const k = runs[0].stage;
-    const live = runs.some((r) => r.status === 'running');
+    const live = runs.some(executing);
     return status(titles[k] + ' · ' + state(t, k), live ? 'wave' : 'queue', live ? 'live' : 'quiet');
   }
   if (!ready.length) {
@@ -1198,7 +1216,7 @@ function railFooter(open = false) {
   const check = data.writable
     ? railTool('initialize', setupLabel, setupAttention ? 'warn' : 'inspect', setupAttention)
     : '';
-  return `<div class="railfoot"><details class="resource" ${open ? 'open' : ''}><summary>执行席位 ${count}/5</summary>${seats()}</details>
+  return `<div class="railfoot"><details class="resource" ${open ? 'open' : ''}><summary>${esc(resourceSummary() || '执行席位 ' + count + '/5')}</summary>${resourceDetails()}${seats()}</details>
  <div class="rail-tools">${check}${railTool('library', '角色库', 'memory')}</div></div>`;
 }
 
@@ -1302,12 +1320,12 @@ function runLine(r) {
   const control = r.status === 'paused' ? ctl('resume:' + r.id, '继续', '', '', !data.execute) :
     r.status === 'unknown' && r.canResume && localOwner() && data.execute
       ? ctl('resumeInterrupted:' + r.id, '核实并续跑') : '';
-  const op = r.status === 'unknown' ? ctl('reconcile:' + r.id, '核实') : ctl('stop:' + r.id, '停止');
+  const op = r.status === 'unknown' ? ctl('reconcile:' + r.id, '核实') : ctl('stop:' + r.id, waitingForResource(r) ? '取消排队' : '停止');
   return row(
-    (who(r.stage + '.' + r.tool) || titles[r.stage]) + ' · ' + statuses[r.status],
+    (who(r.stage + '.' + r.tool) || titles[r.stage]) + ' · ' + runStatus(r),
     (tools[r.tool] || '未识别工具') +
       '\n' +
-      runInfo(r) +
+      (waitingForResource(r) ? r.resourceWait : runInfo(r)) +
       (r.status === 'unknown' ? ' · ' + (r.pid ? '此前 PID ' + r.pid : '未记录进程号') : ''),
     can ? control + op : '',
   );
@@ -1349,7 +1367,7 @@ function inspect(t, k) {
             ' ' +
             m.question +
             '\n' +
-            (m.answer || statuses[data.runs.find((r) => r.id === m.id)?.status] || '等待回复'),
+            (m.answer || runStatus(data.runs.find((r) => r.id === m.id)) || '等待回复'),
         )
         .join('\n\n'),
     );
@@ -1583,7 +1601,7 @@ function history(t) {
                   who(m.member),
                 m.question +
                   '\n' +
-                  (m.answer || statuses[data.runs.find((r) => r.id === m.id)?.status] || '未回复'),
+                  (m.answer || runStatus(data.runs.find((r) => r.id === m.id)) || '未回复'),
                 m.answer && t.done.tech && !t.draft && !t.candidate && localOwner() && m.rev === t.rev
                   ? ctl('suggest:' + m.id, '提案', '', 'text')
                   : '',
@@ -1733,7 +1751,7 @@ function peerMessages(t, step) {
 }
 function exchangeBody(t, step) {
   return peerMessages(t, step).slice().reverse().map(m => {
-    const status = statuses[data.runs.find(r => r.id === m.id)?.status] || '未收到答复';
+    const status = runStatus(data.runs.find(r => r.id === m.id)) || '未收到答复';
     return documentDetail(titles[m.peer] + ' → ' + titles[m.role] + ' · 补问', m.question, true) +
       documentDetail('@' + m.speaker + ' → ' + titles[m.peer] + ' · ' + (m.answer ? '答复' : status),
         m.answer || status, true);
@@ -1788,12 +1806,12 @@ function render({ resizeOnly = false } = {}) {
     states.memberStates = Object.fromEntries(roster.map((key) => [key, memberStatus(t, key)]));
     states.flowScope = JSON.stringify([data.project, t?.id || '@team']);
     const running = new Set((t ? active(t) : [])
-      .filter((r) => r.status === 'running')
+      .filter(executing)
       .map((r) => r.stage + '.' + r.tool));
     states.nodeActions = {};
     if (t) for (const step of Object.keys(states.assignments)) {
       const live = active(t).filter(r => r.stage === step);
-      const started = live.find(r => r.status === 'running')?.started;
+      const started = live.find(executing)?.started;
       const failed = t.problems[step] && !live.length && t.ready.includes(step) && providers[step];
       const batch = t.batch?.[step];
       const retry = failed && canWork() && data.execute && !t.opinions[step] &&
@@ -1959,6 +1977,7 @@ async function refresh(force = false) {
     data &&
     (data.discussion.seq !== next.discussion.seq ||
       data.queued !== next.queued ||
+      JSON.stringify(data.runs.map(r => r.resourceWait)) !== JSON.stringify(next.runs.map(r => r.resourceWait)) ||
       JSON.stringify([data.people, data.duties, data.defaults, data.templates, data.learning]) !==
         JSON.stringify([next.people, next.duties, next.defaults, next.templates, next.learning]));
   const firstLoad = !data;
@@ -2227,12 +2246,13 @@ function dialogFor(op, k) {
       () => send(op, { step, ...(op === 'choose' ? { run: key } : { tool: key }) }),
     );
   }
+  const cancelling = op === 'stop' && waitingForResource(data.runs.find(r => r.id === k));
   if (['stop', 'reconcile', 'resume'].includes(op) && data.runs.some((r) => r.id === k && r.task === '@team'))
     return openBox(
       '更新讨论状态',
       note(
         {
-          stop: '停止这次代问？',
+          stop: cancelling ? '取消这次代问的排队？若已开始，将请求停止。' : '停止这次代问？',
           reconcile: '仅在已核实旧进程结束后继续。',
           resume: '重新提交已保存的问题？',
         }[op],
@@ -2354,7 +2374,8 @@ function dialogFor(op, k) {
     ],
     defer: ['搁置本次变更？', '保留原有工作和提案历史。'],
     integrate: ['组装候选？', '生成补丁供审查，项目文件保持原状。'],
-    stop: ['停止这次工作？', '停止确认前保留席位。'],
+    stop: cancelling ? ['取消排队？', '若已开始执行，将请求停止这次工作。'] :
+      ['停止这次工作？', '停止确认前保留席位。'],
     resumeInterrupted: ['确认旧进程已结束，续跑这位成员？', '将按原任务快照重新调用这位成员，可能再次计费。已完成的成员不会重跑。'],
     reconcile: ['已在主机核实原进程结束？', '确认后才允许释放旧席位。不能确定时请取消。'],
     auto: !data.execute && resumePending(t)
@@ -2669,7 +2690,7 @@ document.addEventListener('click', async (e) => {
     updateReviewGuard();
   }
 });
-const desk = createWorkspace({ic,svg,esc,btn,tiny,autoControl,titles,statuses,task,active,who,focus,flash,explain,stepNow,taskProgress,peopleFor,memberStatus,openSetup,openLibrary,localOwner,
+const desk = createWorkspace({ic,svg,esc,btn,tiny,autoControl,titles,task,active,who,focus,flash,explain,stepNow,taskProgress,peopleFor,memberStatus,openSetup,openLibrary,localOwner,executing,waitingForResource,runStatus,resourceSummary,resourceDetails,
  importSuggestion, loadArchive:key=>api(null,true,'/archive/'+key), getData:()=>data, getTab:()=>tab, navigate: (where)=>{tab=where;render()}, quickAsk});
 let timerForPoll,
   polling = false;

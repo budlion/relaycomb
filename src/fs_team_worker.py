@@ -12,6 +12,8 @@ import tempfile
 import time
 import uuid
 
+from fs_team_resources import slot
+
 PROVIDERS = {"claude": "Claude Code", "agy": "Antigravity", "codex": "Codex"}
 TOOLS = {
     "pm": "claude",
@@ -427,7 +429,24 @@ class Transport:
         self.timeout = timeout
         self.bins = {k: shutil.which(k) for k in PROVIDERS}
 
-    def call(self, tool, stage, context, run_id, started, stop, progress=None):
+    def call(self, tool, stage, context, run_id, started, stop, progress=None, before_start=None):
+        if not self.bins.get(tool):
+            raise ToolFailure("未找到命令行工具，请安装并重新打开项目。")
+        label = "讨论与补问" if stage == "chat" else "节点调用"
+        try:
+            with slot(tool, stop, label, progress) as register:
+                if before_start:
+                    before_start()
+                def launched(pid):
+                    register(pid)
+                    started(pid)
+                return self._invoke(tool, stage, context, run_id, launched, stop, progress)
+        except ValueError as exc:
+            if stop.is_set():
+                raise ToolFailure("已停止执行。") from exc
+            raise
+
+    def _invoke(self, tool, stage, context, run_id, started, stop, progress):
         binary = self.bins[tool]
         if not binary or not os.path.isabs(binary):
             raise ToolFailure("未找到命令行工具，请安装并重新打开项目。")
@@ -473,6 +492,8 @@ class Transport:
                     text = json.dumps(dict(event="user", message=dict(role="user", content=text))) + "\n"
                 payload.write(text.encode())
                 payload.seek(0)
+                if stop.is_set():
+                    raise ToolFailure("已停止执行。")
                 proc = launch(
                     args,
                     cwd=cwd,

@@ -18,6 +18,7 @@ from fs_team_release import Releases
 from fs_team_control import Control, SPECIAL, remote_allowed
 
 from fs_sync import config_dir
+from fs_team_resources import snapshot
 from fs_team_store import Store, clean, encode, require
 from fs_team_worker import Transport, ToolFailure, TOOLS, git, head, tool_message
 from fs_team_scope import catalog
@@ -87,6 +88,7 @@ class Host:
             store.available = {tool for tool, binary in transport.bins.items() if binary}
         self.events = {}
         self.activity = {}
+        self.waiting = {}
         self.planning = threading.Lock()
         self.closed = threading.Event()
         self.wake = threading.Event()
@@ -151,6 +153,8 @@ class Host:
             def progress(label):
                 # Ephemeral progress must not invalidate optimistic task revisions.
                 with self.store.lock:
+                    if label.startswith("资源排队"):
+                        self.waiting[key] = label
                     trail = self.activity.setdefault(key, [])
                     if not trail or trail[-1] != label:
                         self.activity[key] = (trail + [label])[-4:]
@@ -163,13 +167,24 @@ class Host:
                     t = self.store.get(run["task"])
                     ctx["peer_roles"] = [k for k in TOOLS if k != stage and k not in ("art", "impact")]
                     ctx["peer_roles"].extend(x["id"] for x in t.get("extra", []) if x["id"] != stage)
+            def before_start():
+                with self.store.lock:
+                    waited = self.waiting.pop(key, None)
+                    row = self.store.db.execute("SELECT status FROM runs WHERE id=?", (key,)).fetchone()
+                    if not row or row[0] not in ("reserved", "running") or self.closed.is_set():
+                        raise ToolFailure("任务已停止，未调用工具。")
+                    if stage != "chat" and not self.store.on_baseline(run["base"]):
+                        raise ToolFailure("排队期间 Git 基线变化，未调用工具。")
+                if waited:
+                    progress("已获得执行资源")
+
             retried = False
 
             def invoke(token, started):
                 nonlocal retried
                 def call(identifier, register):
                     return self.transport.call(run["tool"], stage, ctx, identifier, register, stop,
-                        **({"progress": progress} if isinstance(self.transport, Transport) else {}))
+                        **({"progress": progress, "before_start": before_start} if isinstance(self.transport, Transport) else {}))
                 try:
                     return call(token, started)
                 except ToolFailure as error:
@@ -186,7 +201,7 @@ class Host:
                         if not self.store.current_call(self.store.get(run["task"]), run):
                             raise ToolFailure("任务或基线变化，已取消自动重试。")
                     progress("正在自动重试 · 1/1")
-                    return call(uuid.uuid4().hex, lambda pid: self.store.continue_call(run, None, pid))
+                    return call(uuid.uuid4().hex, started)
 
             text, session = invoke(key, lambda pid: self.store.started(key, pid))
             if ctx.get("peer_roles") and isinstance(text, str) and len(text) <= 1200:
@@ -217,6 +232,7 @@ class Host:
         finally:
             with self.store.lock:
                 self.activity.pop(key, None)
+                self.waiting.pop(key, None)
             self.wake.set()
 
     def loop(self):
@@ -394,15 +410,29 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     return self.answer(403, {})
                 return self.answer(200, host.store.call_plan(bool(host.transport)))
             if self.path == "/summary":
-                return self.answer(200, host.store.summary())
-            if self.path == "/state":
                 with host.store.lock:
-                    if self.headers.get("If-None-Match") == host.store.version:
+                    summary = host.store.summary()
+                    waiting = min(len(host.waiting), summary["running"])
+                    summary["queued"] += waiting
+                    summary["running"] -= waiting
+                return self.answer(200, summary)
+            if self.path == "/state":
+                resources = snapshot() if owner and not remote and isinstance(host.transport, Transport) else None
+                with host.store.lock:
+                    version = host.store.version
+                    if resources:
+                        version += "-" + hashlib.sha256(encode(resources).encode()).hexdigest()[:16]
+                    if self.headers.get("If-None-Match") == version:
                         self.send_response(304)
                         self.end_headers()
                         return
                     result = host.store.view(local_files=owner and not remote)
+                    result["version"] = version
+                    if resources:
+                        result["resources"] = resources
                     for run in result["runs"]:
+                        if run["id"] in host.waiting:
+                            run["resourceWait"] = host.waiting[run["id"]]
                         if run["status"] == "running" and run["id"] in host.activity:
                             run["activity"] = host.activity[run["id"]]
                     if hasattr(host, "preview"):
@@ -423,7 +453,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     allow_run = owner and (not remote or host.control.allow_run)
                     result.update(writable=owner, remote=remote, allowRun=allow_run,
                                   execute=bool(host.transport and allow_run),
-                                  queued=host.store.db.execute("SELECT COUNT(*) FROM runs WHERE status='queued'").fetchone()[0])
+                                  queued=len(host.waiting) + host.store.db.execute("SELECT COUNT(*) FROM runs WHERE status='queued'").fetchone()[0])
                 return self.answer(200, result)
             return self.answer(404, {})
         except (ValueError, TypeError, KeyError, RecursionError) as exc:
@@ -482,7 +512,7 @@ def main(args):
     parser.add_argument(
         "--execute",
         action="store_true",
-        help="Allow unlimited calls to Claude Code, Codex and Antigravity, plus separately confirmed local checks with selected briefs and files. Charges may apply.",
+        help="Allow resource-queued calls to Claude Code, Codex and Antigravity, plus separately confirmed local checks with selected briefs and files. Charges may apply.",
     )
     parser.add_argument("--port", type=int, default=0)
     parser.add_argument(

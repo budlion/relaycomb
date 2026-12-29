@@ -40,7 +40,7 @@
 - 首页优先显示已打开的项目、队列和等待状态。项目多时可按名称搜索。返回首页再切换项目会保留原项目的进程和草稿。
 - 退出 Mac 工作台会记住仍打开的本机 Git 项目、上次选择的需求、页签和成员。下次启动只恢复原目录中的项目。关闭单个项目可将它移出恢复列表。恢复记录位于应用支持目录的 `workspace-v1.json`，只存目录、文件系统标识、视图标识和远程连接的随机标识。本机项目文字草稿另存到项目 SQLite，其他可访问该数据库的本机用户也可能读取。勿输入密钥。重新打开后不会自动发送。旧修订标签会标记版本，附件需重新选择。主机重启后不自动恢复托管或调用授权。
 - 选中成员只定位该行。点姓名旁的箭头或按回车展开图标，铅笔改名，清单编辑职责。悬停可查工具和按钮说明。按 Esc 收起。执行中的停止和对话按钮仍在主行。
-- 继续执行时，在对话输入框上方点绿色播放键（经典布局在顶部），核对本项目的待领取需求和工具并确认。运行时可点顶部红色停止键，确认后关闭本项目的调用。开启后不限次数，随时可暂停自动领取或停止当前任务。创建本机需求默认自动领取。调用关闭时先登记，确认开启后自动继续。明确暂停的任务、讨论、人工批准和失败项不会被自动重新派发。如果出现「核实」，先确认旧进程确实已结束。失败任务需明确重试。
+- 继续执行时，在对话输入框上方点绿色播放键（经典布局在顶部），核对本项目的待领取需求和工具并确认。运行时可点顶部红色停止键，确认后关闭本项目的调用。开启后按资源排队，随时可暂停自动领取或停止当前任务。创建本机需求默认自动领取。调用关闭时先登记，确认开启后自动继续。明确暂停的任务、讨论、人工批准和失败项不会被自动重新派发。如果出现「核实」，先确认旧进程确实已结束。失败任务需明确重试。
 - 展开「交付记录」可阅读 Markdown 或切到原文。标题、列表、表格和代码块在本机排版，批准窗口和交付记录共用排版。支持内嵌 PNG、JPEG、GIF、WebP 和静态 SVG 代码块，外部链接和文件路径不自动加载，HTML 按普通文本处理。产品、设计、技术方案和设计修订每次支持最多 64 KiB 的 UTF-8 文本。解析使用随包附带的 [Marked 18.4.4](../ui/team/Marked-LICENSE.txt)。
 - 协作图逐人显示成员。点成员查看状态与职责。超级节点到各角色的细虚线表示可以直接沟通，点名时高亮相关路径。执行顺序仍由交付依赖决定。
 - 在常驻对话框按回车发送，Shift + 回车换行。中文输入法选词或 @ 候选展开时，回车只确认候选。创建需求与配置修改会先显示预览，确认后才生效。
@@ -110,7 +110,7 @@
 1. 在项目所在的 Mac mini 打开项目。需要执行时请先开启调用，再从工具栏选择「远程托管」。另一台 Mac 在项目总览选择「连接远程开发」。两端选择同一方式，用安全渠道传递邀请。两端本地需能使用同一端口。
 2. 选择 **SSH** 时，双方各用已有 SSH 别名连接同一可信中转机，预先验证主机指纹并配置非交互登录。只允许回环转发，服务端需限制 GatewayPorts 为 no，并允许双向 TCP 转发。
 3. 选择 **TLS 中继** 时，准备可信服务器与两端都信任的证书。使用源码中的独立服务，示例命令为 `python3 -ISB src/fs_team_tunnel.py serve --listen 0.0.0.0:8443 --cert fullchain.pem --key privkey.pem`。两端填写相同的主机名和端口。使用独立 TCP 端口，不复用监控 Web 入口。
-4. 两种中转都需要信任服务器及管理员。连接在中转机解密，管理员可能读取材料和邀请令牌。受邀端默认可以查看本项目内容、登记不含已有文件的需求。执行需主机托管时另行授权，之后才可发起调用、调整当前需求成员和模板。远程调用同样不限次数，可能产生费用。邀请最长有效 8 小时，修改默认流程仍需在主机进行。仅托管可分享项目，勿在聊天或问题单粘贴邀请。文件选择、审核和发布决策由主机完成。
+4. 两种中转都需要信任服务器及管理员。连接在中转机解密，管理员可能读取材料和邀请令牌。受邀端默认可以查看本项目内容、登记不含已有文件的需求。执行需主机托管时另行授权，之后才可发起调用、调整当前需求成员和模板。远程调用共用主机队列，可能产生费用。邀请最长有效 8 小时，修改默认流程仍需在主机进行。仅托管可分享项目，勿在聊天或问题单粘贴邀请。文件选择、审核和发布决策由主机完成。
 5. 切换页面和控制端离开不结束主机任务。完成后在主机可单独撤销邀请或停止全部托管。可再发邀请，最多同时保留 8 份，权限和到期时间沿用本次托管。网络中断后自动尝试重连 6 次，依次等待 1、2、4、8、16、30 秒。控制端连接时可选择把邀请保存到本机钥匙串，主机仍在托管且授权有效时，控制端重启可自动重连。主动断开、撤销、失效或重试耗尽后需新邀请。
 
 ## 先试工作法
@@ -125,9 +125,15 @@
 2. 点「新建需求」，输入目标，可选填验收条件。默认按目录和语言分配新文件，不读取已有源码正文。要改旧文件时，在「选择已有文件」中点选。
 3. 在图上点角色查看进度，点连线查看交接材料。窄窗口可平移查看其余部分。点顶部「记忆」核对消息、启动记录和决定。默认关闭工具，能登记、检查和试跑。关闭浏览器不会停机，按终端的 Control-C 退出。
 
+## 6.1 资源排队
+
+同一用户、同一配置目录下的所有工作台项目共享 3 个并发席位。Claude Code、Codex、Antigravity 各占最多 1 个，任意连续 60 秒合计最多放行 12 次。按最早可运行的请求调度。忙碌工具的队首不阻挡其他空闲工具。到达限制后自动等候，没有累计次数上限。服务商自己的用量与限速另计。
+
+项目内先等待依赖和角色席位，再进入共享资源队列。节点、讨论、补问、经验提取、角色生成与本地开发验证中的模型调用均需排队。补问时先释放原调用资源，收到答复后重新等待。单纯测试、构建、发布和工作台外自行启动的 CLI 不计入。排队位置代表已进入共享队列的顺序，实际运行取决于工具是否空闲。可在执行概览查看资源，在节点取消等待。结束任务不会退还已放行的频次。排队不计入模型运行时限。
+
 ## 明确开启执行
 
-先在本机配置并登录 `claude`、`codex` 或 `agy`。仅在允许将指定项目材料交给所选工具时执行。开启后，工作台不限制调用次数。工具服务商仍可能按实际用量收费或限流。旧脚本中的 `--max-calls` 参数已停用，带此参数的命令会报错退出。如果接受不限次调用，请只保留 `--execute`。
+先在本机配置并登录 `claude`、`codex` 或 `agy`。仅在允许将指定项目材料交给所选工具时执行。开启后，工作台按资源调度。工具服务商仍可能按实际用量收费或限流。旧脚本中的 `--max-calls` 参数已停用，带此参数的命令会报错退出。如果接受按队列执行，请只保留 `--execute`。
 
 ```sh
 ./relaycomb team --project /absolute/path/to/project --execute
@@ -166,6 +172,8 @@ Home prioritizes projects needing attention. Open pending work directly and use 
 Check every affected task, role and tool before toggling project calls. Changes require renewed confirmation. Local project text drafts are saved before switching. Re-select attachments explicitly. A recorded release decision does not distribute a build.
 
 ### Team 6.1 development build
+
+Workspaces sharing the same local user configuration admit at most three simultaneous model processes, one per provider, and twelve starts per rolling minute. The oldest eligible request runs first. Blocked providers do not stall others. Check the overview for resource usage and cancel a waiting node from its details. The policy includes role calls, discussions and model-backed development checks, not external CLI sessions, builds or provider-internal API requests.
 
 Build the Mac app with Go 1.26+ on PATH in addition to the usual Mac tools. The build compiles and signs the bundled SSH helper. See the [iPad](../iPad/README.md) and [Android](../android/README.md) guides for the mobile clients. Existing monitor connections remain separate.
 
@@ -211,13 +219,13 @@ Edit a member’s responsibilities on the host, or use `把 @IvyQA 的职责设�
 
 The project check inspects local prerequisites first. GitHub Actions changes require a separate host confirmation for the displayed repository. Use the coordinator with typed Chinese or macOS Dictation. Review changes before confirming. Browse role templates and review suggested practices on the host. Only the latest five accepted practices for that role and project inform future requests.
 
-To share a project, enable calls first if needed, then use the Mac hosting menu. On a second Mac, connect from project home. Both ends need the same free local port and a trusted SSH jump host with loopback-only forwarding or the standalone TLS service described above. The relay terminates connections and may read project data and authorization headers. Share invitations privately. Invitations allow viewing and registration by default and expire after eight hours. Enabling remote execution also allows changes to current task assignments and permits unlimited model calls through the host, which may incur charges. Stop hosting to revoke access. The regular viewer and reporting service remain separate.
+To share a project, enable calls first if needed, then use the Mac hosting menu. On a second Mac, connect from project home. Both ends need the same free local port and a trusted SSH jump host with loopback-only forwarding or the standalone TLS service described above. The relay terminates connections and may read project data and authorization headers. Share invitations privately. Invitations allow viewing and registration by default and expire after eight hours. Enabling remote execution also allows changes to current task assignments and permits queued model calls through the host, which may incur charges. Stop hosting to revoke access. The regular viewer and reporting service remain separate.
 
 The [standalone Mac release](https://github.com/budlion/relaycomb/releases/tag/team-v6.0.0) runs on Apple silicon with macOS 14+, Git and Python 3 (3.10+ recommended). Drag **RelayComb Team** to Applications alongside RelayComb 5.9.0. It has no automatic update feed. Choose the offline sample for two simulated requests. It resets on close or exit. Use ⌘O for trusted Git roots, ⌘K for the queue, ⌘0 for Home and ⌘2 / ⌘1 for monitoring and returning. Each project has an independent host, execution switch and document. Navigation preserves work and drafts. Closing a project stops its host. Calls are off until you explicitly opt in with **开启调用**. This restarts the session. The app shares local project records with the source workbench. Quit to stop the host. Removing the app leaves those records intact.
 
 To run from source, use macOS or Linux, Python 3.10+, Git and a modern browser. From a checkout run `./relaycomb team --project .` or pass another trusted Git root with an initial commit. On macOS, open [Team.command](../Team.command) and press Return to keep calls disabled, or type y to enable them. The interface is in Chinese. Use **编排** to try “design and QA review in parallel” or “QA then design review”. Confirming a policy affects new requests only. **新建需求** takes one goal and optional acceptance items. The default allocates new files from tree metadata. Use the picker to opt in to existing files. Untracked files cannot be overwritten. The selected committed UTF-8 files must fit within 48,000 bytes in total, with 1–10 files per lane. New paths are supported.
 
-With one or more supported CLIs configured and signed in, `./relaycomb team --project . --execute` enables unlimited calls for this session. Provider charges and rate limits may apply. Old scripts using `--max-calls` fail before launch. Remove that flag and its value only if you accept unlimited calls. Pause automatic work per request as needed. The coordinator presents the product brief and design for approval, then schedules the interface contract. Claude Code works on core changes while Antigravity acknowledges the exact handoff before UI implementation. Two additional queues allow discussion and impact checks during development. Up to five worker calls can run concurrently per host. An optional role draft uses a separate model call. Roles retain their inbox while idle. Each actual call starts a fresh process.
+With one or more supported CLIs configured and signed in, `./relaycomb team --project . --execute` enables queued calls for this session. Provider charges and rate limits may apply. Old scripts using `--max-calls` fail before launch. Remove that flag and its value only if you accept queued calls. Pause automatic work per request as needed. The coordinator presents the product brief and design for approval, then schedules the interface contract. Claude Code works on core changes while Antigravity acknowledges the exact handoff before UI implementation. Two additional queues allow discussion and impact checks during development. Worker requests share three execution slots across projects, with one active call per provider and up to twelve starts per rolling minute. An optional role draft uses a separate model call. Roles retain their inbox while idle. Each actual call starts a fresh process.
 
 Use **记忆** to inspect messages and decisions. Private follow-ups include the last six replies for the same request, revision and role. Meetings share earlier replies within the meeting. A change proposal blocks integration while existing work continues. Keep a compatible core only with explicit approval. The UI must acknowledge the new revision. **组装候选补丁** checks the combined patch against the original selected blobs in a temporary directory. Inspect and test it separately. QA and design signoffs require distinct reviewer labels and evidence tied to this candidate. The host records attestations without authenticating reviewer identities. Rework forwards a separate correction request to the selected lane and invalidates old approvals. A release decision records intent only.
 

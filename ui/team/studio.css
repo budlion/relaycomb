@@ -528,3 +528,10 @@ details[data-member-key]:not([open]) > .member-tools {
     gap: 5px;
   }
 }
+
+.member-info .resource-reason {
+  display: block;
+  padding: 0 0 7px 25px;
+  color: var(--dim);
+  overflow-wrap: anywhere;
+}

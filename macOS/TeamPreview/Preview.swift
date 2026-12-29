@@ -1587,7 +1587,7 @@ private struct CallCard: View {
                     } else {
                         Label(tools.joined(separator: "、") + " 可接收需求、交接材料、选定文件和代码差异。", systemImage: "checkmark.shield")
                     }
-                    Label("自动领取未暂停的任务。节点可向其他成员补问，超时或服务中断可自动重试一次。调用次数不限，可能产生费用。", systemImage: "creditcard")
+                    Label("所有项目共享 3 个并发席位，每种工具同时 1 个，每分钟最多启动 12 次。忙时自动排队，调用可能产生费用。", systemImage: "creditcard")
                 }
                 if draftWarning {
                     Text("草稿尚未保存，当前窗口已保留。请检查连接或关闭弹窗后再试。").foregroundStyle(.orange)
@@ -1708,7 +1708,7 @@ private struct RelaySheet: View {
                     .onChange(of: allowRun) { consent = false }
                 if allowRun {
                     Text(project.callsEnabled
-                         ? "允许不限次调用主机上的模型，可能产生费用。"
+                         ? "模型调用按主机资源排队，可能产生费用。"
                          : "主机调用已关闭，仅可调整当前需求成员。建议先开启调用，再托管以避免重启断线。")
                         .foregroundStyle(.orange)
                 }
@@ -2359,7 +2359,7 @@ private struct MobilePairingSheet: View {
             Text("让同一局域网中的 iPad 或 Android 设备通过 SSH 访问这个项目。扫码后仍需在这台 Mac 上批准。")
             Toggle("允许执行任务和调整当前需求成员", isOn: $allowRun)
             Text(allowRun ? (session.callsEnabled
-                            ? "允许设备通过这台 Mac 不限次调用模型，可能产生费用。"
+                            ? "设备调用将按这台 Mac 的资源排队，可能产生费用。"
                             : "模型调用已关闭，仅可调整成员。切换调用状态将断开连接。")
                  : "设备可以查看和登记需求。批准方案和发布仍需在 Mac 上完成。")
                 .foregroundStyle(allowRun ? Color.orange : .secondary)
