@@ -1022,6 +1022,8 @@ function messages(host, st, names) {
   const queue = sameScope ? previous.queue : [];
   const current = { scope: st.flowScope, seen, queue };
   const resume = sameScope && previous.open;
+  // Capture only the flag. Retaining previous in activity() chains every detached canvas.
+  const resumeBar = sameScope && !!previous.bar?.open;
   previous?.dispose?.();
   inboxes.set(host, current);
   for (const item of Array.isArray(st.flows) ? st.flows : []) {
@@ -1080,7 +1082,7 @@ function messages(host, st, names) {
       list.appendChild(row);
     }
     if (!items.length) list.appendChild(el(doc,'li','',latest));
-    bar.open = sameScope && !!previous.bar?.open;
+    bar.open = resumeBar;
     current.bar = bar;
     bar.append(toggle,list);
     container.appendChild(bar);

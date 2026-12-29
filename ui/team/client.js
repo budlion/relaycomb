@@ -1,3 +1,4 @@
+import {approvalHint} from './review-insights.js';
 import { releasePanel, releaseAction, releaseLabel } from './release.js';
 import { draftMap, loadDrafts, flushDrafts, hasJournal } from './drafts.js';
 import { createWorkspace } from './workspace.js';
@@ -376,7 +377,11 @@ function openLibrary() {
   );
 }
 const openPlugins = workflowPlugins({ api, refresh, openBox, modal, esc, ic, flash, getData: () => data });
+// CSS follows both settings. Use the same policy for imperative animation.
+const reduced = () => document.documentElement.classList.contains('quiet') ||
+  matchMedia('(prefers-reduced-motion: reduce)').matches;
 const { openCommand, syncCommand, importSuggestion } = createCommand({
+  reduced,
   openPlugins,
   openTemplate,
   ...extras,
@@ -406,6 +411,8 @@ const { openCommand, syncCommand, importSuggestion } = createCommand({
   },
 });
 const quickAsk = createAsk({
+  onOpen: () => desk.closeOverview(),
+  reduced,
   root: $('#team-ask'),
   modal, ic, esc, openBox, localOwner, importSuggestion,
   context: () => {
@@ -1450,9 +1457,74 @@ function inspect(t, k) {
   }
   return nodeSettings(t, k, context) + body;
 }
+function flowLogLink(t) {
+  return localOwner() && t.flows?.length ? ctl('flowLog:' + t.id, '完整协作历史', 'memory', 'text') : '';
+}
+
+// Keep the full journal out of the polling render and out of remote sessions.
+// A modal owns just the displayed page. Old responses never target a new view.
+function showFlowLog(key) {
+  const item = key === data.discussion.id ? data.discussion : task();
+  if (!localOwner() || item?.id !== key) return;
+  openBox('协作历史 · ' + (item.title || '项目讨论'),
+    '<div class="wrap"><select aria-label="修订版本"></select><small role="status"></small></div>' +
+    '<div data-journal></div><div class="wrap" data-pages></div>');
+  const journal = modal.querySelector('[data-journal]');
+  const pages = modal.querySelector('[data-pages]');
+  const status = modal.querySelector('[role=status]');
+  const select = modal.querySelector('select');
+  select.add(new Option('所有版本', '0'));
+  for (let r = item.rev; r >= 1; r--) select.add(new Option('r' + r, String(r)));
+  if (item === data.discussion) select.hidden = true;
+  let serial = 0;
+  function button(label, callback) {
+    const el = document.createElement('button');
+    el.type = 'button';
+    el.className = 'ctrl';
+    el.textContent = label;
+    el.onclick = callback;
+    pages.append(el);
+  }
+  async function load(cursors) {
+    const request = ++serial;
+    const rev = Number(select.value);
+    const valid = () => request === serial && modal.open && journal.isConnected && localOwner();
+    status.textContent = '正在读取…';
+    journal.replaceChildren();
+    pages.replaceChildren();
+    try {
+      const page = await api(null, true, '/flow-log/' + key + '/' + rev + '/' + cursors.at(-1));
+      if (!valid() || page.task !== key || page.rev !== rev) return;
+      status.textContent = page.items.length ? '第 ' + cursors.length + ' 页 · 本页 ' + page.items.length + ' 条' : '该版本暂无协作记录';
+      for (const f of page.items) {
+        const entry = document.createElement('details');
+        const summary = document.createElement('summary');
+        summary.textContent = [when(f.at), 'r' + f.rev, (titles[f.from] || f.from) + ' → ' + (titles[f.to] || f.to),
+          f.label, who(f.member) || f.member, f.legacy ? '旧版快照，可能不完整' : ''].filter(Boolean).join(' · ');
+        entry.className = 'handoff-entry';
+        const body = document.createElement('div');
+        body.className = 'details flow-content';
+        entry.append(summary, body);
+        bindDelivery(entry, f.text);
+        journal.append(entry);
+      }
+      if (cursors.length > 1) button('上一页', () => load(cursors.slice(0,-1)));
+      if (page.before) button('下一页', () => load([...cursors,page.before]));
+      button('回到最新', () => load([0]));
+      modal.querySelector('.sheet-body').scrollTop = 0;
+      if (document.activeElement === document.body) (journal.querySelector('summary') || pages.firstChild).focus();
+    } catch {
+      if (!valid()) return;
+      status.textContent = '历史读取失败，请检查主机连接。';
+      button('重试', () => load(cursors));
+    }
+  }
+  select.onchange = () => load([0]);
+  load([0]);
+}
 function history(t) {
   const project = () =>
-    heading('项目讨论') +
+    heading('项目讨论') + flowLogLink(data.discussion) +
     group(
       ...data.discussion.messages
         .slice()
@@ -1463,7 +1535,7 @@ function history(t) {
   if (!t) return project();
   return (
     heading('项目记忆', t.id + ' · r' + t.rev + ' · ' + t.base.slice(0, 10)) +
-    '<h3>关键决定</h3><ol class="journal">' +
+    flowLogLink(t) + '<h3>关键决定</h3><ol class="journal">' +
     t.events.filter(e => e.hasDocuments || e.note || /批准|复核|退回|搁置|决定|发布|工作流|选用/.test(e.text))
       .map(
         (e) =>
@@ -1741,7 +1813,7 @@ function render({ resizeOnly = false } = {}) {
         port.scrollTo({
           top: port.scrollTop + a.top + a.height / 2 - b.top - b.height / 2,
           left: port.scrollLeft + a.left + a.width / 2 - b.left - b.width / 2,
-          behavior: first || matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth',
+          behavior: first || reduced() ? 'instant' : 'smooth',
         });
     }
     lastStep = k;
@@ -1854,7 +1926,7 @@ async function api(payload, force = false, path = '/state') {
 }
 async function refresh(force = false) {
   const stamp = ++changed;
-  const next = await api(null, force);
+  const next = await api(null, force || pendingReviews.size > 0);
   if (stamp !== changed || !next) return;
   const old = taskSafe();
   const before = old?.seq;
@@ -1892,6 +1964,13 @@ async function refresh(force = false) {
   }
   if (restored) restoreView(restored);
   id = task()?.id || data.tasks[0]?.id;
+  for (const [key, pending] of pendingReviews) {
+    // Only a read begun after the POST finished can resolve an uncertain receipt.
+    if (stamp <= pending.after) continue;
+    const current = data.tasks.find(t => t.id === key);
+    if (!pending.accepted || !sameReview(current, pending)) pendingReviews.delete(key);
+  }
+  updateReviewGuard();
   const focused = document.activeElement;
   const panel = focused?.closest('#rail,#bar,#lens,#dock,#document,#maptop,header');
   const key = focused?.dataset.act;
@@ -1953,7 +2032,47 @@ modal.addEventListener('close', () => {
   else if (document.activeElement === document.body) $('#dock textarea')?.focus({preventScroll:true});
   returnFocus = null;
 });
+// Review the exact document snapshot the user opened. The service independently
+// enforces id + revision + sequence and deduplicates requests.
+const pendingReviews = new Map();
+let openReview;
+function sameReview(t, snapshot) {
+  return t?.id === snapshot.id && t.rev === snapshot.rev && t.seq === snapshot.seq;
+}
+function reviewable(t) {
+  return localOwner() && t?.ready.includes('approve') && !t.done.approve;
+}
+function updateReviewGuard() {
+  if (!modal.open || !openReview) return;
+  const current = task();
+  const pending = pendingReviews.get(openReview.id);
+
+  const confirm = modal.querySelector('footer [data-act=confirm], footer [data-act=reviewLatest]');
+  if (!confirm) return;
+  if (!pending && sameReview(current, openReview) && reviewable(current)) {
+    if (confirm.dataset.waiting) {
+      delete confirm.dataset.waiting;
+      confirm.disabled = false;
+      modal.querySelector('#fail').textContent = '尚未批准，请核对后重试。';
+    }
+    return;
+  }
+  if (pending) confirm.dataset.waiting = 'true';
+  const sameTask = current?.id === openReview.id;
+  const revisit = !pending && sameTask && reviewable(current);
+  const message = pending ? '正在核对审批结果，请勿重复提交。'
+    : !sameTask ? '当前需求已切换，请返回原需求核对。'
+    : current.rev !== openReview.rev ? '已有 r' + current.rev + '，当前版本仅供查阅。'
+    : current.done.approve ? '本版方案已批准，无需重复提交。'
+    : '需求状态已更新，请重新核对。';
+  const alert = modal.querySelector('#fail');
+  if (alert.textContent !== message) alert.textContent = message;
+  confirm.disabled = !revisit;
+  confirm.dataset.act = revisit ? 'reviewLatest' : 'confirm';
+  confirm.textContent = revisit ? '查看 r' + current.rev : '确认';
+}
 function openBox(title, body, yes, fn) {
+  openReview = null;
   if (!modal.open) returnFocus = document.activeElement;
   modal.innerHTML = `<div class="split">${svg('logo', 28)}${tiny('close', '关闭', 'close')}</div><h2 id="modalTitle">${esc(title)}</h2><div class="sheet-body">${body}</div><div id="fail" role="alert"></div>${yes ? '<footer>' + ctl('close', '取消') + main('confirm', yes) + '</footer>' : ''}`;
   // Recover text only. Re-select files, tools and authority separately.
@@ -1992,6 +2111,10 @@ modal.addEventListener('cancel', saveDraft);
 function dialogFor(op, k) {
   const t = task(),
     flow = data.policy.version;
+  if (op === 'approve') {
+    if (pendingReviews.has(t?.id)) return flash('正在核对审批结果，请勿重复提交。');
+    if (!reviewable(t)) return flash('当前方案已更新，请重新核对。');
+  }
   const snapshot = t ? { ...identity(t), candidate: t.candidate } : {};
   const send = (op, extra = {}) => submit({ op, ...snapshot, ...extra });
   const value = (name) => modal.querySelector('[name="' + name + '"]').value.trim();
@@ -2189,7 +2312,7 @@ function dialogFor(op, k) {
     ],
     approve: [
       '批准 r' + t.rev + '？',
-      '确认需求与交互稿。' + (t.auto ? '批准后将自动推进技术交接和开发。' : '仍需手动领取后续工作。'),
+      '确认需求与交互稿。' + approvalHint(t,data) + '。',
     ],
     defer: ['搁置本次变更？', '保留原有工作和提案历史。'],
     integrate: ['组装候选？', '生成补丁供审查，项目文件保持原状。'],
@@ -2230,6 +2353,7 @@ function dialogFor(op, k) {
             : { run: k, confirmed: op === 'reconcile' || op === 'resumeInterrupted' },
       ),
   );
+  if (op === 'approve') openReview = snapshot;
 }
 function exportHandoff(t) {
   const a = document.createElement('a');
@@ -2242,13 +2366,29 @@ function exportHandoff(t) {
 }
 let retryable;
 async function submit(body, { inline = false } = {}) {
+  if (body.op === 'approve' &&
+      (pendingReviews.has(body.id) || !sameReview(task(), body) || !reviewable(task())))
+    throw Error('审批状态已变化，请核对最新方案。');
   const key = JSON.stringify(body);
   const request = retryable?.key === key ? retryable.request : crypto.randomUUID();
   let result;
   try {
     result = await api({ ...body, request });
+    if (body.op === 'approve')
+      pendingReviews.set(body.id, { ...body, after: changed, accepted: true });
     retryable = null;
   } catch (error) {
+    if (body.op === 'approve') {
+      retryable = {key, request};
+      pendingReviews.set(body.id, { ...body, after: changed, accepted: false });
+      updateReviewGuard();
+      try {
+        await refresh(true);
+      } catch {
+        throw Error('连接中断，恢复后将自动核对审批结果。');
+      }
+      throw Error('审批未确认，请核对后重试。' + error.message);
+    }
     if (error instanceof TypeError) retryable = { key, request };
     throw error;
   }
@@ -2312,7 +2452,18 @@ document.addEventListener('click', async (e) => {
       modal.close();
       return;
     }
+    if (op === 'reviewLatest') {
+      if (openReview?.id === task()?.id) {
+        dialogFor('approve');
+        const title = modal.querySelector('#modalTitle');
+        title.tabIndex = -1;
+        title.focus({preventScroll:true});
+      }
+      return;
+    }
     if (op === 'confirm') {
+      // A double-click on “查看新版” must not accept the newly opened revision.
+      if (openReview && e.detail > 1) return;
       busy = true;
       b.disabled = true;
       await action();
@@ -2390,7 +2541,7 @@ document.addEventListener('click', async (e) => {
     if (op === 'tasks')
       return openBox('项目需求', '<div class="listing">' + tickets(true) + '</div>' + railFooter());
     if (op === 'switch') return switchTask(k);
-    if (op === 'ask-panel') {desk.dismiss();return quickAsk.toggle();}
+    if (op === 'ask-panel') return quickAsk.toggle();
     if(op === 'preferences') return desk.preferences();
     if (op === 'theme') {
       desk.theme();
@@ -2437,6 +2588,7 @@ document.addEventListener('click', async (e) => {
       else trial = null;
       return;
     }
+    if (op === 'flowLog') return showFlowLog(k);
     if (op === 'oldDocs') {
       const record = await api(null, true, '/archive/' + k);
       if (record.task !== task()?.id || !task().events.some(e => e.seq === Number(k))) return;
@@ -2470,6 +2622,7 @@ document.addEventListener('click', async (e) => {
   } finally {
     busy = false;
     b.disabled = false;
+    updateReviewGuard();
   }
 });
 const desk = createWorkspace({ic,svg,esc,btn,tiny,autoControl,titles,statuses,task,active,who,focus,flash,explain,stepNow,taskProgress,peopleFor,memberStatus,openSetup,openLibrary,localOwner,

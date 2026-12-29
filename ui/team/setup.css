@@ -4,7 +4,7 @@
 .role-library {
   min-width: 0;
   overflow-wrap: anywhere;
-  font-size: 13px;
+  font-size: var(--type-control);
 }
 .project-setup,
 .setup-local,
@@ -75,7 +75,7 @@
 .setup-check > svg,
 .setup-check > span {
   color: var(--amber);
-  font-size: 12px;
+  font-size: var(--type-meta);
   font-weight: 550;
 }
 .setup-check[data-state='ready'] :is(svg, span) {
@@ -148,7 +148,7 @@
   font-weight: 500;
   min-width: 0;
   text-overflow: ellipsis;
-  font-size: 13px;
+  font-size: var(--type-control);
 }
 .skill-preview {
   margin-top: 10px;
@@ -156,7 +156,7 @@
 }
 .skill-info h4 {
   color: var(--teal);
-  font-size: 12px;
+  font-size: var(--type-meta);
   letter-spacing: 0;
 }
 .skill-info p {
@@ -174,7 +174,7 @@
   padding: 3px 8px;
   border-radius: 10px;
   background: var(--low);
-  font-size: 12px;
+  font-size: var(--type-meta);
   color: var(--cool);
 }
 .skill-info small {
@@ -191,7 +191,7 @@
 }
 .skill-info summary {
   color: var(--dim);
-  font-size: 12px;
+  font-size: var(--type-meta);
 }
 .skill-info a {
   color: var(--blue);
@@ -299,7 +299,7 @@
   gap: 10px;
 }
 .role-library h3 {
-  font-size: 18px;
+  font-size: var(--type-title);
   margin: 3px 0 14px;
 }
 .library-bottom {

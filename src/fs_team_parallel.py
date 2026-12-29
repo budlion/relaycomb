@@ -200,6 +200,22 @@ def validate(folder, original, assigned):
     return changed
 
 
+def source_digest(folder, paths, archive=None):
+    """Hash the sorted path and bytes of every tracked verification input, including tests."""
+    digest = hashlib.sha256()
+    root = folder.resolve()
+    for name in sorted(paths):
+        path = folder / name
+        if (not NAME.fullmatch(name) or not path.is_file() or path.is_symlink()
+                or not path.resolve().is_relative_to(root) or path.stat().st_size > 64*1024*1024):
+            raise ValueError("文件范围已变化")
+        content = path.read_bytes()
+        digest.update(name.encode() + b"\0" + hashlib.sha256(content).digest())
+        if archive is not None:
+            archive.writestr("project/" + name, content)
+    return digest.hexdigest()
+
+
 def develop(root, spec, stop, update):
     """Each editable checkout has private Git metadata. Persist only validated patches."""
     from fs_team_verify import isolated
@@ -293,7 +309,11 @@ def develop(root, spec, stop, update):
         validate(check,before,flat if owners else [n for n in before if Path(n).suffix in SOURCE
                                                  and not TEST.search(n) and Path(n).name not in PROTECTED])
         update(stage="独立复测",patch=patch,sha256=hashlib.sha256(patch.encode()).hexdigest())
+        fingerprint = source_digest(check, before)
         verify_project(check,spec["commands"],stop,update)
+        if source_digest(check, before) != fingerprint:
+            raise ValueError("测试期间源码已变化，请重新验证")
+        update(sourceSha256=fingerprint)
         if stop.is_set() or head(root)!=base:
             raise ValueError("已停止或基线变化，验证失效")
 
@@ -413,16 +433,20 @@ def bundle(root, record):
             materialize(root,record["base"],work)
         else:
             for name in record["paths"]:
+                if not NAME.fullmatch(name):
+                    raise ValueError("文件范围已变化")
                 dest=work/name
                 dest.parent.mkdir(parents=True,exist_ok=True)
                 dest.write_bytes(git(root,"show",record["base"]+":"+name))
-        isolated(work,"apply","--no-index","-",data=record["patch"].encode())
-        for name in record["paths"]:
-            dest=work/name
-            if not dest.is_file() or dest.is_symlink():
-                raise ValueError("文件范围已变化")
-            archive.write(dest,"project/"+name)
-        evidence={key:record.get(key) for key in ("base","sha256","commands","exitCode","log","lanes","updated")}
+        # Even --no-index can inherit a parent repository's subdirectory prefix and
+        # silently skip the entire patch when TMPDIR is inside a checkout.
+        isolated(work, "init", "-q", "--template=")
+        isolated(work, "apply", "-", data=record["patch"].encode())
+        actual = source_digest(work, record["paths"], archive)
+        # Historical records have only the patch digest. Do not invent proof for them.
+        if "sourceSha256" in record and actual != record["sourceSha256"]:
+            raise ValueError("导出源码与已验证文件不一致，请重新验证")
+        evidence={key:record.get(key) for key in ("base","sha256","sourceSha256","commands","exitCode","log","lanes","updated")}
         if not record.get("native"):
             evidence["commands"]=[["python3","-B","-m","unittest","discover","-v"]]
         archive.writestr("verification.json", json.dumps(evidence,ensure_ascii=False,indent=2))

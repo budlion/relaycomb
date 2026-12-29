@@ -42,6 +42,7 @@ ASSETS = {
     "/examples/report.html": ("examples/report.html", "text/plain"),
     "/lanes.js": ("lanes.js", "text/javascript"),
     "/workspace.js": ("workspace.js", "text/javascript"),
+    "/review-insights.js": ("review-insights.js", "text/javascript"),
     "/workspace.css": ("workspace.css", "text/css"),
     "/viewer.js": ("viewer.js", "text/javascript"),
     "/viewer.css": ("viewer.css", "text/css"),
@@ -374,6 +375,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     record = host.checks.latest()
                 require(record and self.path == "/verified/" + record["token"], "验证记录已变化")
                 return self.answer(200, bundle(host.store.root, record), "application/zip")
+            if self.path.startswith("/flow-log/"):
+                if not owner or remote:
+                    return self.answer(403, {})
+                _, _, task, rev, before = self.path.split("/")
+                return self.answer(200, host.store.flow_page(task, int(rev), int(before)))
             if self.path.startswith("/archive/"):
                 if remote:
                     return self.answer(403, {})

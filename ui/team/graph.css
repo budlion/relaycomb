@@ -883,7 +883,7 @@
     padding-inline: 5px;
     gap: 3px;
   }
-  .rc6g-compact .rc6g-advisors:has(:nth-child(2)) {
+  .rc6g-compact .rc6g-advisors:has(> .rc6g-person:nth-child(2)) {
     flex-direction: column;
     gap: 54px;
     margin-top: -40px;

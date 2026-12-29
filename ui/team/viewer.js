@@ -207,6 +207,17 @@ export function createViewer({ tabs, view, onGraph, onQuote, onFiles, onOpen, on
     return el('p', 'viewer-empty', text);
   }
 
+  function fileError(text, retryAction, label = '重试') {
+    const box = message(text);
+    box.setAttribute('role', 'alert');
+    if (retryAction) {
+      const retry = button('viewer-act', label);
+      retry.onclick = retryAction;
+      box.append(retry);
+    }
+    return box;
+  }
+
   function frame(tab) {
     const node = el('iframe', 'viewer-frame');
     node.title = tab.title;
@@ -220,12 +231,18 @@ export function createViewer({ tabs, view, onGraph, onQuote, onFiles, onOpen, on
       const loading = message('正在读取历史交付…');
       // Fetch only the visible archive, never every attachment on app launch.
       const resolve = tab.load;
-      resolve().catch(() => null).then(result => {
+      Promise.resolve().then(resolve).then(result => {
         if (serial !== generation || displayed !== tab || !loading.isConnected) return;
-        tab.load = null;
-        if (result) {
-          open({...result, id:tab.id}, {source:tab.source, narrow:tab.narrow, positions:tab.positions});
-        } else render();
+        if (!result || result.revision !== tab.revision) {
+          tab.load = null;
+          render();
+          return;
+        }
+        if (!open({...result, id:tab.id}, {source:tab.source, narrow:tab.narrow, positions:tab.positions}))
+          loading.replaceWith(fileError('这份交付超出预览大小限制，请从需求记忆查看。'));
+      }).catch(() => {
+        if (serial !== generation || displayed !== tab || !loading.isConnected) return;
+        loading.replaceWith(fileError('历史交付读取失败，请检查连接后重试。', render));
       });
       return loading;
     }
@@ -266,13 +283,7 @@ export function createViewer({ tabs, view, onGraph, onQuote, onFiles, onOpen, on
       image.alt = tab.title;
       image.decoding = 'async';
       image.addEventListener('error', () => {
-        const alert = message('图片无法显示。');
-        if (String(tab.id).startsWith('local:')) {
-          const retry = button('viewer-act', '重新选择');
-          retry.onclick = pick;
-          alert.append(retry);
-        }
-        image.replaceWith(alert);
+        image.replaceWith(fileError('图片无法显示，请检查文件是否完整。', tab.local ? pick : null, '重新选择'));
       }, { once: true });
       image.src = tab.url;
       return image;
@@ -296,7 +307,7 @@ export function createViewer({ tabs, view, onGraph, onQuote, onFiles, onOpen, on
       const on = item === tab;
       item.node.classList.toggle('viewer-on', on);
       item.label.setAttribute('aria-selected', String(on));
-      item.label.tabIndex = on ? 0 : -1;
+      item.label.tabIndex = on || (!tab && item.node === strip.firstElementChild) ? 0 : -1;
     }
     if (!tab) {
       heading.textContent = heading.title = '';
@@ -338,7 +349,10 @@ export function createViewer({ tabs, view, onGraph, onQuote, onFiles, onOpen, on
     release(tab);
     tab.node.remove();
     items.delete(id);
-    if (active !== id) checkpoint();
+    if (active !== id) {
+      if (active == null && items.size) items.values().next().value.label.tabIndex = 0;
+      checkpoint();
+    }
     onFiles?.();
     if (!items.size) {
       active = null;
@@ -391,6 +405,10 @@ export function createViewer({ tabs, view, onGraph, onQuote, onFiles, onOpen, on
     }
     const resolved = resolveKind(kind, name, file);
     let tab = items.get(id);
+    // A file can change in place on a retry even within one revision.
+    if (!ref && tab && !missing && !tab.missing && tab.revision === revision && tab.originalTitle === name &&
+        tab.kind === resolved && !['image', 'pdf'].includes(resolved) && tab.text === source)
+      return activate(id);
     if (tab) release(tab);
     else {
       const node = el('div', 'viewer-tab');
@@ -441,9 +459,23 @@ export function createViewer({ tabs, view, onGraph, onQuote, onFiles, onOpen, on
 
   function activate(id) {
     if (!items.has(id)) return false;
+    if (active === id) {
+      onOpen?.();
+      return true;
+    }
     active = id;
     render();
     return true;
+  }
+
+  // Classic hides the document pane. During that time a restored tab may have
+  // had zero height and the browser ignored its initial scrollTo.
+  function resume() {
+    if (!displayed) return;
+    onOpen?.();
+    const pos = displayed.positions[body.dataset.mode];
+    if (pos) body.scrollTo(...pos);
+    displayed.node.scrollIntoView({ block:'nearest', inline:'nearest' });
   }
 
   function graph() {
@@ -539,6 +571,11 @@ export function createViewer({ tabs, view, onGraph, onQuote, onFiles, onOpen, on
         const local = binary ? new File([bytes], file.name, {type:file.type}) : file;
         const text = binary ? '' : await file.text();
         if (scope !== generation) return;
+        // Browser PDF plugins report success even for a missing PDF header.
+        if (kind === 'pdf' && !new TextDecoder().decode(bytes.slice(0, 1024)).includes('%PDF-')) {
+          note('无法识别 PDF，请检查文件是否完整。');
+          continue;
+        }
         const fingerprint = crypto.subtle && Array.from(new Uint8Array(
           await crypto.subtle.digest('SHA-256', bytes || new TextEncoder().encode(text))
         )).map(v => v.toString(16).padStart(2,'0')).join('');
@@ -591,6 +628,7 @@ export function createViewer({ tabs, view, onGraph, onQuote, onFiles, onOpen, on
   return {
     open,
     activate,
+    resume,
     graph,
     switchScope,
     checkpoint,

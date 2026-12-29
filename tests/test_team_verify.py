@@ -1,4 +1,6 @@
+import io
 import os
+import zipfile
 from pathlib import Path
 import sys
 import tempfile
@@ -114,6 +116,10 @@ class Isolation(unittest.TestCase):
             host.command(start)
             model.assert_called_once()
         record = host.checks.latest()
+        with zipfile.ZipFile(io.BytesIO(v.engineering.bundle(self.root, record))) as archive:
+            self.assertEqual(archive.read("project/search.py"), FIX.encode())
+            self.assertEqual(json.loads(archive.read("verification.json"))["sourceSha256"],
+                             record["sourceSha256"])
         record["status"] = "running"
         with store.db:
             store.db.execute("UPDATE local_checks SET data=?", (json.dumps(record),))

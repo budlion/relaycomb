@@ -189,8 +189,9 @@ def execute(root, base, goal, stop, update, candidate=None):
             update(stage="验证集成候选", attempt=1, patch=candidate, sha256=digest(candidate.encode()))
             isolated(check, "apply", "--check", "-", data=candidate.encode())
             isolated(check, "apply", "-", data=candidate.encode())
+            fingerprint = engineering.source_digest(check, files)
             code, log = verify(check, stop)
-            update(log=log, exitCode=code)
+            update(log=log, exitCode=code, sourceSha256=fingerprint)
             if stop.is_set() or head(root) != base or code:
                 raise ValueError("验证中止、基线变化或测试失败，请检查日志")
             return
@@ -212,8 +213,9 @@ def execute(root, base, goal, stop, update, candidate=None):
             update(stage="独立测试", patch=patch, sha256=digest(patch.encode()))
             isolated(check, "apply", "--check", "-", data=patch.encode())
             isolated(check, "apply", "-", data=patch.encode())
+            fingerprint = engineering.source_digest(check, files)
             code, log = verify(check, stop)
-            update(log=log, exitCode=code)
+            update(log=log, exitCode=code, sourceSha256=fingerprint)
             if attempt == 1 and code:
                 update(firstFailure=dict(log=log, code=code, sha256=digest(patch.encode())))
             if stop.is_set() or head(root) != base:

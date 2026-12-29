@@ -202,6 +202,10 @@ class Store:
             INSERT OR IGNORE INTO policy VALUES(1,'serial','质量通过后设计复核');
             CREATE TABLE IF NOT EXISTS events(seq INTEGER PRIMARY KEY, task TEXT, rev INTEGER,
                 at INTEGER, text TEXT, detail TEXT);
+            CREATE TABLE IF NOT EXISTS flow_log(seq INTEGER PRIMARY KEY, task TEXT NOT NULL, rev INTEGER NOT NULL,
+                event_id TEXT NOT NULL, payload TEXT NOT NULL, UNIQUE(task,event_id));
+            CREATE INDEX IF NOT EXISTS flow_by_task ON flow_log(task,seq);
+            CREATE INDEX IF NOT EXISTS flow_by_revision ON flow_log(task,rev,seq);
             CREATE TABLE IF NOT EXISTS runs(id TEXT PRIMARY KEY, task TEXT, stage TEXT, rev INTEGER,
                 base TEXT, tool TEXT, seat TEXT, status TEXT, pid INTEGER, session TEXT,
                 queued INTEGER, started INTEGER, ended INTEGER, input TEXT, result TEXT);
@@ -214,6 +218,13 @@ class Store:
         """)
         with self.db:
             prof.config(self.db)
+            # Import each pre-upgrade snapshot once, preserving the original event
+            # IDs and marking the limits of the older, already shortened data.
+            for row in self.db.execute(
+                "SELECT id,data FROM tasks WHERE NOT EXISTS (SELECT 1 FROM flow_log WHERE task=tasks.id)"
+            ):
+                for event in json.loads(row["data"]).get("flows", []):
+                    self._archive_flow(row["id"], dict(event, legacy=True))
         self.available = set(SUPPORTED)
         self.version = uuid.uuid4().hex
 
@@ -243,7 +254,7 @@ class Store:
             for item in entries:
                 require(isinstance(item, list) and len(item) == 3 and
                         all(isinstance(x, str) for x in item) and
-                        item[0] in ("main", "form", "ask", "review") and len(item[1]) <= 4096)
+                        item[0] in ("main", "form", "ask", "review", "snooze") and len(item[1]) <= 4096)
             content = encode(entries)
             require(len(content.encode()) <= 2 * 1024 * 1024)
             self.db.execute("INSERT OR REPLACE INTO private_drafts VALUES(?,?,?)", (project, version + 1, content))
@@ -421,12 +432,44 @@ class Store:
             t.get("rework", {}).pop(stage, None)
         t["problems"].pop(stage, None)
 
+    def _archive_flow(self, task, event):
+        self.db.execute(
+            "INSERT INTO flow_log(task,rev,event_id,payload) VALUES(?,?,?,?)",
+            (task, event["rev"], event["id"], encode(event)),
+        )
+
+    def flow_page(self, task, rev=0, before=0):
+        """Newest first. Cursor excludes new arrivals and never crosses projects."""
+        require(task == prof.TEAM or re.fullmatch(r"T-[0-9]+", task))
+        require(0 <= rev < 2**63 and 0 <= before < 2**63)
+        query = "SELECT seq,payload FROM flow_log WHERE task=?"
+        args = [task]
+        if rev:
+            query += " AND rev=?"
+            args.append(rev)
+        if before:
+            query += " AND seq<?"
+            args.append(before)
+        with self.lock:
+            require(self.db.execute("SELECT 1 FROM tasks WHERE id=?", (task,)).fetchone(), "未找到需求")
+            # A long response occupies a page by itself. Never split its Markdown.
+            items, size, cursor = [], 0, None
+            for row in self.db.execute(query + " ORDER BY seq DESC LIMIT 21", args):
+                if len(items) == 20 or (items and size + len(row["payload"]) > 128_000):
+                    return dict(task=task, rev=rev, items=items, before=cursor)
+                items.append(json.loads(row["payload"]))
+                size += len(row["payload"])
+                cursor = row["seq"]
+            return dict(task=task, rev=rev, items=items, before=None)
+
     def flow(self, t, src, dest, label, text, member=None):
         if not text:
             return
         event = dict(id=uuid.uuid4().hex, rev=t["rev"], at=int(time.time()), label=label,
                      text=text.strip()[:600] + ("…" if len(text.strip()) > 600 else ""), member=member, to=dest)
         event["from"] = src
+        # Store full content in the same transaction as the bounded UI preview.
+        self._archive_flow(t["id"], dict(event, text=text))
         t["flows"] = (t.get("flows", []) + [event])[-60:]
 
     def queue(self, t, stage, role=None, question=None, tool=None, directive=None, peer=None):

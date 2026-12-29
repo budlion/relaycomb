@@ -1,10 +1,10 @@
-# 团队工作台 · 6.0.0 Beta 4
+# 团队工作台 · 6.0.0
 
 [工作流模板插件与示例](WorkflowPlugins/README.md) · [Godot 游戏开发模板](Godot/README.md) · [Godot delivery guide](Godot/README.en.md)
 
 [English](#english)
 
-在主机上协调多个 Git 项目和多条需求，也可从另一台 Mac 接入已托管的项目。超级节点负责派工和转达，图上的连线表示工作之间的交付关系。工作台可用独立 Mac 测试版或从源码启动。5.9.0 客户端、上报服务、远程网页和 MCP 插件没有执行入口。
+在主机上协调多个 Git 项目和多条需求，也可从另一台 Mac 接入已托管的项目。超级节点负责派工和转达，图上的连线表示工作之间的交付关系。工作台可用独立 Mac 版或从源码启动。5.9.0 客户端、上报服务、远程网页和 MCP 插件没有执行入口。
 
 ## 预览分支的新交互
 
@@ -38,7 +38,7 @@
 - 右栏的「＋」可打开本地文件，每个文件上限 16 MiB。HTML 预览禁用脚本及联网。引用和评审先写入对话草稿。图片与 PDF 只引用文件名。在同一项目内切换需求会在内存中保留最近 6 个非当前需求的标签。本机项目可跨重启恢复最近 8 组需求上下文，每组最多 24 个评审标签。重新读取已交付内容和历史修订，保留源码模式和阅读位置。本地附件只保存文件名和校验信息，需重新选择匹配文件。PDF 内部页码和嵌入页面表单暂不恢复。
 
 - 首页优先显示已打开的项目、队列和等待状态。项目多时可按名称搜索。返回首页再切换项目会保留原项目的进程和草稿。
-- 退出 Mac 预览版会记住仍打开的本机 Git 项目、上次选择的需求、页签和成员。下次启动只恢复原目录中的项目。关闭单个项目可将它移出恢复列表。恢复记录位于应用支持目录的 `workspace-v1.json`，只存目录、文件系统标识、视图标识和远程连接的随机标识。本机项目文字草稿另存到项目 SQLite，其他可访问该数据库的本机用户也可能读取。勿输入密钥。重新打开后不会自动发送。旧修订标签会标记版本，附件需重新选择。主机重启后不自动恢复托管或调用授权。
+- 退出 Mac 工作台会记住仍打开的本机 Git 项目、上次选择的需求、页签和成员。下次启动只恢复原目录中的项目。关闭单个项目可将它移出恢复列表。恢复记录位于应用支持目录的 `workspace-v1.json`，只存目录、文件系统标识、视图标识和远程连接的随机标识。本机项目文字草稿另存到项目 SQLite，其他可访问该数据库的本机用户也可能读取。勿输入密钥。重新打开后不会自动发送。旧修订标签会标记版本，附件需重新选择。主机重启后不自动恢复托管或调用授权。
 - 选中成员只定位该行。点姓名旁的箭头或按回车展开图标，铅笔改名，清单编辑职责。悬停可查工具和按钮说明。按 Esc 收起。执行中的停止和对话按钮仍在主行。
 - 继续执行时，在对话输入框上方点绿色播放键（经典布局在顶部），核对本项目的待领取需求和工具并确认。运行时可点顶部红色停止键，确认后关闭本项目的调用。开启后不限次数，随时可暂停自动领取或停止当前任务。创建本机需求默认自动领取。调用关闭时先登记，确认开启后自动继续。明确暂停的任务、讨论、人工批准和失败项不会被自动重新派发。如果出现「核实」，先确认旧进程确实已结束。失败任务需明确重试。
 - 展开「交付记录」可阅读 Markdown 或切到原文。标题、列表、表格和代码块在本机排版，批准窗口和交付记录共用排版。支持内嵌 PNG、JPEG、GIF、WebP 和静态 SVG 代码块，外部链接和文件路径不自动加载，HTML 按普通文本处理。产品、设计、技术方案和设计修订每次支持最多 64 KiB 的 UTF-8 文本。解析使用随包附带的 [Marked 18.4.4](../ui/team/Marked-LICENSE.txt)。
@@ -57,9 +57,9 @@
 
 将 IvyQA 换成图上的成员名。也可在主机的成员详情里编辑职责。职责按项目和成员保存，清空会恢复角色默认分工。新职责从下一次调用入队时生效，已排队和正在执行的调用保留原分工。职责会发送给对应工具，请勿填写密钥。远程端不能查看或编辑自定义职责。
 
-## 从 Mac 测试版开始
+## 从 Mac 版开始
 
-适用于 Apple 芯片 Mac、macOS 14 及以上。需已安装 Git、Python 3（建议 3.10 及以上）。打开 [Beta 4 安装盘](https://github.com/budlion/relaycomb/releases/tag/v6.0.0-beta.4)，将 **RelayComb Team Preview** 拖入「应用程序」。可与 RelayComb 5.9.0 共存，手动更新。
+适用于 Apple 芯片 Mac、macOS 14 及以上。需已安装 Git、Python 3（建议 3.10 及以上）。打开 [6.0.0 安装盘](https://github.com/budlion/relaycomb/releases/tag/team-v6.0.0)，将 **RelayComb Team** 拖入「应用程序」。可与 RelayComb 5.9.0 共存，手动更新。
 
 1. 在「项目总览」选择离线示例，或用 ⌘O 打开多个可信的 Git 根目录。离线示例使用合成数据，关闭示例或退出应用后重置。
 2. 用 ⌘K 看各项目的运行、排队和待处理数量。⌘0 回到项目总览，⌘2 打开监控，⌘1 返回。每个项目独立持有本机服务、页面与调用开关。切换时工作继续。关闭项目会停止其进程，保留本机已保存的文字草稿，退出应用会停止全部服务。
@@ -69,7 +69,9 @@
 6. 调用默认关闭。先确认材料允许对外分享，保存输入，再点「开启模型调用」并确认。更改调用开关会重启这个项目。真实项目与源码模式共用本机记录。初次升级保存原数据库，旧需求沿用原工具分配。
 7. [查看本次迭代的分工和进度](https://github.com/budlion/relaycomb/issues/11)。
 
-## Beta 4 使用与恢复
+## 6.0.0 使用与恢复
+
+本机评审区展示当前修订的结论、风险和建议。点击角色名核对原文。分歧提示只覆盖明确标注及部分可比较的规则，批准前请核对版本。暂缓按需求和修订保存。展开协作记录可查本机完整历史，旧版截断的文字无法恢复。升级前请退出旧版并备份项目和应用支持目录，不要并行运行同一项目。
 
 - 协作图、记忆、编排共用底部对话框。点击节点或成员旁的对话图标可插入对象，也可以直接输入 @ 或 ＠，用上下键选择、回车补全。切换需求时草稿按项目、需求和修订版隔离，本机项目可恢复已保存的文字草稿。
 - 输入「@设计师 @产品经理 请列出搜索的三个空状态」，核对成员和内容后点箭头或按 ⌘ Enter 发送讨论。单人消息和讨论由超级节点转交，回复出现在输入框上方，可点进「记忆」看全文。这一步只收集答复。
@@ -152,7 +154,9 @@ Home prioritizes projects needing attention. Open pending work directly and use 
 
 Check every affected task, role and tool before toggling project calls. Changes require renewed confirmation. Local project text drafts are saved before switching. Re-select attachments explicitly. A recorded release decision does not distribute a build.
 
-### Team Beta 4
+### Team 6.0.0
+
+Review the current revision, open original documents by role, and check flagged disagreements before approval. Detection covers explicit statements and selected comparable rules. Snooze persists per revision. Expand activity for owner-only history. Previously truncated text cannot be recovered. Quit the previous app and back up projects and Application Support before upgrading.
 
 Open a versioned delivery from the conversation to preview it on the right. The offline bookshelf example also links to a brief, design and interactive prototype. During plan review, the host can open the existing approval dialog or draft a follow-up to product and design in an empty composer. Snoozing folds the controls for this revision until restored or reloaded. It does not pause execution.
 
@@ -168,9 +172,9 @@ Use `@` to mention a member or `/` to select a skill in the left conversation pa
 
 In the offline sample, open the execution overview to try five example files. The bookshelf prototype lets you toggle offline mode, resume reading and return to the shelf. The plus button opens local files up to 16 MiB each. HTML runs without scripts or network access. Quote and review actions prepare drafts. For images and PDFs they reference the filename only. The current window keeps tabs for up to six inactive tasks in memory. Across restarts, local projects restore delivered files, review tabs, source mode and reading offsets. Re-select matching local attachments. Embedded PDF pages and iframe forms are not saved.
 
-In Beta 4, return to an open project from the home queue or search by project name. Switching projects keeps each host and draft alive. Choose a person in the graph to inspect their status. Mentioning them highlights their contact path to the coordinator. These dashed paths leave delivery dependencies unchanged.
+In 6.0.0, return to an open project from the home queue or search by project name. Switching projects keeps each host and draft alive. Choose a person in the graph to inspect their status. Mentioning them highlights their contact path to the coordinator. These dashed paths leave delivery dependencies unchanged.
 
-The Mac preview remembers open local Git projects and your last task, tab, node and member. It stores only paths, directory identities, opaque remote IDs and view identifiers in `workspace-v1.json` in the app's Application Support folder. Closing a project removes it from the list. Relaunch skips moved or replaced folders. Local text drafts persist separately in the project SQLite database. Remote controllers can save valid invitations in the local Keychain for reconnect. Restarting the host ends hosting and model permissions. Select the green Play button above the composer (top toolbar in Classic), review the project and pending work, then confirm **开启模型调用** once per session to enable model calls without a call-count cap. Enabling calls resumes eligible automatic steps. Use the red Stop button in the header to turn off calls for this project. Changing the setting restarts the project, stops running work and restores saved local text drafts. New local requests default to automatic pickup. Explicit pauses, failures and human approvals still require intervention. Verify uncertain processes have stopped before reconciling them. Each model attempt has a two-hour deadline. An execution node can request one clarification from another role via the coordinator. Select either node to read the exchange in its details. The coordinator sends the shared project snapshot without private conversation history and returns the answer to the requesting node. A transient interruption or timeout can trigger one automatic retry after ten seconds per node run or isolated development lane. These extra calls may cost money. Chat replies, authorization errors, scope violations and manual stops are not automatically retried. Use the node retry button to confirm a new attempt after a final failure.
+The Mac workbench remembers open local Git projects and your last task, tab, node and member. It stores only paths, directory identities, opaque remote IDs and view identifiers in `workspace-v1.json` in the app's Application Support folder. Closing a project removes it from the list. Relaunch skips moved or replaced folders. Local text drafts persist separately in the project SQLite database. Remote controllers can save valid invitations in the local Keychain for reconnect. Restarting the host ends hosting and model permissions. Select the green Play button above the composer (top toolbar in Classic), review the project and pending work, then confirm **开启模型调用** once per session to enable model calls without a call-count cap. Enabling calls resumes eligible automatic steps. Use the red Stop button in the header to turn off calls for this project. Changing the setting restarts the project, stops running work and restores saved local text drafts. New local requests default to automatic pickup. Explicit pauses, failures and human approvals still require intervention. Verify uncertain processes have stopped before reconciling them. Each model attempt has a two-hour deadline. An execution node can request one clarification from another role via the coordinator. Select either node to read the exchange in its details. The coordinator sends the shared project snapshot without private conversation history and returns the answer to the requesting node. A transient interruption or timeout can trigger one automatic retry after ten seconds per node run or isolated development lane. These extra calls may cost money. Chat replies, authorization errors, scope violations and manual stops are not automatically retried. Use the node retry button to confirm a new attempt after a final failure.
 
 Select a node and use 查看交付物 in its details to open delivered material in a tab. Choose among embedded attachments, static HTML, Markdown, text, JSON, code and integration patches. Images and PDFs require embedded bytes or a local file opened explicitly. Arbitrary URLs and paths in model output are never fetched. On the host, open Memory → Key decisions to inspect earlier archived deliveries from the recent event list.
 
@@ -190,7 +194,7 @@ The project check inspects local prerequisites first. GitHub Actions changes req
 
 To share a project, enable calls first if needed, then use the Mac hosting menu. On a second Mac, connect from project home. Both ends need the same free local port and a trusted SSH jump host with loopback-only forwarding or the standalone TLS service described above. The relay terminates connections and may read project data and authorization headers. Share invitations privately. Invitations allow viewing and registration by default and expire after eight hours. Enabling remote execution also allows changes to current task assignments and permits unlimited model calls through the host, which may incur charges. Stop hosting to revoke access. The regular viewer and reporting service remain separate.
 
-The [standalone Mac beta](https://github.com/budlion/relaycomb/releases/tag/v6.0.0-beta.4) runs on Apple silicon with macOS 14+, Git and Python 3 (3.10+ recommended). Drag **RelayComb Team Preview** to Applications alongside RelayComb 5.9.0. It has no automatic update feed. Choose the offline sample for two simulated requests. It resets on close or exit. Use ⌘O for trusted Git roots, ⌘K for the queue, ⌘0 for Home and ⌘2 / ⌘1 for monitoring and returning. Each project has an independent host, execution switch and document. Navigation preserves work and drafts. Closing a project stops its host. Calls are off until you explicitly opt in with **开启调用**. This restarts the session. The app shares local project records with the source workbench. Quit to stop the host. Removing the app leaves those records intact.
+The [standalone Mac release](https://github.com/budlion/relaycomb/releases/tag/team-v6.0.0) runs on Apple silicon with macOS 14+, Git and Python 3 (3.10+ recommended). Drag **RelayComb Team** to Applications alongside RelayComb 5.9.0. It has no automatic update feed. Choose the offline sample for two simulated requests. It resets on close or exit. Use ⌘O for trusted Git roots, ⌘K for the queue, ⌘0 for Home and ⌘2 / ⌘1 for monitoring and returning. Each project has an independent host, execution switch and document. Navigation preserves work and drafts. Closing a project stops its host. Calls are off until you explicitly opt in with **开启调用**. This restarts the session. The app shares local project records with the source workbench. Quit to stop the host. Removing the app leaves those records intact.
 
 To run from source, use macOS or Linux, Python 3.10+, Git and a modern browser. From a checkout run `./relaycomb team --project .` or pass another trusted Git root with an initial commit. On macOS, open [Team.command](../Team.command) and press Return to keep calls disabled, or type y to enable them. The interface is in Chinese. Use **编排** to try “design and QA review in parallel” or “QA then design review”. Confirming a policy affects new requests only. **新建需求** takes one goal and optional acceptance items. The default allocates new files from tree metadata. Use the picker to opt in to existing files. Untracked files cannot be overwritten. The selected committed UTF-8 files must fit within 48,000 bytes in total, with 1–10 files per lane. New paths are supported.
 
@@ -198,7 +202,7 @@ With one or more supported CLIs configured and signed in, `./relaycomb team --pr
 
 Use **记忆** to inspect messages and decisions. Private follow-ups include the last six replies for the same request, revision and role. Meetings share earlier replies within the meeting. A change proposal blocks integration while existing work continues. Keep a compatible core only with explicit approval. The UI must acknowledge the new revision. **组装候选补丁** checks the combined patch against the original selected blobs in a temporary directory. Inspect and test it separately. QA and design signoffs require distinct reviewer labels and evidence tied to this candidate. The host records attestations without authenticating reviewer identities. Rework forwards a separate correction request to the selected lane and invalidates old approvals. A release decision records intent only.
 
-Select any node to inspect work and choose one to three contributors from Claude Code, Codex and Antigravity. Review their results and choose one, or retry the failed tool. Project defaults are snapshotted at creation. Use the persistent composer across the graph, memory and workflow tabs. Type @name, @role or @node and check the recipients and cost. Send asks the coordinator for replies. Choose 派发任务 and confirm to start an eligible step with the addressed members and the current instruction. A named member can work alone without changing the defaults. Drafts stay in this window per task revision. Group discussions share only their own turn history. Independent consultations run separately. Hover or focus a connection for its latest message. From the coordinator, add up to eight advisory nodes by describing a responsibility and confirming its position before a built-in stage. Choose local parsing or explicitly use a configured CLI. The final node exports a release handoff with a Git workflow, local packaging or custom instructions. It cannot trigger CI or authorize distribution.
+Select any node to inspect work and choose one to three contributors from Claude Code, Codex and Antigravity. Review their results and choose one, or retry the failed tool. Project defaults are snapshotted at creation. Use the persistent composer across the graph, memory and workflow tabs. Type @name, @role or @node and check the recipients and cost. Send asks the coordinator for replies. Choose 派发任务 and confirm to start an eligible step with the addressed members and the current instruction. A named member can work alone without changing the defaults. Saved local drafts are scoped to the project, task and revision. Group discussions share only their own turn history. Independent consultations run separately. Hover or focus a connection for its latest message. From the coordinator, add up to eight advisory nodes by describing a responsibility and confirming its position before a built-in stage. Choose local parsing or explicitly use a configured CLI. The final node exports a release handoff with a Git workflow, local packaging or custom instructions. Configured GitHub delivery requires explicit authorization.
 
 Stop with Control-C. Restart pauses queued calls and disables automatic dispatch. After verifying the old process has stopped, enable calls and choose 核实并续跑 to rerun only that member with its saved input. This can incur costs. The operator and optional `--viewer-url` links are private, loopback-only and rotate on restart. Both can reveal project materials and patches. Plaintext SQLite state under `~/.config/relaycomb/teams` includes selected inputs, outputs and evidence. The existing viewer, MCP and reporting service do not dispatch work. The local project owner can separately confirm a GitHub workflow dispatch for a reviewed tag. Applying patches remains manual. Enabling calls shares relevant requirements, plans, selected lane files and optionally combined review diffs with configured providers. Use trusted projects and tools. A temporary working directory alone does not isolate the host.
 

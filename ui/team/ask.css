@@ -1,6 +1,6 @@
 #team-ask {
   --ask-fg: light-dark(#182e2e, #ecf8f7);
-  --ask-mut: light-dark(#617477, #a4bdba);
+  --ask-mut: light-dark(#526869, #a4bdba);
   --ask-fine: light-dark(#1836321b, #d3fff628);
   --ask-soft: light-dark(#135f530c, #e9fff810);
   --ask-brand: light-dark(#087b6b, #61d4bd);
@@ -29,8 +29,8 @@
     0 2px 5px #1a223308,
     0 10px 28px -6px #1b24391c;
   transition:
-    opacity 0.15s ease,
-    transform 0.16s ease-out;
+    opacity var(--motion-out) ease,
+    transform var(--motion-out) ease-out;
   padding: 8px;
   gap: 4px;
   isolation: isolate;
@@ -45,7 +45,7 @@
   font-weight: 400;
   box-shadow: none;
   border: none;
-  font-size: 13px;
+  font-size: var(--type-control);
   transition:
     background-color 0.13s,
     color 0.13s;
@@ -72,7 +72,7 @@
   flex-shrink: 0;
 }
 #team-ask .askTop b {
-  font-size: 14px;
+  font-size: var(--type-body);
   line-height: 20px;
   color: var(--ask-deep);
   font-weight: 620;
@@ -94,7 +94,7 @@
   min-width: 0;
   flex: 0 1 auto;
   padding: 0 5px;
-  font-size: 12px;
+  font-size: var(--type-meta);
 }
 #team-ask .askScope span {
   min-width: 0;
@@ -109,7 +109,7 @@
 }
 #team-ask .askSafety {
   color: var(--ask-mut);
-  font-size: 11px;
+  font-size: var(--type-meta);
   white-space: nowrap;
   margin-left: auto;
   margin-right: 3px;
@@ -178,7 +178,7 @@
   border-radius: 0;
   background: none;
   font: inherit;
-  font-size: 13px;
+  font-size: var(--type-control);
   line-height: 20px;
   min-height: 26px;
   max-height: min(90px, 20dvh);
@@ -198,7 +198,7 @@
   height: 26px;
   border-radius: 50%;
   flex-shrink: 0;
-  font-size: 14px;
+  font-size: var(--type-body);
 }
 #team-ask .askInput [type='submit']:enabled:hover {
   opacity: 0.82;
@@ -231,11 +231,11 @@
   overflow-wrap: anywhere;
 }
 #team-ask .askInfo small {
-  font-size: 12px;
+  font-size: var(--type-meta);
   color: var(--ask-mut);
 }
 #team-ask .askInfo b {
-  font-size: 13px;
+  font-size: var(--type-control);
   font-weight: 550;
 }
 #team-ask .askInfo button,
@@ -243,7 +243,7 @@
 #team-ask .askSaved {
   height: 30px;
   padding: 0 6px;
-  font-size: 12px;
+  font-size: var(--type-meta);
   gap: 5px;
 }
 #team-ask .moreAsk {
@@ -253,7 +253,7 @@
 #team-ask .askAnswers article {
   margin: 0 0 8px;
   padding: 5px 6px 7px;
-  font-size: 13px;
+  font-size: var(--type-control);
   overflow-wrap: anywhere;
   user-select: text;
 }
@@ -267,7 +267,7 @@
   white-space: pre-wrap;
 }
 #team-ask article p {
-  font-size: 13px;
+  font-size: var(--type-control);
   font-weight: 400;
   color: inherit;
 }
@@ -281,7 +281,7 @@
 #team-ask dd {
   margin: 0 0 0 auto;
   color: var(--ask-mut);
-  font-size: 12px;
+  font-size: var(--type-meta);
 }
 #team-ask .new-turn {
   animation: ask-in 0.16s ease-out;
@@ -384,7 +384,7 @@
   gap: 9px;
   flex-wrap: wrap;
   line-height: 22px;
-  font-size: 14px;
+  font-size: var(--type-body);
   font-weight: 590;
 }
 #team-ask .askHead button {
@@ -400,7 +400,7 @@
 }
 #team-ask .askStatus,
 #team-ask .askHead small {
-  font-size: 12px;
+  font-size: var(--type-meta);
   font-weight: 400;
   color: var(--ask-mut);
 }
@@ -433,7 +433,7 @@
   justify-content: flex-start;
   padding: 0 6px;
   color: var(--ask-mut);
-  font-size: 12px;
+  font-size: var(--type-meta);
   border-radius: 7px;
 }
 #team-ask .askHistory span {
@@ -480,7 +480,7 @@
 #team-ask .askTools small {
   display: block;
   color: var(--ask-mut);
-  font-size: 11px;
+  font-size: var(--type-meta);
   padding: 4px 8px 6px;
 }
 #team-ask .askTools button {

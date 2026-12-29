@@ -123,10 +123,12 @@ with project_store(Path(sys.argv[1])) as store:
     with store.tx():
         t=store.get(ticket)
         store.accept(t,"pm",1,dict(text="## Specification"+("\\n\\nRead this paragraph."*100)))
+        store.accept(t,"design",1,dict(text="# Design"))
         store.log(t,"Synthetic review material")
 `,projects[1]],{env});
     const attachment = {name:'proof.md',mimeType:'text/markdown',buffer:Buffer.from('# PRIVATE FILE BYTES')};
     await visit(projects[1],async(page,compose)=>{
+      await page.click('.desk-review [data-desk=snooze]');
       await page.locator('#tabs .viewer-input').setInputFiles(attachment);
       await page.waitForSelector('#viewer .viewer-md');
       await page.click('#conversation [data-desk="doc:0"]');
@@ -151,6 +153,9 @@ with project_store(Path(sys.argv[1])) as store:
     });
     await visit(projects[1],async(page,compose)=>{
       assert.equal(await compose.inputValue(),'评审草稿保留');
+      assert.match(await page.locator('.desk-review').innerText(), /恢复提醒/);
+      await page.click('.desk-review [data-desk=snooze]');
+      assert.match(await page.locator('.desk-review').textContent(), /需开启调用/);
       assert.equal(await page.locator('#tabs .viewer-tab').count(),2);
       await page.waitForSelector('#viewer .viewer-source');
       assert.equal(await page.locator('#viewer .viewer-body:not([hidden])').evaluate(el=>el.scrollTop),550);

@@ -51,6 +51,31 @@ async function main() {
     const review = page.locator('.desk-review');
     await review.waitFor({ timeout: 12000 });
     await shot('inline-review');
+    const records = page.locator('[data-section=flows]');
+    assert.equal(await records.evaluate(el => el.open), false);
+    assert.equal(await page.locator('.review-brief p').count(), 2);
+    assert.equal(await page.locator('.review-brief').getByText(/模拟回复/).count(), 0);
+    assert.equal(await page.locator('.deskfiles.results').getByText('需求说明').count(), 1);
+    await records.locator('summary').focus();
+    await page.keyboard.press('Enter');
+    await records.locator('.flow-copy').first().waitFor();
+    assert.equal(await records.getByText('同上次返回内容').count(), 1);
+    assert.equal(await records.locator('.flow-line').count(), Number((await records.locator('summary').innerText()).split('·').pop()));
+    await page.keyboard.press('Enter');
+    const proof = page.locator('.proofs img');
+    await proof.evaluate(img => img.decode());
+    await proof.click();
+    await page.locator('.viewer-is-image img').evaluate(img => img.decode());
+    await page.locator('.viewer-tab [aria-label^="关闭"]').first().click();
+    for (const [width,height] of [[1024,720],[1300,800],[1600,1000]]) {
+      await page.setViewportSize({width,height});
+      await page.emulateMedia({colorScheme: width===1600 ? 'dark' : 'light'});
+      await page.waitForTimeout(200);
+      await shot("decision-" + width);
+      assert(await review.evaluate(el => el.getBoundingClientRect().bottom <= document.querySelector('#conversation').getBoundingClientRect().bottom));
+    }
+    await page.emulateMedia({colorScheme:'light'});
+    await page.setViewportSize({width:1440,height:860});
     const outcome = page.locator('.latest-flow .flow-outcome');
     await outcome.filter({ hasText:'待你评审' }).waitFor();
     await outcome.locator('button').click();

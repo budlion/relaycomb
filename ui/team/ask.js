@@ -3,10 +3,10 @@ import { answerQuestion } from './ask-data.js';
 
 const prompts = ['查看项目队列', '查看当前分工', '列出验收缺口'];
 const shortcut = '[data-act="ask-panel"]';
-const reduced = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+
 
 // Separate, memory-only conversations. No command/API capability is passed to the query adapter.
-export function createAsk({ root, context, modal, ic, esc, openBox, localOwner, importSuggestion }) {
+export function createAsk({ reduced, onOpen, root, context, modal, ic, esc, openBox, localOwner, importSuggestion }) {
   const find = (s) => root.querySelector(s);
   const sessions = new Map();
   const saved = draftMap('ask');
@@ -155,6 +155,7 @@ export function createAsk({ root, context, modal, ic, esc, openBox, localOwner, 
   function close(restoreFocus = true) {
     dismiss();
     composing = false;
+    historyMotion?.cancel();
     root.inert = true;
     root.classList.add('sleep');
     document.querySelector(shortcut)?.setAttribute('aria-expanded', 'false');
@@ -170,6 +171,7 @@ export function createAsk({ root, context, modal, ic, esc, openBox, localOwner, 
     if (visible()) return close();
     if (!context().data || modal.open) return;
     clearTimeout(hideTimer);
+    onOpen();
     root.hidden = root.inert = false;
     sync();
     restore();
@@ -209,7 +211,9 @@ export function createAsk({ root, context, modal, ic, esc, openBox, localOwner, 
     if (added) log.querySelector('article').classList.add('new-turn');
     log.scrollTop = 0;
   }
+  let historyMotion;
   function history(b) {
+    historyMotion?.cancel();
     const prev = find('.askPrevious'),
       before = root.offsetHeight;
     if (!prev.hasChildNodes()) prev.innerHTML = current.items.slice(0, -1).map(turn).join('');
@@ -222,8 +226,8 @@ export function createAsk({ root, context, modal, ic, esc, openBox, localOwner, 
         : `之前的 ${current.items.length - 1} 轮对话`;
     log.scrollTop = 0;
     if (!reduced() && before !== root.offsetHeight)
-      root.animate([{ height: before + 'px' }, { height: root.offsetHeight + 'px' }], {
-        duration: 150,
+      historyMotion = root.animate([{ height: before + 'px' }, { height: root.offsetHeight + 'px' }], {
+        duration: 180,
         easing: 'ease-out',
       });
   }

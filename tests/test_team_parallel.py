@@ -1,5 +1,6 @@
 """No model credentials required. Workers are replaceable file-editing fixtures."""
 import io
+import json
 import os
 from pathlib import Path
 import sys
@@ -76,10 +77,25 @@ test('integration', () => assert.equal(require('./a')+require('./b')+require('./
         self.assertEqual(len(set(path for _,path in self.calls)),3)
         self.assertEqual((self.root/"a.js").read_text(),"unsaved local changes")
         record=dict(self.spec,**self.state,status="passed",native=True)
-        with zipfile.ZipFile(io.BytesIO(p.bundle(self.root,record))) as archive:
-            self.assertIn("verification.json",archive.namelist())
-            self.assertEqual(archive.read("project/a.js"),b"module.exports = 1;\n")
+        # A Git-managed TMPDIR used to make git apply skip every file without error.
+        with patch.object(tempfile, "tempdir", str(self.root)):
+            data = p.bundle(self.root,record)
+        with zipfile.ZipFile(io.BytesIO(data)) as archive:
+            self.assertEqual(json.loads(archive.read("verification.json"))["sourceSha256"],
+                             record["sourceSha256"])
+            for name in ("a.js", "b.js", "c.js"):
+                self.assertEqual(archive.read("project/" + name),b"module.exports = 1;\n")
             self.assertNotIn("project/secret.js",archive.namelist())
+        with self.assertRaisesRegex(ValueError,"导出源码"):
+            p.bundle(self.root, dict(record, paths=["a.js", "b.js", "c.js"]))
+
+    def test_reject_source_changed_during_verification(self):
+        def mutate(check, *args):
+            (check / "a.js").write_text("module.exports = 2;\n")
+        with patch.object(p, "agent", side_effect=self.edit), patch.object(p, "verify_project", mutate):
+            with self.assertRaisesRegex(ValueError, "测试期间"):
+                self.execute()
+        self.assertNotIn("sourceSha256", self.state)
 
     @patch.object(p,"verify_project")
     def test_retry_one(self,verify):

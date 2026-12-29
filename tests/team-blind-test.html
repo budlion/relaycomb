@@ -1,0 +1,248 @@
+<!doctype html>
+<html lang="zh-Hans">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; form-action 'none'">
+<title>RelayComb · 五人评审走查</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#f6f7f8;color:#202428;font:15px/1.55 system-ui,sans-serif;--accent:#007567}
+main{margin:auto;max-width:1300px;padding:24px}
+header,footer,nav,.row{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+header,footer{justify-content:space-between;margin:0 0 20px}
+footer{margin:16px 0}
+article,section{background:white;border:1px solid #e1e4e6;border-radius:16px;padding:24px}
+article{max-width:720px;margin:7vh auto 0}
+h1,h2,h3,p{margin:0 0 12px}
+h1{font-size:26px;letter-spacing:-.02em}
+h2{font-size:18px}
+h3{font-size:16px}
+small,.muted,footer{color:#626970;font-size:13px}
+button,select{font:inherit;color:inherit;border:1px solid #dfe3e5;background:white;padding:7px 14px;border-radius:10px;cursor:pointer}
+button:hover{background:#edf4f4;color:#00564e}
+button.primary{background:var(--accent);color:white;border-color:transparent}
+button:focus-visible,select:focus-visible{outline:3px solid #589eef}
+button.plain{border:none;padding:4px;background:none}
+.accent{color:var(--accent)}
+.pill{background:#e5f5ef;color:#006351;border-radius:12px;padding:2px 9px}
+nav{margin:18px 0 0}
+label{display:grid;grid-template-columns:96px 1fr;gap:10px;align-items:center;margin:14px 0}
+section{padding:0;overflow:hidden}
+.bar{padding:12px 18px;border-bottom:1px solid #e6e8ea;font-size:14px}
+.desk{display:grid;grid-template-columns:2fr 1fr;height:min(600px,calc(100vh - 180px));min-height:400px}
+.chat,aside{padding:20px 28px;overflow:auto;font-size:14px}
+.chat{padding-inline:clamp(18px,4vw,56px)}
+aside{border-left:1px solid #e8e9ea;background:#fcfcfc}
+.chat p{margin-bottom:8px}
+.chat .row{gap:8px;margin:8px 0}
+.chat button{font-size:14px}
+.file{border:none;padding:4px 2px}
+.record{margin:14px 0}
+figure{display:block;margin:6px 0;text-align:center}
+.sketch{background:#f4f5ef;border:1px solid #e0e3dc;border-radius:8px;padding:12px;text-align:left;margin:12px auto;max-width:290px}
+.sketch i{display:block;border-radius:6px;background:linear-gradient(115deg,#a0c6be,#386d75);height:74px;margin:6px 0}
+.sketch i+i{background:#d4ded7;height:12px;width:75%}
+.sketch i:last-child{width:55%}
+.mini{width:90px;padding:6px;margin:0;font-size:10px}
+.mini i{height:42px;margin:4px 0}
+.mini i+i{height:5px}
+.flow{text-align:center;margin-top:48px;line-height:2}
+.flow b{display:block;width:120px;margin:auto;border:1px solid #d0d6d8;border-radius:14px;padding:8px;background:white}
+.flow b:first-child{color:white;background:var(--accent)}
+#hint{color:#995700;min-height:22px}
+table{border-collapse:collapse;width:100%;text-align:left;font-size:14px}
+td,th{padding:9px;border-bottom:1px solid #eee}
+@media(max-width:820px){main{padding:10px}.desk{grid-template-columns:3fr 2fr}.chat,aside{padding:12px}article{margin-top:12px}section{overflow:auto}}
+</style>
+<main></main>
+<script>
+'use strict';
+const root=document.querySelector('main');
+const scenarios=[
+  {title:'继续上次阅读', need:'恢复上次读到的章节', design:'书架设计稿', message:'有记录时回到上次章节，首次阅读从第一章开始。', doubt:'离线时如何保存阅读进度？',rev:2},
+  {title:'继续上次播放', need:'恢复上次听到的位置', design:'音频设计稿', message:'有记录时回到上次位置，首次播放从第一集开始。', doubt:'离线时如何保存播放进度？',rev:3},
+];
+const questions=[
+  ['当前需求', ...scenarios.map(x=>x.title),'查看最近收藏','修改显示顺序','记不清'],
+  ['当前状态','正在开发','等待我评审','已通过评审','交付失败','记不清'],
+  ['下一步','直接发布','等待自动完成','先澄清未决问题','重新发起需求','记不清']
+];
+const now=()=>performance.now();
+const shuffle=a=>{
+  for(let i=a.length-1;i>0;i--){
+    const j=Math.floor(Math.random()*(i+1));
+    [a[i],a[j]]=[a[j],a[i]];
+  }
+  return a;
+};
+const btn=(key,label,cls='')=>'<button type="button" data-id="'+key+'" class="'+cls+'">'+label+'</button>';
+const intro='离线合成样例 · 不连接真实项目，不提交操作';
+let plan,rows,pair,phase,start,timer,test,stage,last,working;
+function reset(){
+  // Cross both case orders with both screen orders, then randomly repeat one cell.
+  plan=shuffle([0,1,2,3,Math.floor(Math.random()*4)]);
+  rows=[];
+  home();
+}
+function show(body,mode){
+  phase=mode;
+  root.innerHTML='<header><b>RelayComb　<span class="muted">评审走查</span></b><span>'+intro+'</span></header>'+body;
+  window.scrollTo(0,0);
+}
+function home(){
+  if(rows.length===10)return report();
+  const n=rows.length/2+1;
+  show('<article><p class="accent">第 '+n+' / 5 位　·　匿名</p><h1>回到工作区，你看到了什么？</h1>'+
+    '<p>你将看到两个不同的需求，每次显示 3 秒。画面消失后，请先说出你看到的需求、状态和下一步，再选择答案。记不清可以直接选「记不清」。</p>'+
+    '<p>两轮结束后，按提示在两个界面分别完成操作。所有内容均为示例，请勿输入个人信息。</p>'+
+    '<p class="muted">建议窗口 1300 × 800，当前 '+innerWidth+' × '+innerHeight+'。请保持窗口可见，不要切换标签页。</p>'+
+    '<nav>'+btn('begin','我准备好了','primary')+'</nav></article>'+
+    '<footer>主持人请安排不同的五位参与者，交接时勿透露答案。数据仅留在当前页面，刷新即清空。<nav>'+admin()+'</nav></footer>','home');
+}
+function admin(){
+  return (rows.length?btn('export','导出 JSON'):'')+btn('clear','清空重来','plain');
+}
+function prepare(){
+  const cell=plan[rows.length/2];
+  pair=[0,1].map(i=>({participant:1+rows.length/2,order:i+1,variant:(cell%2)^i,scenario:(cell>>1)^i}));
+  expose(0);
+}
+function picture(c,small){
+  return '<div class="sketch '+(small?'mini':'')+'"><b>'+c.design+'</b><i></i><i></i><i></i></div>';
+}
+function desk(){
+  const c=scenarios[test.scenario],v='r'+c.rev;
+  const docs=['产品经理　MD','设计师　MD','设计师 · 2　PNG'];
+  const labels=['需求说明','交互说明',c.design];
+  const files=docs.map((s,i)=>btn(['spec','note','image'][i],(test.variant?labels[i]:s)+' <small>'+v+'</small>','file'));
+  const actions='<div class="row">'+btn('approve','✓ 批准','plain accent')+btn('ask','追问','plain')+btn('later','暂缓','plain')+'<small>批准后自动推进</small></div>';
+  const record=who=>'<div class="record"><small>19:53:18　产品经理 → '+who+'</small><p>模拟回复 · '+c.need+'</p><b>'+c.title+'</b><p>'+c.message+'</p></div>';
+  const current='<h2>'+c.title+'　<small>'+v+'</small>　<span class="accent">待你评审</span></h2><p>'+c.message+'</p>'+
+    '<p><b>待确认</b>　'+c.doubt+'</p><div class="row">'+btn('image',picture(c,true),'file')+files[2]+files[0]+files[1]+'</div>'+
+    btn('history','› 协作记录 · 产品经理、设计师','plain muted')+actions;
+  const legacy='<div class="row">'+files.join('')+'</div>'+record('超级节点')+record('设计师')+
+    '<small>19:53:18　设计师 → 超级节点　已返回</small><p>模拟回复 · 待确认　'+c.doubt+'</p>'+
+    '<figure>'+btn('image',picture(c,true),'file')+'</figure><div class="row"><b class="accent">待你评审　'+v+'</b>'+actions+'</div>';
+  return '<section><div class="bar">☰　示例项目　 /　<b>'+c.title+'</b></div><div class="desk"><div class="chat">'+
+    (test.variant?current:legacy)+'</div><aside><b>协作图</b><div class="flow"><b>超级节点</b>↓<b>产品经理</b>↓<b>设计师</b>↓<b>方案评审</b></div></aside></div></section>';
+}
+function expose(i){
+  test=pair[i];
+  show(desk(),'expose');
+  root.querySelector('section').inert=true;
+  requestAnimationFrame(()=>{
+    if(phase!=='expose')return;
+    start=now();
+    test.viewport=[innerWidth,innerHeight];
+    timer=setTimeout(quiz,3000);
+  });
+}
+function quiz(){
+  test.exposureMs=Math.round(now()-start);
+  if(test.exposureMs>3200)return interrupt();
+  const options=questions.map(([name,...choices])=>{
+    const unknown=choices.pop();
+    return '<label>'+name+'<select><option value="">请选择</option>'+shuffle(choices).concat(unknown).map(x=>'<option>'+x+'</option>').join('')+'</select></label>';
+  }).join('');
+  show('<article><p class="accent">画面 '+test.order+' / 2</p><h1>刚才看到了什么？</h1><p>先口述，再选择最接近的答案。</p>'+options+'<nav>'+btn('answer','记录判断','primary')+'<span id="hint" role="status"></span></nav></article>','quiz');
+  start=now();
+}
+function answer(){
+  const selected=[...root.querySelectorAll('select')].map(s=>s.value);
+  if(selected.includes('')){root.querySelector('#hint').textContent='请完成三项判断。';return;}
+  test.responses=selected;
+  test.correct=selected.map((x,i)=>x===[scenarios[test.scenario].title,questions[1][2],questions[2][3]][i]);
+  test.recallMs=Math.round(now()-start);
+  if(test.order===1){
+    show('<article><h1>第二个画面</h1><p>同样显示 3 秒。</p><nav>'+btn('second','准备好了','primary')+'</nav></article>','pause');
+  }else ready(0);
+}
+function ready(i){
+  test=pair[i];
+  show('<article><p class="accent">操作 '+test.order+' / 2</p><h1>请打开设计稿、核对版本并追问</h1><p>按顺序完成，追问使用预设内容。点击开始后计时。无法继续时可以放弃本轮操作。</p><nav>'+btn('work','开始操作','primary')+'</nav></article>','pause');
+}
+function work(){
+  test.errors=[];
+  test.stepsMs=[];
+  stage=0;
+  show('<div class="row"><b id="step">① 打开本轮设计稿</b><span id="hint" role="status"></span></div>'+desk()+'<footer>'+btn('skip','放弃本轮操作','plain')+'</footer>','work');
+  working=last=now();
+}
+function operate(id){
+  const c=scenarios[test.scenario];
+  const hint=root.querySelector('#hint');
+  const elapsed=now();
+  if(id==='skip')return finish(false);
+  if(id!==['image','rev'+c.rev,'ask','send'][stage]){
+    test.errors.push({step:stage+1,control:id,ms:Math.round(elapsed-working)});
+    hint.textContent='请按当前提示继续。';
+    return;
+  }
+  hint.textContent='';
+  test.stepsMs.push(Math.round(elapsed-last));
+  last=elapsed;
+  stage++;
+  const aside=root.querySelector('aside');
+  if(stage===1){
+    aside.innerHTML='<h3>'+c.design+' · r'+c.rev+'</h3>'+picture(c,false)+'<p>你正在评审哪个版本？</p><div class="row">'+[1,2,3,4].map(v=>btn('rev'+v,'r'+v)).join('')+'</div>';
+  }else if(stage===3){
+    aside.innerHTML='<h3>追问 · '+c.title+' · r'+c.rev+'</h3><p>'+c.doubt+'</p>'+btn('send','发送追问','primary');
+  }else if(stage===4)return finish(true);
+  root.querySelector('#step').textContent=['','② 在右侧核对所审版本','③ 针对当前需求发起追问','④ 发送这条追问'][stage];
+  if(stage===1||stage===3)aside.querySelector('button').focus({preventScroll:true});
+}
+function finish(ok){
+  test.completed=ok;
+  test.totalMs=Math.round(now()-working);
+  if(test.order===1)return ready(1);
+  rows.push(...pair);
+  show('<article><h1>谢谢，已记录两轮结果</h1><p>请将设备交还主持人。</p>'+btn('home',rows.length===10?'查看汇总':'交给下一位','primary')+'</article>','done');
+}
+function interrupt(){
+  clearTimeout(timer);
+  show('<article><h1>本轮显示被打断</h1><p>当前参与者两轮数据未计入。请换一位未看过案例的参与者继续。</p>'+btn('home','返回','primary')+'</article>','interrupted');
+}
+document.addEventListener('visibilitychange',()=>{
+  if(document.hidden&&['expose','quiz','work'].includes(phase))interrupt();
+});
+function median(a){
+  if(!a.length)return null;
+  a.sort((a,b)=>a-b);
+  return (a[Math.floor((a.length-1)/2)]+a[Math.floor(a.length/2)])/2;
+}
+function summarize(variant){
+  const group=rows.filter(r=>r.variant===variant),n=group.length;
+  const all=group.filter(r=>r.correct.every(Boolean)).length,done=group.filter(r=>r.completed);
+  return {variant,n,eachCorrect:[0,1,2].map(i=>group.filter(r=>r.correct[i]).length),all,
+    verdict:n<5?'未完成':all>=4?'达到 4/5':'未达到 4/5',completed:done.length,
+    errors:group.reduce((s,r)=>s+r.errors.length,0),clean:done.filter(r=>!r.errors.length).length,
+    medianMs:median(done.map(r=>r.totalMs)),stepMedianMs:[0,1,2,3].map(i=>median(done.map(r=>r.stepsMs[i])))};
+}
+function report(){
+  const table=[0,1].map(v=>{
+    const s=summarize(v);
+    return '<tr><th>'+['原版','新版'][v]+'</th>'+s.eachCorrect.map(n=>'<td>'+n+'/5</td>').join('')+'<td>'+s.all+'/5 · '+s.verdict+'</td><td>'+s.completed+'/5</td><td>'+s.clean+'/5</td><td>'+s.errors+'</td><td>'+(s.medianMs===null?'—':(s.medianMs/1000).toFixed(2)+' 秒')+'</td></tr>';
+  }).join('');
+  show('<section style="padding:24px"><h1>五人走查结果</h1><p>合成界面上的本次操作记录，仅供方向判断。不能替代正式产品验收。</p><table><tr><th>界面</th><th>需求</th><th>状态</th><th>下一步</th><th>三项全对</th><th>完成</th><th>无误完成</th><th>误触</th><th>操作中位数</th></tr>'+table+'</table>'+
+    '<p>三秒判断按遮屏后自选答案计分。每版至少四位三项全对达标。操作从点击开始到发送追问，耗时只统计完成者。误触统计各步骤点击非目标控件的次数，含放弃前的误触。</p>'+
+    '<p class="muted">两个案例都处于待评审且有未决问题，第二轮可能受学习影响。界面与案例顺序分别按 3 比 2 平衡。JSON 含逐人答案、计时、步骤、误触和放弃记录。</p><nav>'+admin()+'</nav></section>','report');
+}
+function save(){
+  const result={about:'RelayComb 离线合成评审样例，匿名记录，非生产数据。0 原版，1 新版。',scenarios,steps:['打开设计稿','核对版本','发起追问','发送追问'],summary:[0,1].map(summarize),rows};
+  const url=URL.createObjectURL(new Blob([JSON.stringify(result,null,2)],{type:'application/json'}));
+  const link=document.createElement('a');
+  link.href=url;
+  link.download='RelayComb-review-'+rows.length/2+'-people.json';
+  link.click();
+  setTimeout(()=>URL.revokeObjectURL(url),5000);
+}
+root.addEventListener('click',e=>{
+  const id=e.target.closest('button')?.dataset.id;
+  if(!id)return;
+  if(phase==='work')return operate(id);
+  if(id==='clear'){if(confirm('清空本页已记录的全部结果？此操作无法撤销。'))reset();return;}
+  ({begin:prepare,second:()=>expose(1),answer,work,home,export:save})[id]?.();
+});
+reset();
+</script>
+</html>

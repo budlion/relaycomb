@@ -104,6 +104,7 @@ function confirmButtonLabel(body, calls) {
 }
 
 export function createCommand({
+  reduced,
   openPlugins,
   openTemplate,
   api,
@@ -404,7 +405,7 @@ export function createCommand({
     // Reuse the outgoing chips for the exit animation. Keyboard routing changes immediately.
     function closeTargets() {
       if (targets.hidden) return;
-      if (!matchMedia('(prefers-reduced-motion: reduce)').matches && targets.animate) {
+      if (!reduced() && targets.animate) {
         const offset = targets.scrollLeft;
         const ghost = document.createElement('div');
         ghost.className = 'departing';
@@ -493,11 +494,13 @@ export function createCommand({
       input.setSelectionRange(next.caret, next.caret);
       edit();
       suggest(false);
-      if (!route.hidden) route.classList.add('just-picked');
+      if (!route.hidden && !reduced()) route.classList.add('just-picked');
     }
-    route.addEventListener('animationend', (e) => {
+    const clearPulse = e => {
       if (e.animationName === 'route-pulse') route.classList.remove('just-picked');
-    });
+    };
+    route.addEventListener('animationend', clearPulse);
+    route.addEventListener('animationcancel', clearPulse);
     function update() {
       const changed = directory();
       if (changed && input.value && seen && !busy) {

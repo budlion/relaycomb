@@ -226,6 +226,11 @@ INSTRUCTIONS = {
 def prompt(stage, context):
     brief = ("Fulfill this advisory role and report findings for the next stage. No commands or direct file changes."
              if stage.startswith("role_") else INSTRUCTIONS[stage])
+    if stage in ("pm", "design", "art") and not (context.get("asking_role") or context.get("task_instruction")):
+        brief += (" Start the final deliverable with a specific Markdown H1 title. Summarize the decision,"
+                  " material risk and proposed next step on separate short lines labeled 结论：, 风险：, 建议：."
+                  " Omit unsupported fields. If your proposal contradicts supplied upstream material,"
+                  " include a 分歧： line quoting both positions. Do not decide for the reviewer.")
     if stage in ("design", "art") or (
         stage.startswith("role_") and context.get("role_skill", "").startswith("【美术资源】")
     ):

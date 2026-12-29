@@ -3,7 +3,7 @@
   grid-template-columns: minmax(0, 1fr);
   gap: 8px;
   color: var(--ink);
-  font-size: 13px;
+  font-size: var(--type-control);
   overflow-wrap: anywhere;
 }
 .wf-plugins .wf-row {
@@ -29,7 +29,7 @@
   padding: 4px 8px;
   color: var(--teal);
   background: var(--tint);
-  font-size: 12px;
+  font-size: var(--type-meta);
   border-radius: 8px;
   font-weight: 550;
 }
@@ -42,7 +42,7 @@
 .wf-plugins [role=alert]:empty { display: none; }
 .wf-plugins small {
   display: block;
-  font-size: 12px;
+  font-size: var(--type-meta);
   line-height: 1.6;
   color: var(--dim);
 }

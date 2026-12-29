@@ -1138,7 +1138,7 @@ final class TeamWebView: WKWebView {
         var classic: Bool?
         var valid: Bool { ["system", "light", "dark"].contains(theme) && (45...70).contains(split) }
     }
-    private let key = "TeamAppearance.v1"
+    static let key = "TeamAppearance.v1"
     private let port: Int
     init(_ controller: WKUserContentController, port: Int) {
         self.port = port
@@ -1149,7 +1149,7 @@ final class TeamWebView: WKWebView {
             controller.addUserScript(WKUserScript(source: "window.teamShortcuts = " + String(decoding: encoded, as: UTF8.self),
                                                    injectionTime: .atDocumentStart, forMainFrameOnly: true))
         }
-        if let saved = UserDefaults.standard.data(forKey: key),
+        if let saved = UserDefaults.standard.data(forKey: Self.key),
            let value = try? JSONDecoder().decode(Settings.self, from: saved), value.valid,
            let encoded = try? JSONEncoder().encode(value) {
             controller.addUserScript(WKUserScript(source: "window.teamPreferences = " + String(decoding: encoded, as: UTF8.self),
@@ -1163,7 +1163,7 @@ final class TeamWebView: WKWebView {
               let raw = try? JSONSerialization.data(withJSONObject: message.body),
               let value = try? JSONDecoder().decode(Settings.self, from: raw), value.valid,
               let encoded = try? JSONEncoder().encode(value) else { return }
-        UserDefaults.standard.set(encoded, forKey: key)
+        UserDefaults.standard.set(encoded, forKey: Self.key)
     }
 }
 
@@ -1272,6 +1272,14 @@ private struct CallPlan: Decodable, Equatable {
     var count: Int { jobs.count }
 }
 
+// Align Team's native chrome with its document and conversation views.
+// Keep system controls and SF Symbols on the native control-size scale.
+private enum TeamType {
+    static let heading = Font.system(size: 16, weight: .semibold)
+    static let body = Font.system(size: 14)
+    static let detail = Font.system(size: 12)
+}
+
 private struct CallCard: View {
     let session: Session
     let stopping: Bool
@@ -1317,16 +1325,16 @@ private struct CallCard: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 11) {
+        VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 10) {
                 Image(systemName: stopping ? "stop.fill" : "bolt")
                     .font(.system(size: 19, weight: .medium))
                     .foregroundStyle(.white).frame(width: 38, height: 38)
                     .background(accent.gradient, in: RoundedRectangle(cornerRadius: 13))
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(session.name + " · 本机项目").font(.system(size: 12)).foregroundStyle(.secondary)
+                    Text(session.name + " · 本机项目").font(TeamType.detail).foregroundStyle(.secondary)
                         .lineLimit(1).truncationMode(.middle).help(session.name)
-                    Text(stopping ? "停止模型调用？" : "开启模型调用？").font(.system(size: 17, weight: .semibold))
+                    Text(stopping ? "停止模型调用？" : "开启模型调用？").font(TeamType.heading)
                 }
             }
             HStack(spacing: 8) {
@@ -1336,14 +1344,14 @@ private struct CallCard: View {
                     } else {
                         VStack(alignment: .leading, spacing: 5) {
                             Text(stopping ? "将停止 \(plan.count) 项需求" : "待领取 · \(plan.count) 项需求")
-                                .font(.body.weight(.semibold))
+                                .font(TeamType.body.weight(.semibold))
                             ScrollView {
                                 LazyVStack(alignment: .leading, spacing: 5) {
                                     ForEach(plan.jobs) { job in
                                         VStack(alignment: .leading, spacing: 2) {
                                             Text("\(job.id) · r\(job.rev)　\(job.title)")
                                             Text(job.roles + " · " + job.providers)
-                                                .font(.system(size: 12)).foregroundStyle(.secondary)
+                                                .font(TeamType.detail).foregroundStyle(.secondary)
                                         }.fixedSize(horizontal: false, vertical: true)
                                     }
                                 }
@@ -1382,7 +1390,7 @@ private struct CallCard: View {
                     Label("远程托管将断开，恢复时需重新邀请。", systemImage: "network")
                 }
                 if changed { Text("任务或工具有变化，请重新核对。").foregroundStyle(.orange) }
-            }.font(.system(size: 13)).foregroundStyle(.primary.opacity(0.76)).fixedSize(horizontal: false, vertical: true)
+            }.font(TeamType.body).foregroundStyle(.primary).fixedSize(horizontal: false, vertical: true)
             HStack(spacing: 8) {
                 Spacer()
                 Button("取消", action: cancel).keyboardShortcut(.cancelAction)
@@ -1391,7 +1399,7 @@ private struct CallCard: View {
                     .buttonStyle(.borderedProminent).tint(accent)
             }.controlSize(.large).buttonBorderShape(.capsule).padding(.top, 4)
         }
-        .padding(18).frame(width: 378)
+        .padding(16).frame(width: 408)
         .background(LinearGradient(colors: [accent.opacity(0.09), .clear, .clear],
                                    startPoint: .topLeading, endPoint: .bottomTrailing))
         .background(Color(nsColor: .controlBackgroundColor))
@@ -1476,12 +1484,12 @@ private struct RelaySheet: View {
             if !target.isEmpty && !kind.accepts(target) {
                 Text(kind == .ssh ? "别名须以英文字母开头，可含数字、点、下划线和短横线，最长 63 个字符。" :
                         "请填写主机名与端口，例如 server.example.com:443。")
-                    .foregroundStyle(.orange).font(.callout)
+                    .foregroundStyle(.orange).font(TeamType.detail)
             }
             Text(kind == .ssh
                  ? "请先配好 SSH 免交互登录并核验主机密钥。中转机须设置 GatewayPorts=no，只监听回环。"
                  : "TLS 在中继服务器解密。中继管理员能读取项目内容和邀请令牌，也能在授权范围内提交变更。授权执行后，还可通过主机调用模型。")
-                .font(.callout).foregroundStyle(.secondary)
+                .font(TeamType.detail).foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
         }
         if let project {
@@ -1497,14 +1505,14 @@ private struct RelaySheet: View {
                         .foregroundStyle(.orange)
                 }
             }
-            .font(.callout).fixedSize(horizontal: false, vertical: true)
+            .font(TeamType.detail).fixedSize(horizontal: false, vertical: true)
             .padding(12).background(.thinMaterial, in: RoundedRectangle(cornerRadius: 12))
         } else {
             SecureField("粘贴主机发来的邀请", text: $entered).onChange(of: entered) { consent = false }
             Toggle("将邀请保存在本机钥匙串，重启后自动重连", isOn: $remember)
-                .font(.callout).onChange(of: remember) { consent = false }
+                .font(TeamType.detail).onChange(of: remember) { consent = false }
             Text("仅在原授权内重连。主动断开会移除保存的邀请。")
-                .font(.caption).foregroundStyle(.secondary)
+                .font(TeamType.detail).foregroundStyle(.secondary)
             if !entered.isEmpty && RelayInvite(entered) == nil {
                 Text("邀请格式不正确，请重新复制完整邀请。").foregroundStyle(.orange)
             }
@@ -1519,9 +1527,9 @@ private struct RelaySheet: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 18) {
+        VStack(alignment: .leading, spacing: 16) {
             Label(project == nil ? "连接远程开发" : "远程托管 · " + (project?.name ?? ""),
-                  systemImage: "network").font(.title2.weight(.semibold)).lineLimit(1)
+                  systemImage: "network").font(TeamType.heading).lineLimit(1).truncationMode(.middle)
             if let granted {
                 Label("邀请 #\(grantedNumber ?? 1) 已生成", systemImage: "checkmark.shield.fill").foregroundStyle(.teal)
                 Text(allowRun ? "已授权查看、登记、执行和调整当前需求成员。" : "只允许查看和登记需求。")
@@ -1532,7 +1540,7 @@ private struct RelaySheet: View {
                 if !failure.isEmpty { Text(failure).foregroundStyle(.orange) }
                 Text("请通过安全渠道把邀请交给受信任的控制端，并单独告知中转地址。关闭此面板后无法再次查看邀请。中继断开时会自动重试，停止托管后邀请失效。")
                 Text("本机剪贴板中的本次复制将于两分钟后清除。")
-                    .foregroundStyle(.secondary).font(.callout)
+                    .foregroundStyle(.secondary).font(TeamType.detail)
                 HStack {
                     Spacer()
                     Button(copied ? "再次复制邀请" : "复制邀请") {
@@ -1571,7 +1579,7 @@ private struct RelaySheet: View {
             }
         }
         .controlSize(.large).buttonBorderShape(.capsule)
-        .padding(24).frame(width: 466).presentationBackground(.ultraThinMaterial)
+        .padding(16).frame(width: 466).presentationBackground(.ultraThinMaterial)
         .onAppear {
             if let route = replacing?.previousRoute {
                 kind = route.kind
@@ -1600,10 +1608,14 @@ private struct ProjectRow: View {
     @State private var confirming = false
     @State private var hovering = false
 
+    // Reserve the same trailing column when a count becomes a review button.
+    // Keep the two live counters on stable baselines across all rows.
+    private var waitingColumn: CGFloat { workspacePicker ? 42 : 96 }
+
     private func counter(_ value: Int, _ title: String, _ color: Color) -> some View {
-        VStack(alignment: .trailing, spacing: 3) {
-            Text("\(value)").font(.headline.monospacedDigit()).foregroundStyle(value > 0 ? color : .secondary)
-            Text(title).font(.caption).foregroundStyle(.secondary)
+        VStack(alignment: .trailing, spacing: 4) {
+            Text("\(value)").font(TeamType.body.weight(.semibold).monospacedDigit()).foregroundStyle(value > 0 ? color : .secondary)
+            Text(title).font(TeamType.detail).foregroundStyle(.secondary)
         }.frame(minWidth: 42, alignment: .trailing)
     }
 
@@ -1650,7 +1662,10 @@ private struct ProjectRow: View {
         } else if let summary = session.summary {
             counter(summary.running, "运行", .teal)
             counter(summary.queued, "排队", .indigo)
-            if !pending { counter(summary.waiting, "待处理", .orange) }
+            if !pending {
+                counter(summary.waiting, "待处理", .orange)
+                    .frame(width: waitingColumn, alignment: .trailing)
+            }
         } else {
             Text("正在连接…").foregroundStyle(.secondary)
         }
@@ -1675,16 +1690,16 @@ private struct ProjectRow: View {
     var body: some View {
         HStack(spacing: 12) {
             Button(action: choose) {
-                HStack(spacing: 14) {
+                HStack(spacing: 12) {
                     Image(systemName: session.remote ? "network" : session.sample ? "play.rectangle.fill" : "folder.fill")
                         .font(.title2).foregroundStyle(.teal.gradient)
                         .frame(width: 38, height: 38)
                         .background(.teal.opacity(0.10), in: RoundedRectangle(cornerRadius: 12))
                     VStack(alignment: .leading, spacing: 4) {
                         HStack(spacing: 6) {
-                            Text(session.name).font(.headline).truncationMode(.middle)
+                            Text(session.name).font(TeamType.body.weight(.semibold)).truncationMode(.middle).help(session.name)
                             if recent {
-                                Text("上次访问").font(.caption.weight(.medium))
+                                Text("上次访问").font(TeamType.detail.weight(.medium))
                                     .padding(.horizontal, 8).padding(.vertical, 3)
                                     .background(.teal.opacity(0.12), in: Capsule())
                                     .fixedSize()
@@ -1695,12 +1710,12 @@ private struct ProjectRow: View {
                         }
                         if pending, let ticket {
                             HStack(spacing: 6) {
-                                Text(ticket.title).font(.body.weight(.medium))
-                                Text(ticket.owner).foregroundStyle(.secondary)
+                                Text(ticket.title).font(TeamType.detail.weight(.medium))
+                                if ticket.owner != "你" { Text(ticket.owner).foregroundStyle(.secondary) }
                                 Text(ticket.reason).foregroundStyle(.orange).layoutPriority(1)
-                            }.font(.callout).help([ticket.title, ticket.owner, ticket.reason].joined(separator: " · "))
+                            }.font(TeamType.detail).help([ticket.title, ticket.owner, ticket.reason].joined(separator: " · "))
                         } else {
-                            Text(detail).font(.caption).foregroundStyle(.secondary)
+                            Text(detail).font(TeamType.detail).foregroundStyle(.secondary).help(detail)
                         }
                     }.lineLimit(1)
                     Spacer(minLength: 0)
@@ -1716,13 +1731,14 @@ private struct ProjectRow: View {
                     }
                 }
                 .buttonStyle(.bordered).tint(.orange)
+                .frame(width: waitingColumn, alignment: .trailing)
                 .help("前往「\(session.name)」的待处理需求")
             }
             Button("关闭项目", systemImage: "xmark.circle.fill") { confirming = true }
                 .buttonStyle(.plain).labelStyle(.iconOnly)
                 .foregroundStyle(.secondary).help("关闭\(session.name)")
         }
-        .padding(.horizontal, 14).padding(.vertical, 11)
+        .padding(.horizontal, 12).padding(.vertical, 8)
         .background(.teal.opacity(highlighted ? 0.14 : hovering ? 0.07 : 0), in: RoundedRectangle(cornerRadius: 14))
         .task(id: session.browser.map { ObjectIdentifier($0.view) }) { await readPending() }
         .onHover { hovering = $0 }
@@ -1768,10 +1784,10 @@ private struct ProjectPicker: View {
     }
 
     var body: some View {
-        VStack(spacing: 14) {
+        VStack(spacing: 12) {
             HStack(spacing: 10) {
                 Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-                TextField("切换项目", text: $query).textFieldStyle(.plain).font(.title3)
+                TextField("切换项目", text: $query).textFieldStyle(.plain).font(TeamType.body)
                     .focused($focused)
                     .onSubmit { if results.indices.contains(index) { workspace.show(results[index]) } }
                     .onKeyPress(.upArrow) { index = max(0, index - 1); return .handled }
@@ -1804,7 +1820,7 @@ private struct ProjectPicker: View {
             }
             .controlSize(.large).buttonBorderShape(.capsule)
         }
-        .padding(18).frame(width: 590)
+        .padding(16).frame(width: 590)
         .presentationBackground(.ultraThinMaterial)
         .onChange(of: results.map(\.id)) { index = 0 }
         .onAppear {
@@ -1817,7 +1833,7 @@ private struct ProjectPicker: View {
 private struct QueueButton: View {
     @ObservedObject var workspace: TeamWorkspace
     var body: some View {
-        Button("项目队列 · \(workspace.projects.count)", systemImage: "square.stack.3d.up") {
+        Button("项目队列 · \(workspace.sessions.count)", systemImage: "square.stack.3d.up") {
             workspace.picking = true
         }
         .labelStyle(.titleAndIcon).keyboardShortcut(TeamCommand.switcher.key).help("切换项目 (⌘K)")
@@ -1870,6 +1886,17 @@ private struct HomeOrbit: View {
     }
 }
 
+private struct TeamMotionEnabled: EnvironmentKey {
+    static let defaultValue = true
+}
+
+private extension EnvironmentValues {
+    var teamMotionEnabled: Bool {
+        get { self[TeamMotionEnabled.self] }
+        set { self[TeamMotionEnabled.self] = newValue }
+    }
+}
+
 private struct HomeEntry: View {
     let symbol: String
     let title: String
@@ -1877,7 +1904,9 @@ private struct HomeEntry: View {
     let accent: Color
     var primary = false
     let action: () -> Void
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
+    @Environment(\.teamMotionEnabled) private var motionEnabled
+    private var reduceMotion: Bool { systemReduceMotion || !motionEnabled }
     @Environment(\.accessibilityReduceTransparency) private var opaque
     @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.isEnabled) private var enabled
@@ -1918,15 +1947,15 @@ private struct HomeEntry: View {
                         .font(.body.weight(.semibold))
                         .offset(x: hovering && !reduceMotion ? 2 : 0, y: hovering && !reduceMotion ? -2 : 0)
                 }
-                .padding(.bottom, 10)
-                Text(title).font(.system(size: 17, weight: .semibold))
-                Text(detail).font(.callout)
+                .padding(.bottom, 8)
+                Text(title).font(TeamType.heading)
+                Text(detail).font(TeamType.detail)
                     .foregroundStyle(primary ? Color.white.opacity(0.93) : .secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
             .foregroundStyle(primary ? Color.white : .primary)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            .padding(20)
+            .padding(16)
             .background { plate }
             .overlay(shape.strokeBorder(primary ? .white.opacity(0.24) :
                 .primary.opacity(contrast == .increased ? 0.48 : 0.06)))
@@ -1934,8 +1963,7 @@ private struct HomeEntry: View {
             .contentShape(shape)
         }
         .buttonStyle(.plain)
-        .offset(y: hovering && !reduceMotion ? -2 : 0)
-        .animation(reduceMotion ? nil : .easeOut(duration: 0.17), value: hovering)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: hovering)
         .onHover { hovering = $0 && enabled }
         .accessibilityLabel(title).accessibilityHint(detail)
     }
@@ -1972,10 +2000,9 @@ private struct ProjectHome: View {
                     .font(.headline)
                     .foregroundStyle(scheme == .dark ? Color.mint : Color(red: 0.02, green: 0.40, blue: 0.36))
                 Text("项目总览")
-                    .font(.system(size: 40, weight: .bold)).accessibilityAddTraits(.isHeader)
-                Text(workspace.sessions.isEmpty ? "选择一个项目，或先用离线示例体验团队协作。" :
-                        "切换项目时，任务继续运行，草稿独立保留。")
-                    .font(.title3).foregroundStyle(.secondary)
+                    .font(.system(size: 28, weight: .semibold)).accessibilityAddTraits(.isHeader)
+                Text("选择一个项目，或先用离线示例体验团队协作。")
+                    .font(TeamType.body).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
             Spacer(minLength: 0)
@@ -2017,8 +2044,8 @@ private struct ProjectHome: View {
     private var queue: some View {
         VStack(spacing: 12) {
             HStack(spacing: 10) {
-                Text("项目总览").font(.title2.bold()).accessibilityAddTraits(.isHeader)
-                Text("\(workspace.sessions.count)").font(.headline.monospacedDigit())
+                Text("项目总览").font(TeamType.heading).accessibilityAddTraits(.isHeader)
+                Text("\(workspace.sessions.count)").font(TeamType.body.weight(.semibold).monospacedDigit())
                     .foregroundStyle(.secondary)
                     .padding(.horizontal, 8).padding(.vertical, 3)
                     .background(.primary.opacity(0.06), in: Capsule())
@@ -2056,7 +2083,7 @@ private struct ProjectHome: View {
     var body: some View {
         GeometryReader { geometry in
             ScrollView {
-                VStack(alignment: .leading, spacing: workspace.sessions.isEmpty ? 32 : 18) {
+                VStack(alignment: .leading, spacing: workspace.sessions.isEmpty ? 24 : 16) {
                     if workspace.sessions.isEmpty {
                         hero
                         entries
@@ -2065,8 +2092,8 @@ private struct ProjectHome: View {
                         queue
                     }
                 }
-                .frame(maxWidth: 940)
-                .padding(.horizontal, 44).padding(.vertical, 38)
+                .frame(maxWidth: workspace.sessions.isEmpty ? 940 : .infinity)
+                .padding(workspace.sessions.isEmpty ? 16 : 8)
                 .frame(maxWidth: .infinity, minHeight: geometry.size.height,
                        alignment: workspace.sessions.isEmpty ? .center : .top)
             }
@@ -2114,14 +2141,14 @@ private struct TeamSurface: View {
         if session.remote {
             if !session.error.isEmpty { return "远程连接已断开" }
             if session.unavailable { return "主机暂时无法访问，正在重试…" }
-            return "RelayComb Team β · 远程连接"
+            return "RelayComb Team · 远程连接"
         }
         if !session.recoveringLinks.isEmpty { return "中继正在重新连接…" }
-        if session.hosting { return "RelayComb Team β · 远程托管中" }
-        if session.sample { return "RelayComb Team β · 关闭后重置" }
+        if session.hosting { return "RelayComb Team · 远程托管中" }
+        if session.sample { return "RelayComb Team · 关闭后重置" }
         if session.browser == nil { return session.error.isEmpty ? "正在连接本机服务…" : "本机服务未启动" }
         if session.unavailable { return "本机服务暂不可用，正在重试…" }
-        return "RelayComb Team β · 本机项目"
+        return "RelayComb Team · 本机项目"
     }
 
     @ViewBuilder private var navigationButtons: some View {
@@ -2203,8 +2230,8 @@ private struct TeamSurface: View {
         HStack(spacing: 10) {
             navigationButtons
             VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(.headline)
-                Text(subtitle).font(.caption).foregroundStyle(.secondary)
+                Text(title).font(TeamType.body.weight(.semibold)).truncationMode(.middle)
+                Text(subtitle).font(TeamType.detail).foregroundStyle(.secondary)
             }.lineLimit(1)
             Spacer(minLength: 8)
             projectButtons
@@ -2350,6 +2377,22 @@ private struct TeamWindow: View {
     @Binding var monitoring: Bool
     @State private var sampleBridge: CanvasBridge?
     @State private var homeVisible = false
+    @AppStorage(TeamAppearance.key) private var presentation: Data?
+
+    private var preferences: TeamAppearance.Settings? {
+        guard let presentation,
+              let settings = try? JSONDecoder().decode(TeamAppearance.Settings.self, from: presentation),
+              settings.valid else { return nil }
+        return settings
+    }
+
+    private var teamColorScheme: ColorScheme? {
+        switch preferences?.theme {
+        case "dark": return .dark
+        case "light": return .light
+        default: return nil
+        }
+    }
 
     private func showMonitor() { monitoring = true }
     private func showTeam() { monitoring = false }
@@ -2372,10 +2415,12 @@ private struct TeamWindow: View {
                     .id(active.id)
             } else {
                 ProjectHome(workspace: workspace, showMonitor: showMonitor)
+                    .environment(\.teamMotionEnabled, preferences?.motion != false)
                     .onAppear { homeVisible = true }
                     .onDisappear { homeVisible = false }
             }
         }
+        .preferredColorScheme(monitoring ? nil : teamColorScheme)
         .background { TeamCloseObserver(workspace: workspace) }
         .onAppear {
             termination.workspace = workspace
@@ -2468,6 +2513,15 @@ private struct TeamWindow: View {
             exit(1)
         }
         let view = browser.view
+        #if TEAM_REVIEW_QA
+        await verify("same-name documents remain isolated between revisions in WKWebView", attempts: 1) {
+            await ReviewAcceptance.versions(view)
+        }
+        await verify("native accessibility names and keyboard navigation in WKWebView", attempts: 1) {
+            await ReviewAcceptance.access(view)
+        }
+        await ReviewAcceptance.capturePDF(view)
+        #endif
         for (index, selector) in [".viewer-md table", ".viewer-is-pdf iframe", ".viewer-image",
                                   ".viewer-is-page iframe[sandbox]", ".viewer-is-html iframe[sandbox]"].enumerated() {
             _ = try? await view.evaluateJavaScript("document.querySelector('[data-desk=\"example:\(index)\"]')?.click()")
@@ -2479,6 +2533,13 @@ private struct TeamWindow: View {
                     })()
                     """)) as? Bool == true
             }
+            #if TEAM_REVIEW_QA
+            if index == 1 {
+                await verify("PDFKit renders both reviewed PDF pages with distinct visible content", attempts: 1) {
+                    await ReviewAcceptance.pdf(view)
+                }
+            }
+            #endif
         }
         _ = try? await view.evaluateJavaScript("document.querySelector('.viewer-graph').click()")
         await verify("all members, 13 direct contacts, Shift+Enter and keyboard mention without a sheet") {
@@ -2631,6 +2692,9 @@ private struct TeamWindow: View {
             if NSApp.activationPolicy() != .regular { NSApp.setActivationPolicy(.regular) }
             NSApp.activate(ignoringOtherApps: true)
             window.makeKeyAndOrderFront(nil)
+            #if TEAM_REVIEW_QA
+            print("QA · foreground active=\(NSApp.isActive), key=\(window.isKeyWindow), visible=\(window.isVisible)")
+            #endif
             await verify("foreground QA window ready for Space transition") {
                 NSApp.isActive && window.isKeyWindow && window.isVisible && !window.inLiveResize
             }
