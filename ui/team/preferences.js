@@ -1,0 +1,437 @@
+const TABS = [
+  ['project', '项目与执行'],
+  ['appearance', '外观与布局'],
+  ['roles', '角色与技能'],
+  ['shortcuts', '快捷键'],
+];
+
+const THEMES = [
+  ['system', '跟随系统'],
+  ['light', '浅色'],
+  ['dark', '深色'],
+];
+
+const ROLE_ACTIONS = [
+  ['library', '角色库', '查看角色职责、技能与工具', '打开'],
+  ['recipe', '流程编排', '设置新需求的复核顺序', '管理'],
+  ['history', '记忆与历史', '查看交接记录、讨论与关键决定', '查看'],
+];
+
+const SHORTCUTS = [
+  ['发送消息', ['Enter']],
+  ['换行', ['Shift', 'Enter']],
+  ['提及成员', ['@']],
+  ['关闭弹窗或取消', ['Esc']],
+];
+
+let activeDialog = null;
+
+function el(tag, props, ...children) {
+  const node = document.createElement(tag);
+  if (props) {
+    for (const [k, v] of Object.entries(props)) {
+      if (v == null || v === false) continue;
+      if (
+        k === 'className' ||
+        k === 'checked' ||
+        k === 'disabled' ||
+        k === 'hidden' ||
+        k === 'value' ||
+        k === 'tabIndex'
+      ) {
+        node[k] = v;
+      } else if (k === 'text') {
+        node.textContent = v;
+      } else if (k === 'dataset') {
+        Object.assign(node.dataset, v);
+      } else if (k.startsWith('on') && typeof v === 'function') {
+        node.addEventListener(k.slice(2).toLowerCase(), v);
+      } else if (v === true) {
+        node.setAttribute(k, '');
+      } else {
+        node.setAttribute(k, String(v));
+      }
+    }
+  }
+  for (const child of children.flat()) {
+    if (child != null && child !== false) {
+      node.append(typeof child === 'string' ? document.createTextNode(child) : child);
+    }
+  }
+  return node;
+}
+
+const normTheme = (v) => (v === 'light' || v === 'dark' || v === 'system' ? v : 'system');
+
+const clampSplit = (v) => {
+  const n = typeof v === 'number' ? v : Number(v);
+  return v != null && v !== '' && Number.isFinite(n) ? Math.min(70, Math.max(45, Math.round(n))) : 55;
+};
+
+function row(title, desc, control) {
+  return el(
+    'div',
+    { className: 'cp-row' },
+    el(
+      'div',
+      { className: 'cp-row-copy' },
+      el('div', { className: 'cp-row-title', text: title }),
+      desc ? el('p', { className: 'cp-row-desc', text: desc }) : null,
+    ),
+    el('div', { className: 'cp-row-ctrl' }, control),
+  );
+}
+
+export function openPreferences({
+  project = '',
+  access = '',
+  writable = false,
+  canSetup = false,
+  prefs = {},
+  onChange,
+  onAction,
+} = {}) {
+  if (activeDialog) {
+    activeDialog.close();
+    activeDialog.remove();
+    activeDialog = null;
+  }
+
+  const prevFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+  const isWritable = Boolean(writable);
+  const projectLabel = String(project || '未选择项目');
+  const accessLabel = String(access || '默认权限');
+
+  const state = {
+    theme: normTheme(prefs?.theme),
+    motion: prefs?.motion !== false,
+    overview: Boolean(prefs?.overview),
+    split: clampSplit(prefs?.split),
+  };
+
+  let pendingAction = null;
+  let closed = false;
+
+  const dialog = el('dialog', {
+    className: 'cp-dialog',
+    'aria-labelledby': 'cp-title',
+    dataset: { theme: state.theme, motion: state.motion ? 'on' : 'off' },
+  });
+
+  const commit = (patch) => {
+    Object.assign(state, patch);
+    state.theme = normTheme(state.theme);
+    state.motion = Boolean(state.motion);
+    state.overview = Boolean(state.overview);
+    state.split = clampSplit(state.split);
+    dialog.dataset.theme = state.theme;
+    dialog.dataset.motion = state.motion ? 'on' : 'off';
+    onChange?.({ ...state });
+  };
+
+  const triggerAction = (action) => {
+    if (action === 'initialize' && !canSetup) return;
+    pendingAction = action;
+    dialog.close();
+  };
+
+  const tabBtns = [];
+  const panels = new Map();
+
+  const selectTab = (id, moveFocus = false) => {
+    tabBtns.forEach((btn) => {
+      const active = btn.dataset.tab === id;
+      btn.setAttribute('aria-selected', String(active));
+      btn.tabIndex = active ? 0 : -1;
+      if (active && moveFocus) btn.focus();
+    });
+    panels.forEach((panel, key) => {
+      panel.hidden = key !== id;
+    });
+  };
+
+  const onTabKeydown = (e) => {
+    const keys = ['ArrowDown', 'ArrowUp', 'ArrowRight', 'ArrowLeft', 'Home', 'End'];
+    if (!keys.includes(e.key)) return;
+    e.preventDefault();
+    const cur = tabBtns.indexOf(e.currentTarget);
+    let next = cur;
+    if (e.key === 'ArrowDown' || e.key === 'ArrowRight') next = (cur + 1) % tabBtns.length;
+    else if (e.key === 'ArrowUp' || e.key === 'ArrowLeft') next = (cur - 1 + tabBtns.length) % tabBtns.length;
+    else if (e.key === 'Home') next = 0;
+    else if (e.key === 'End') next = tabBtns.length - 1;
+    selectTab(tabBtns[next].dataset.tab, true);
+  };
+
+  const nav = el(
+    'nav',
+    { className: 'cp-nav', role: 'tablist', 'aria-label': '设置分类' },
+    TABS.map(([id, label], i) => {
+      const btn = el('button', {
+        type: 'button',
+        className: 'cp-tab',
+        id: `cp-tab-${id}`,
+        role: 'tab',
+        'aria-controls': `cp-panel-${id}`,
+        'aria-selected': String(i === 0),
+        tabIndex: i === 0 ? 0 : -1,
+        dataset: { tab: id },
+        text: label,
+        onClick: () => selectTab(id),
+        onKeydown: onTabKeydown,
+      });
+      tabBtns.push(btn);
+      return btn;
+    }),
+  );
+
+  // 1. 项目与执行
+  const projectPanel = el(
+    'section',
+    { className: 'cp-panel', id: 'cp-panel-project', role: 'tabpanel', 'aria-labelledby': 'cp-tab-project' },
+    el('h3', { className: 'cp-heading', text: '项目与执行' }),
+    el(
+      'div',
+      { className: 'cp-card' },
+      row(
+        '当前项目',
+        '当前会话绑定的工作区路径或名称',
+        el('span', { className: 'cp-value', title: projectLabel, text: projectLabel }),
+      ),
+      row(
+        '执行权限',
+        '当前工作区访问策略与写入状态',
+        el(
+          'div',
+          { className: 'cp-inline' },
+          el('span', { className: 'cp-value', title: accessLabel, text: accessLabel }),
+          el('span', {
+            className: 'cp-badge',
+            dataset: { tone: isWritable ? 'ok' : 'muted' },
+            text: isWritable ? '可写' : '只读',
+          }),
+        ),
+      ),
+    ),
+    el('p', { className: 'cp-note', text: '本机调用从 Mac 工具栏开启，远程权限由主机授权' }),
+    el(
+      'div',
+      { className: 'cp-card' },
+      row(
+        '项目初始化检查',
+        canSetup ? '检查本地仓库与可选发布服务' : '请在可写的主机项目中检查',
+        el('button', {
+          type: 'button',
+          className: 'cp-btn cp-btn-accent',
+          disabled: !canSetup,
+          text: '运行检查',
+          onClick: () => triggerAction('initialize'),
+        }),
+      ),
+    ),
+  );
+
+  // 2. 外观与布局
+  const splitOut = el('output', { className: 'cp-range-val', text: `${state.split}%` });
+  const splitInput = el('input', {
+    type: 'range',
+    className: 'cp-range',
+    min: 45,
+    max: 70,
+    step: 1,
+    value: state.split,
+    'aria-label': '分栏宽度比例',
+    onInput: (e) => {
+      const val = clampSplit(e.target.value);
+      splitOut.textContent = `${val}%`;
+      commit({ split: val });
+    },
+  });
+
+  const themeSeg = el(
+    'div',
+    { className: 'cp-seg', role: 'radiogroup', 'aria-label': '外观主题' },
+    THEMES.map(([val, label]) =>
+      el(
+        'label',
+        { className: 'cp-seg-item' },
+        el('input', {
+          type: 'radio',
+          name: 'cp-theme',
+          value: val,
+          checked: state.theme === val,
+          onChange: () => commit({ theme: val }),
+        }),
+        el('span', { text: label }),
+      ),
+    ),
+  );
+
+  const appearancePanel = el(
+    'section',
+    {
+      className: 'cp-panel',
+      id: 'cp-panel-appearance',
+      role: 'tabpanel',
+      'aria-labelledby': 'cp-tab-appearance',
+      hidden: true,
+    },
+    el('h3', { className: 'cp-heading', text: '外观与布局' }),
+    el(
+      'div',
+      { className: 'cp-card' },
+      row('主题外观', '切换浅色、深色或跟随系统', themeSeg),
+      row(
+        '界面动效',
+        '开启窗口与状态切换的平滑过渡',
+        el('input', {
+          type: 'checkbox',
+          role: 'switch',
+          className: 'cp-switch',
+          'aria-label': '界面动效',
+          checked: state.motion,
+          onChange: (e) => commit({ motion: e.target.checked }),
+        }),
+      ),
+    ),
+    el(
+      'div',
+      { className: 'cp-card' },
+      row(
+        '工作区概览',
+        '在主视图中展示任务摘要与状态栏',
+        el('input', {
+          type: 'checkbox',
+          role: 'switch',
+          className: 'cp-switch',
+          'aria-label': '工作区概览',
+          checked: state.overview,
+          onChange: (e) => commit({ overview: e.target.checked }),
+        }),
+      ),
+      row(
+        '主副分栏比例',
+        '调节主内容区占比（45%–70%）',
+        el('div', { className: 'cp-range-wrap' }, splitInput, splitOut),
+      ),
+    ),
+  );
+
+  // 3. 角色与技能
+  const rolesPanel = el(
+    'section',
+    {
+      className: 'cp-panel',
+      id: 'cp-panel-roles',
+      role: 'tabpanel',
+      'aria-labelledby': 'cp-tab-roles',
+      hidden: true,
+    },
+    el('h3', { className: 'cp-heading', text: '角色与技能' }),
+    el(
+      'div',
+      { className: 'cp-card' },
+      ROLE_ACTIONS.map(([act, title, desc, btnText]) =>
+        row(
+          title,
+          desc,
+          el('button', {
+            type: 'button',
+            className: 'cp-btn',
+            text: btnText,
+            onClick: () => triggerAction(act),
+          }),
+        ),
+      ),
+    ),
+  );
+
+  // 4. 快捷键
+  const shortcutsPanel = el(
+    'section',
+    {
+      className: 'cp-panel',
+      id: 'cp-panel-shortcuts',
+      role: 'tabpanel',
+      'aria-labelledby': 'cp-tab-shortcuts',
+      hidden: true,
+    },
+    el('h3', { className: 'cp-heading', text: '快捷键' }),
+    el(
+      'div',
+      { className: 'cp-card' },
+      SHORTCUTS.map(([label, keys]) =>
+        row(
+          label,
+          '',
+          el(
+            'span',
+            { className: 'cp-keys' },
+            keys.flatMap((k, idx) =>
+              idx
+                ? [el('span', { className: 'cp-key-sep', text: '+' }), el('kbd', { text: k })]
+                : [el('kbd', { text: k })],
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
+
+  panels.set('project', projectPanel);
+  panels.set('appearance', appearancePanel);
+  panels.set('roles', rolesPanel);
+  panels.set('shortcuts', shortcutsPanel);
+
+  const shell = el(
+    'div',
+    { className: 'cp-shell' },
+    el(
+      'aside',
+      { className: 'cp-sidebar' },
+      el('h2', { className: 'cp-title', id: 'cp-title', text: '设置' }),
+      nav,
+    ),
+    el(
+      'div',
+      { className: 'cp-main' },
+      el(
+        'header',
+        { className: 'cp-header' },
+        el('span', { className: 'cp-header-project', title: projectLabel, text: projectLabel }),
+        el('button', {
+          type: 'button',
+          className: 'cp-close',
+          'aria-label': '关闭设置',
+          text: '×',
+          onClick: () => dialog.close(),
+        }),
+      ),
+      el('div', { className: 'cp-body' }, projectPanel, appearancePanel, rolesPanel, shortcutsPanel),
+    ),
+  );
+
+  dialog.append(shell);
+  dialog.addEventListener('click', (e) => {
+    if (e.target === dialog) dialog.close();
+  });
+
+  dialog.addEventListener('close', () => {
+    if (closed) return;
+    closed = true;
+    dialog.remove();
+    if (activeDialog === dialog) activeDialog = null;
+    if (pendingAction) {
+      const act = pendingAction;
+      pendingAction = null;
+      onAction?.(act);
+    } else if (prevFocus?.isConnected) {
+      prevFocus.focus();
+    }
+  });
+
+  document.body.append(dialog);
+  activeDialog = dialog;
+  dialog.showModal();
+  return { close: () => dialog.close() };
+}

@@ -1,0 +1,525 @@
+/* One type scale for node inspection. Keep the document and canvas independent. */
+.lens {
+  --lens-heading: 14px;
+  --lens-body: 13px;
+  --lens-meta: 12px;
+  font-size: var(--lens-body);
+  position: relative;
+  padding: 10px 16px 12px;
+}
+@media (min-width: 800px) {
+  .lens {
+    align-self: start;
+    max-height: 100%;
+  }
+  .shell:has(+ #team-ask:not([hidden])) .lens {
+    max-height: calc(100% - var(--ask-space, 0px));
+  }
+}
+.lens .lensbody {
+  gap: 8px;
+}
+.lens .sidecap {
+  margin-bottom: 6px;
+  min-height: 28px;
+  gap: 4px;
+}
+.lens .sidecap .ctrl {
+  margin-inline-start: -6px;
+  min-height: 28px;
+  padding: 4px;
+  gap: 4px;
+}
+.lens .icon {
+  width: 28px;
+  height: 28px;
+  color: var(--dim);
+  box-shadow: none;
+  background: transparent;
+}
+.lens .icon svg {
+  width: 16px;
+  height: 16px;
+}
+.lens .badge {
+  font-size: var(--lens-meta);
+  background: none;
+  padding: 0;
+  font-weight: 500;
+}
+.lens :is(h4, small, .ctrl.text) {
+  font-size: var(--lens-meta);
+  letter-spacing: normal;
+}
+.lens :is(h2, h3) {
+  font-size: var(--lens-heading);
+}
+.lens :is(summary, .details, .row, .info) {
+  font-size: var(--lens-body);
+}
+.lens .details {
+  line-height: 1.55;
+  margin-top: 4px;
+  color: var(--ink);
+}
+.lens summary {
+  font-weight: 550;
+  color: var(--dim);
+  min-height: 26px;
+}
+.lens .group {
+  padding: 0;
+  background: none;
+  box-shadow: none;
+}
+.lens .row {
+  padding-block: 7px;
+}
+.node-overview:empty {
+  display: none;
+}
+.node-title,
+.node-parents,
+.parent-link,
+.spec,
+.lookup,
+.pickers label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.node-title {
+  gap: 6px;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+.node-title [data-act='next'] {
+  margin-inline: -9px -4px;
+}
+.lens .sidecap .wrap {
+  flex: none;
+  gap: 4px;
+  margin-inline-end: -5px;
+}
+.lens .node-title h2 {
+  font-size: var(--lens-body);
+  line-height: 1.45;
+  font-weight: 550;
+  letter-spacing: normal;
+  overflow-wrap: anywhere;
+}
+.lens:has(.node-settings) .sidecap {
+  padding-inline-end: 32px;
+}
+.member-info {
+  position: relative;
+  margin-inline: -6px;
+  padding-inline: 6px;
+  border-radius: 10px;
+}
+.member-info[aria-current='true'] {
+  background: var(--tint);
+}
+.member-info > .icon {
+  position: absolute;
+  inset: 4px 6px auto auto;
+  color: var(--teal);
+  background: var(--tint);
+}
+.member-info .person {
+  color: var(--ink);
+  padding-block: 7px;
+  gap: 8px;
+}
+.member-info:has(> .icon) .person {
+  padding-inline-end: 38px;
+}
+.member-info > .run-stop {
+  inset-inline-end: 39px;
+  color: var(--dim);
+  background: transparent;
+}
+.member-info > .run-stop:hover {
+  color: var(--ink);
+  background: var(--tint);
+}
+.member-info:has(> .run-stop) .person {
+  padding-inline-end: 70px;
+}
+.member-info summary:hover b {
+  color: var(--teal);
+}
+.member-id {
+  flex: 1;
+  min-width: 0;
+}
+.member-id b {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: var(--lens-body);
+  line-height: 22px;
+  font-weight: 600;
+  letter-spacing: normal;
+}
+.member-id b svg {
+  color: var(--dim);
+}
+details[open] > summary .member-id b svg {
+  transform: rotate(90deg);
+}
+.person small {
+  line-height: 18px;
+  margin: 0;
+}
+.member-state {
+  white-space: nowrap;
+  display: inline-flex;
+  gap: 4px;
+  align-items: center;
+}
+.member-state.live {
+  color: var(--teal);
+}
+.member-state .signal {
+  display: inline-block;
+  background: currentColor;
+  border-radius: 50%;
+  width: 6px;
+  height: 6px;
+}
+/* Also remove the closed actions from layout in embedded WebKit. */
+details[data-member-key]:not([open]) > .member-tools {
+  display: none;
+}
+.member-tools {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 0 5px 25px;
+  min-width: 0;
+}
+.member-actions {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  padding: 2px;
+  gap: 3px;
+  border-radius: 12px;
+  background: var(--glass);
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+.member-actions .icon {
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border-radius: 9px;
+}
+.member-actions .icon:is(:hover, :focus-visible) {
+  background: var(--tint);
+  color: var(--teal);
+}
+.member-actions .defined {
+  color: var(--teal);
+}
+.member-meta {
+  color: var(--dim);
+  line-height: 18px;
+  font-variant-numeric: tabular-nums;
+  cursor: help;
+  white-space: nowrap;
+}
+.lens .info.retry-hint {
+  padding: 7px 10px;
+  border-radius: 10px;
+}
+.member-tools small:not(.member-meta) {
+  overflow-wrap: anywhere;
+}
+.member-id b {
+  overflow-wrap: anywhere;
+}
+.node-parents {
+  gap: 14px;
+  align-items: baseline;
+}
+.node-parents > div {
+  flex: 1;
+  min-width: 0;
+}
+.parent-link {
+  width: 100%;
+  min-height: 30px;
+  font-size: var(--lens-body);
+  font-weight: 500;
+  border-radius: 6px;
+}
+.parent-link small {
+  margin-inline-start: auto;
+  flex: none;
+}
+/* The native disclosure stays keyboard-operable. Only its trigger sits in the title row. */
+.node-settings:not([open]),
+.node-settings > summary {
+  position: absolute;
+  inset-block-start: 10px;
+  inset-inline-end: 11px;
+}
+.node-settings:not([open]) > summary {
+  position: static;
+}
+.node-settings > summary {
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+}
+.node-settings[open] > summary,
+.node-settings > summary:hover {
+  color: var(--teal);
+  background: var(--tint);
+}
+.node-options {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 4px;
+  border-bottom: 1px solid var(--line);
+  padding: 6px 0 10px;
+}
+.node-options > .split {
+  margin-bottom: 4px;
+}
+.delivery {
+  padding-top: 6px;
+  border-top: 1px solid var(--line);
+}
+.lens .delivery > summary {
+  font-weight: 450;
+  min-height: 28px;
+}
+.delivery > summary:hover,
+.delivery > summary > svg {
+  color: var(--teal);
+}
+.delivery > summary small {
+  color: var(--amber);
+  white-space: nowrap;
+}
+.delivery .preview {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.delivery .fold {
+  margin-inline-start: auto;
+}
+.delivery[open] .fold {
+  transform: rotate(90deg);
+}
+.delivery[open] .preview,
+.delivery:not([open]) .full-label {
+  display: none;
+}
+.node-options > button {
+  justify-content: flex-start;
+  width: 100%;
+  padding: 5px 6px;
+  color: var(--dim);
+  border-radius: 8px;
+  font-size: var(--lens-meta);
+  min-height: 32px;
+}
+.spec strong {
+  color: var(--teal);
+  overflow-wrap: anywhere;
+  font-weight: 500;
+  margin-left: auto;
+}
+
+.config-form,
+.pickers,
+.roster {
+  display: grid;
+  gap: 12px;
+}
+.pickers {
+  grid-template-columns: repeat(auto-fit, minmax(145px, 1fr));
+}
+.pickers label,
+.lookup {
+  font-size: 13px;
+  font-weight: 500;
+  padding: 10px;
+  border-radius: 14px;
+  min-width: 0;
+  cursor: pointer;
+}
+.lookup {
+  text-align: left;
+  justify-content: flex-start;
+}
+.lookup span {
+  overflow-wrap: anywhere;
+}
+.pickers input,
+.lookup input {
+  width: 16px;
+  height: 16px;
+  accent-color: var(--teal);
+  margin: 0;
+}
+.pickers label {
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+.pickers label:has(:checked),
+.lookup:has(:checked) {
+  color: var(--teal);
+  background: var(--tint);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--teal) 36%, transparent);
+}
+.roster {
+  gap: 3px;
+  max-height: clamp(155px, 31vh, 360px);
+  overflow: auto;
+}
+.lookup small {
+  margin-left: auto;
+  white-space: nowrap;
+}
+#modal [hidden] {
+  display: none;
+}
+#maptop {
+  padding: 0;
+  flex-wrap: nowrap;
+  gap: 3px;
+}
+#maptop > .ctrl {
+  flex: none;
+  white-space: nowrap;
+}
+#maptop .wrap {
+  min-width: 0;
+  justify-content: center;
+}
+#maptop .status {
+  white-space: normal;
+}
+#maptop > .ctrl.text {
+  padding: 5px 8px;
+}
+#maptop > .ctrl:hover,
+.lookup:hover {
+  background: var(--tint);
+}
+@container canvas (max-width: 510px) {
+  #maptop .wrap .status {
+    display: none;
+  }
+  #maptop .wrap:empty {
+    display: none;
+  }
+}
+@media (min-width: 1201px) {
+  .shell.expanded {
+    grid-template-columns: var(--rail-width, 206px) minmax(0, 1fr) min(44vw, 610px);
+  }
+}
+@media (min-width: 800px) and (max-width: 1200px) {
+  .shell.expanded {
+    grid-template-columns: minmax(0, 1fr) min(48vw, 525px);
+  }
+}
+@media (min-width: 800px) and (prefers-reduced-motion: no-preference) {
+  .shell {
+    transition: grid-template-columns 0.23s cubic-bezier(0.22, 0.7, 0.2, 1);
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .member-id b svg,
+  .delivery .fold {
+    transition: transform 160ms cubic-bezier(0.2, 0, 0, 1);
+  }
+  .lens.entering .member-state.live > :is(.signal, svg) {
+    transform-origin: center;
+    animation: lens-signal 320ms ease-out;
+  }
+  .lens .revealed {
+    animation: lens-reveal 160ms ease-out;
+  }
+  @keyframes lens-signal {
+    from {
+      opacity: 0.45;
+      transform: scale(0.75);
+    }
+    65% {
+      transform: scale(1.12);
+    }
+  }
+  @keyframes lens-reveal {
+    from {
+      opacity: 0;
+      transform: translateY(-3px);
+    }
+  }
+}
+@media (max-width: 799px) {
+  .sidecap [data-act='expand'] {
+    display: none;
+  }
+}
+/* The dock keeps its own grid row. Status messages take up only their actual
+   height above it, even when the composer is hidden or wraps on a small Mac. */
+.team-shelf {
+  grid-area: dock;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  min-width: 0;
+}
+.team-shelf #dock {
+  align-self: center;
+}
+.team-shelf #flash {
+  position: static;
+  transform: none;
+  width: fit-content;
+  max-width: min(98%, 520px);
+  max-height: 0;
+  overflow: hidden;
+  text-align: center;
+  padding: 0 14px;
+  border-radius: 16px;
+  line-height: 1.45;
+  font-size: 12.5px;
+  font-weight: 540;
+}
+.team-shelf #flash.open {
+  max-height: min(18dvh, 120px);
+  margin-top: 5px;
+  padding-block: 7px;
+  overflow: auto;
+  pointer-events: auto;
+  user-select: text;
+  box-shadow: var(--elev);
+}
+@media (max-width: 799px) {
+  .team-shelf {
+    display: contents;
+  }
+  .team-shelf #flash {
+    order: 1;
+    align-self: center;
+    position: sticky;
+    bottom: max(env(safe-area-inset-bottom), 10px);
+  }
+  .team-shelf #dock {
+    margin-bottom: env(safe-area-inset-bottom);
+  }
+}
+@media (max-height: 680px) {
+  #rail {
+    gap: 5px;
+  }
+}

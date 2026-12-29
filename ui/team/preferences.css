@@ -1,0 +1,489 @@
+.cp-dialog {
+  color-scheme: light dark;
+  --cp-bg: light-dark(#ffffff, #191b1d);
+  --cp-sidebar: light-dark(#f6f7f8, #141618);
+  --cp-surface: light-dark(#ffffff, #202326);
+  --cp-surface-2: light-dark(#f1f3f5, #282c30);
+  --cp-hover: light-dark(rgba(15, 23, 28, 0.045), rgba(255, 255, 255, 0.06));
+  --cp-line: light-dark(rgba(15, 23, 28, 0.09), rgba(255, 255, 255, 0.1));
+  --cp-line-strong: light-dark(rgba(15, 23, 28, 0.17), rgba(255, 255, 255, 0.18));
+  --cp-fg: light-dark(#15181b, #edf0f2);
+  --cp-muted: light-dark(#5f6971, #9aa4ad);
+  --cp-accent: light-dark(#0f766e, #2dd4bf);
+  --cp-accent-soft: light-dark(rgba(15, 118, 110, 0.1), rgba(45, 212, 191, 0.14));
+  --cp-accent-fg: light-dark(#ffffff, #072220);
+  --cp-shadow: light-dark(0 18px 48px rgba(15, 23, 28, 0.16), 0 24px 60px rgba(0, 0, 0, 0.56));
+  --cp-backdrop: light-dark(rgba(15, 23, 28, 0.26), rgba(0, 0, 0, 0.56));
+
+  margin: auto;
+  padding: 0;
+  width: min(680px, calc(100vw - 24px));
+  max-width: none;
+  height: min(468px, calc(100dvh - 24px));
+  max-height: none;
+  border: 1px solid var(--cp-line-strong);
+  border-radius: 14px;
+  background: var(--cp-bg);
+  color: var(--cp-fg);
+  box-shadow: var(--cp-shadow);
+  overflow: hidden;
+  font:
+    13px/1.45 -apple-system,
+    BlinkMacSystemFont,
+    'SF Pro Text',
+    'PingFang SC',
+    'Hiragino Sans GB',
+    'Microsoft YaHei',
+    sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+
+.cp-dialog[data-theme='light'] {
+  color-scheme: light;
+}
+.cp-dialog[data-theme='dark'] {
+  color-scheme: dark;
+}
+
+.cp-dialog::backdrop {
+  background: var(--cp-backdrop);
+  backdrop-filter: blur(4px);
+}
+
+.cp-dialog *,
+.cp-dialog *::before,
+.cp-dialog *::after {
+  box-sizing: border-box;
+}
+
+.cp-dialog button {
+  appearance: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.cp-dialog button:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.cp-dialog :focus-visible {
+  outline: 2px solid var(--cp-accent);
+  outline-offset: 2px;
+}
+
+.cp-dialog .cp-shell {
+  display: grid;
+  grid-template-columns: 168px minmax(0, 1fr);
+  height: 100%;
+}
+
+.cp-dialog .cp-sidebar {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px 10px;
+  background: var(--cp-sidebar);
+  border-right: 1px solid var(--cp-line);
+  min-width: 0;
+}
+
+.cp-dialog .cp-title {
+  margin: 0;
+  padding: 2px 8px;
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+}
+
+.cp-dialog .cp-nav {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.cp-dialog .cp-tab {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  padding: 7px 10px;
+  border-radius: 8px;
+  color: var(--cp-muted);
+  text-align: left;
+  white-space: nowrap;
+  transition:
+    background-color 140ms ease,
+    color 140ms ease;
+}
+
+.cp-dialog .cp-tab:hover {
+  background: var(--cp-hover);
+  color: var(--cp-fg);
+}
+
+.cp-dialog .cp-tab[aria-selected='true'] {
+  background: var(--cp-accent-soft);
+  color: var(--cp-accent);
+  font-weight: 500;
+}
+
+.cp-dialog .cp-main {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+.cp-dialog .cp-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 14px 10px 20px;
+  border-bottom: 1px solid var(--cp-line);
+}
+
+.cp-dialog .cp-header-project {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  color: var(--cp-muted);
+}
+
+.cp-dialog .cp-close {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 26px;
+  height: 26px;
+  border-radius: 7px;
+  color: var(--cp-muted);
+  font-size: 17px;
+  line-height: 1;
+  transition:
+    background-color 140ms ease,
+    color 140ms ease;
+}
+
+.cp-dialog .cp-close:hover {
+  background: var(--cp-hover);
+  color: var(--cp-fg);
+}
+
+.cp-dialog .cp-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 16px 20px 20px;
+}
+
+.cp-dialog .cp-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.cp-dialog .cp-panel[hidden] {
+  display: none;
+}
+
+.cp-dialog .cp-heading {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.cp-dialog .cp-card {
+  background: var(--cp-surface);
+  border: 1px solid var(--cp-line);
+  border-radius: 10px;
+  overflow: hidden;
+}
+
+.cp-dialog .cp-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 11px 14px;
+}
+
+.cp-dialog .cp-row + .cp-row {
+  border-top: 1px solid var(--cp-line);
+}
+
+.cp-dialog .cp-row-copy {
+  min-width: 0;
+}
+
+.cp-dialog .cp-row-title {
+  font-weight: 500;
+  color: var(--cp-fg);
+}
+
+.cp-dialog .cp-row-desc {
+  margin: 2px 0 0;
+  font-size: 12px;
+  color: var(--cp-muted);
+}
+
+.cp-dialog .cp-row-ctrl {
+  flex: none;
+  display: flex;
+  align-items: center;
+  max-width: 52%;
+}
+
+.cp-dialog .cp-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.cp-dialog .cp-value {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12.5px;
+  color: var(--cp-muted);
+}
+
+.cp-dialog .cp-badge {
+  flex: none;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 500;
+  background: var(--cp-surface-2);
+  color: var(--cp-muted);
+  border: 1px solid var(--cp-line);
+}
+
+.cp-dialog .cp-badge[data-tone='ok'] {
+  background: var(--cp-accent-soft);
+  color: var(--cp-accent);
+  border-color: transparent;
+}
+
+.cp-dialog .cp-note {
+  margin: 0;
+  padding: 9px 12px;
+  border-radius: 9px;
+  border: 1px solid var(--cp-line);
+  background: var(--cp-sidebar);
+  font-size: 12px;
+  color: var(--cp-muted);
+}
+
+.cp-dialog .cp-btn {
+  padding: 5px 12px;
+  border-radius: 7px;
+  border: 1px solid var(--cp-line-strong);
+  background: var(--cp-surface);
+  color: var(--cp-fg);
+  font-size: 12.5px;
+  font-weight: 500;
+  white-space: nowrap;
+  transition:
+    background-color 140ms ease,
+    border-color 140ms ease;
+}
+
+.cp-dialog .cp-btn:hover:not(:disabled) {
+  background: var(--cp-surface-2);
+}
+
+.cp-dialog .cp-btn-accent {
+  border-color: transparent;
+  background: var(--cp-accent);
+  color: var(--cp-accent-fg);
+}
+
+.cp-dialog .cp-btn-accent:hover:not(:disabled) {
+  filter: brightness(0.95);
+  background: var(--cp-accent);
+}
+
+.cp-dialog .cp-seg {
+  display: inline-grid;
+  grid-auto-flow: column;
+  grid-auto-columns: 1fr;
+  padding: 2px;
+  border-radius: 8px;
+  background: var(--cp-surface-2);
+  border: 1px solid var(--cp-line);
+}
+
+.cp-dialog .cp-seg-item {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 4px 10px;
+  border-radius: 6px;
+  font-size: 12px;
+  color: var(--cp-muted);
+  cursor: pointer;
+  white-space: nowrap;
+  transition:
+    background-color 140ms ease,
+    color 140ms ease;
+}
+
+.cp-dialog .cp-seg-item input {
+  position: absolute;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.cp-dialog .cp-seg-item:has(:checked) {
+  background: var(--cp-surface);
+  color: var(--cp-fg);
+  font-weight: 500;
+  box-shadow: 0 1px 2px light-dark(rgba(15, 23, 28, 0.1), rgba(0, 0, 0, 0.35));
+}
+
+.cp-dialog .cp-seg-item:has(:focus-visible) {
+  outline: 2px solid var(--cp-accent);
+  outline-offset: 1px;
+}
+
+.cp-dialog .cp-switch {
+  appearance: none;
+  position: relative;
+  width: 34px;
+  height: 20px;
+  margin: 0;
+  border-radius: 999px;
+  background: var(--cp-line-strong);
+  cursor: pointer;
+  transition: background-color 150ms ease;
+}
+
+.cp-dialog .cp-switch::after {
+  content: '';
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: #ffffff;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.22);
+  transition: transform 150ms ease;
+}
+
+.cp-dialog .cp-switch:checked {
+  background: var(--cp-accent);
+}
+
+.cp-dialog .cp-switch:checked::after {
+  transform: translateX(14px);
+}
+
+.cp-dialog .cp-range-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.cp-dialog .cp-range {
+  width: 112px;
+  margin: 0;
+  accent-color: var(--cp-accent);
+  cursor: pointer;
+}
+
+.cp-dialog .cp-range-val {
+  min-width: 34px;
+  text-align: right;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: var(--cp-muted);
+}
+
+.cp-dialog .cp-keys {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.cp-dialog .cp-key-sep {
+  font-size: 11px;
+  color: var(--cp-muted);
+}
+
+.cp-dialog kbd {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 22px;
+  padding: 2px 6px;
+  border-radius: 5px;
+  border: 1px solid var(--cp-line-strong);
+  background: var(--cp-surface-2);
+  color: var(--cp-fg);
+  font:
+    11.5px/1.2 ui-monospace,
+    SFMono-Regular,
+    Menlo,
+    monospace;
+}
+
+.cp-dialog[data-motion='off'] *,
+.cp-dialog[data-motion='off'] *::after {
+  transition: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cp-dialog *,
+  .cp-dialog *::after {
+    transition: none;
+  }
+}
+
+@media (max-width: 580px) {
+  .cp-dialog {
+    height: min(560px, calc(100dvh - 20px));
+    width: calc(100vw - 20px);
+  }
+  .cp-dialog .cp-shell {
+    grid-template-columns: 1fr;
+    grid-template-rows: auto minmax(0, 1fr);
+  }
+  .cp-dialog .cp-sidebar {
+    gap: 8px;
+    padding: 12px 12px 8px;
+    border-right: 0;
+    border-bottom: 1px solid var(--cp-line);
+  }
+  .cp-dialog .cp-nav {
+    flex-direction: row;
+    overflow-x: auto;
+    gap: 4px;
+  }
+  .cp-dialog .cp-tab {
+    width: auto;
+    flex: none;
+    padding: 6px 10px;
+  }
+  .cp-dialog .cp-body {
+    padding: 14px;
+  }
+  .cp-dialog .cp-row {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .cp-dialog .cp-row-ctrl {
+    max-width: 100%;
+    margin-left: auto;
+  }
+}

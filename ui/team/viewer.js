@@ -1,0 +1,430 @@
+import { bindDelivery } from './delivery.js';
+
+const LIMIT = 16 * 1024 * 1024;
+const ACCEPT = '.md,.markdown,.txt,.png,.jpg,.jpeg,.webp,.pdf,.html,.htm';
+const KINDS = {
+  md: 'md',
+  markdown: 'md',
+  txt: 'text',
+  png: 'image',
+  jpg: 'image',
+  jpeg: 'image',
+  webp: 'image',
+  pdf: 'pdf',
+  html: 'html',
+  htm: 'html',
+};
+const ALIASES = {
+  md: 'md',
+  markdown: 'md',
+  text: 'text',
+  txt: 'text',
+  html: 'html',
+  page: 'page',
+  image: 'image',
+  pdf: 'pdf',
+};
+const IMAGES = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', webp: 'image/webp' };
+const IMAGE_TYPES = new Set(Object.values(IMAGES));
+// Child policy for static HTML: no scripts, no network, only inline styles and embedded data.
+const CSP =
+  "default-src 'none'; img-src data:; media-src data:; font-src data:; style-src 'unsafe-inline'; form-action 'none'; base-uri 'none'";
+const DATA_IMAGE = /^data:image\/(?:png|jpeg|webp|gif);base64,/i;
+const URL_ATTRS = new Set([
+  'src',
+  'srcset',
+  'srcdoc',
+  'action',
+  'formaction',
+  'poster',
+  'background',
+  'ping',
+  'data',
+  'manifest',
+]);
+
+function el(tag, className, text) {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text != null) node.textContent = text;
+  return node;
+}
+
+function button(className, text, label) {
+  const node = el('button', className, text);
+  node.type = 'button';
+  if (label) {
+    node.title = label;
+    node.setAttribute('aria-label', label);
+  }
+  return node;
+}
+
+function ext(name) {
+  const match = /\.([a-z0-9]+)$/i.exec(name || '');
+  return match ? match[1].toLowerCase() : '';
+}
+
+function isBlob(value) {
+  return typeof Blob !== 'undefined' && value instanceof Blob;
+}
+
+// Parse inertly, drop anything active or navigable, then pin the policy as the first head child.
+// The sandbox and CSP are the enforcement; this pass only removes navigation targets.
+function staticHTML(text) {
+  const doc = document.implementation.createHTMLDocument('');
+  doc.documentElement.innerHTML = text || '';
+  const active = 'script,iframe,frame,frameset,object,embed,applet,portal,fencedframe,base,link,meta[http-equiv]';
+  for (const node of doc.querySelectorAll(active)) node.remove();
+  for (const node of doc.querySelectorAll('*')) {
+    for (const attr of Array.from(node.attributes)) {
+      const name = attr.name.toLowerCase();
+      const value = attr.value.trim();
+      let keep = true;
+      if (name.startsWith('on')) keep = false;
+      else if (name === 'href' || name === 'xlink:href') keep = value.startsWith('#');
+      else if (URL_ATTRS.has(name)) keep = name === 'src' && DATA_IMAGE.test(value);
+      if (!keep) node.removeAttribute(attr.name);
+    }
+  }
+  const meta = doc.createElement('meta');
+  meta.setAttribute('http-equiv', 'Content-Security-Policy');
+  meta.setAttribute('content', CSP);
+  doc.head.prepend(meta);
+  return '<!doctype html>' + doc.documentElement.outerHTML;
+}
+
+export function createViewer({ tabs, view, onGraph, onQuote, onFiles, onOpen } = {}) {
+  const items = new Map();
+  let active = null;
+  let seq = 0,
+    generation = 0;
+  let noteTimer = 0;
+
+  // Tab bar: persistent graph tab, scrolling closable tabs, local file picker.
+  const graphTab = button('viewer-graph viewer-on', '协作图');
+  graphTab.setAttribute('aria-pressed', 'true');
+  const strip = el('div', 'viewer-strip');
+  strip.setAttribute('role', 'tablist');
+  strip.setAttribute('aria-label', '已打开的文档');
+  const status = el('span', 'viewer-note');
+  status.setAttribute('role', 'status');
+  status.hidden = true;
+  const add = button('viewer-add', '+', '打开本地文件');
+  const input = el('input', 'viewer-input');
+  input.type = 'file';
+  input.accept = ACCEPT;
+  input.multiple = true;
+  input.hidden = true;
+  input.tabIndex = -1;
+  tabs.classList.add('viewer-tabs');
+  tabs.replaceChildren(graphTab, strip, status, add, input);
+
+  // Document surface: title, source/preview switch, quote, content.
+  const heading = el('span', 'viewer-title');
+  const toggle = button('viewer-act viewer-toggle', '原文');
+  const quote = button('viewer-act viewer-quote', '引用', '引用所选文字');
+  const bar = el('div', 'viewer-bar');
+  const review = button('viewer-act', '评审', '发起评审草稿');
+  review.addEventListener('mousedown', (event) => event.preventDefault());
+  review.onclick = () => {
+    const t = items.get(active);
+    if (t) onQuote({ title: t.title, text: selection() || t.text?.slice(0, 500) }, true);
+  };
+  const device = button('viewer-act', '窄屏', '切换页面宽度');
+  device.onclick = () => {
+    const t = items.get(active);
+    if (t) {
+      t.narrow = !t.narrow;
+      render();
+    }
+  };
+  bar.append(heading, device, toggle, quote, review);
+  const body = el('div', 'viewer-body');
+  view.classList.add('viewer-view');
+  view.replaceChildren(bar, body);
+  view.hidden = true;
+
+  function note(message) {
+    clearTimeout(noteTimer);
+    status.textContent = message || '';
+    status.hidden = !message;
+    if (message) noteTimer = setTimeout(() => note(''), 5000);
+  }
+
+  function release(tab) {
+    if (tab.url) URL.revokeObjectURL(tab.url);
+    tab.url = '';
+  }
+
+  function message(text) {
+    return el('p', 'viewer-empty', text);
+  }
+
+  function frame(tab) {
+    const node = el('iframe', 'viewer-frame');
+    node.title = tab.title;
+    node.setAttribute('referrerpolicy', 'no-referrer');
+    return node;
+  }
+
+  function content(tab, mode) {
+    if (mode === 'text') return el('pre', 'viewer-source', tab.text);
+    if (mode === 'md') {
+      const section = el('details', 'viewer-md');
+      section.open = true;
+      section.append(el('summary', '', tab.title), el('div', 'details'));
+      try {
+        bindDelivery(section, tab.text, false);
+        return section;
+      } catch {
+        return el('pre', 'viewer-source', tab.text);
+      }
+    }
+    if (mode === 'html' || mode === 'page') {
+      const node = frame(tab);
+      node.setAttribute('sandbox', '');
+      try {
+        node.srcdoc = staticHTML(tab.text);
+      } catch {
+        return el('pre', 'viewer-source', tab.text);
+      }
+      return node;
+    }
+    if (!tab.url) return message('仅支持预览本地文件。');
+    if (mode === 'image') {
+      const image = el('img', 'viewer-image');
+      image.alt = tab.title;
+      image.decoding = 'async';
+      image.addEventListener('error', () => image.replaceWith(message('图片无法显示。')), { once: true });
+      image.src = tab.url;
+      return image;
+    }
+    // PDF: native viewer on a local blob URL only. A sandbox would disable the built-in viewer.
+    const node = frame(tab);
+    node.src = tab.url;
+    return node;
+  }
+
+  function render() {
+    const tab = active == null ? null : items.get(active);
+    view.hidden = !tab;
+    onFiles?.();
+    if (tab) onOpen?.();
+    graphTab.classList.toggle('viewer-on', !tab);
+    graphTab.setAttribute('aria-pressed', String(!tab));
+    for (const item of items.values()) {
+      const on = item === tab;
+      item.node.classList.toggle('viewer-on', on);
+      item.label.setAttribute('aria-selected', String(on));
+      item.label.tabIndex = on ? 0 : -1;
+    }
+    if (!tab) {
+      body.replaceChildren();
+      return;
+    }
+    const switchable = tab.kind === 'md' || tab.kind === 'html' || tab.kind === 'page';
+    const mode = switchable && tab.source ? 'text' : tab.kind;
+    device.hidden = !['html', 'page'].includes(mode);
+    device.textContent = tab.narrow ? '全宽' : '窄屏';
+    body.style.maxWidth = tab.narrow && !device.hidden ? '375px' : '';
+    body.style.marginInline = 'auto';
+    body.style.width = '100%';
+    heading.textContent = tab.title;
+    heading.title = tab.title;
+    toggle.hidden = !switchable;
+    toggle.textContent = tab.source ? '预览' : '原文';
+    toggle.setAttribute('aria-pressed', String(Boolean(tab.source)));
+    body.className = 'viewer-body viewer-is-' + mode;
+    body.scrollTop = 0;
+    body.replaceChildren(content(tab, mode));
+    tab.node.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  }
+
+  function close(id) {
+    const tab = items.get(id);
+    if (!tab) return;
+    const order = Array.from(items.keys());
+    const index = order.indexOf(id);
+    release(tab);
+    tab.node.remove();
+    items.delete(id);
+    onFiles?.();
+    if (!items.size) {
+      active = null;
+      render();
+      if (typeof onGraph === 'function') onGraph();
+      return;
+    }
+    if (active === id) {
+      active = index + 1 < order.length ? order[index + 1] : order[index - 1];
+      render();
+    }
+  }
+
+  function resolveKind(kind, title, file) {
+    const named = ALIASES[String(kind || '').toLowerCase()];
+    if (named) return named;
+    if (isBlob(file)) {
+      const byFile = KINDS[ext(file.name)];
+      if (byFile) return byFile;
+      if (file.type === 'application/pdf') return 'pdf';
+      if (IMAGE_TYPES.has(file.type)) return 'image';
+    }
+    const byTitle = KINDS[ext(title)];
+    return byTitle && byTitle !== 'image' && byTitle !== 'pdf' ? byTitle : 'md';
+  }
+
+  // Binary kinds render only from a caller-supplied local Blob, re-wrapped with a fixed MIME type
+  // so a mislabelled file can never be interpreted as HTML at this origin.
+  function blobURL(kind, file) {
+    if (!isBlob(file)) return '';
+    if (kind === 'pdf') return URL.createObjectURL(new Blob([file], { type: 'application/pdf' }));
+    const type = IMAGES[ext(file.name)] || (IMAGE_TYPES.has(file.type) ? file.type : '');
+    return type ? URL.createObjectURL(new Blob([file], { type })) : '';
+  }
+
+  function open({ id, title, text, kind, file } = {}) {
+    if (id == null) return false;
+    const name = String(title || (isBlob(file) && file.name) || '未命名');
+    const source = typeof text === 'string' ? text : '';
+    if ((isBlob(file) && file.size > LIMIT) || source.length > LIMIT) {
+      note(name + ' 超过 16MB，未打开');
+      return false;
+    }
+    const resolved = resolveKind(kind, name, file);
+    let tab = items.get(id);
+    if (tab) release(tab);
+    else {
+      const node = el('div', 'viewer-tab');
+      const label = button('viewer-tab-label', '');
+      if (file && !String(id).startsWith('example:')) label.dataset.local = 'true';
+      label.setAttribute('role', 'tab');
+      const shut = button('viewer-tab-close', '×');
+      node.append(label, shut);
+      label.addEventListener('click', () => {
+        if (active === id) return;
+        active = id;
+        render();
+      });
+      shut.addEventListener('click', () => close(id));
+      node.addEventListener('auxclick', (event) => {
+        if (event.button !== 1) return;
+        event.preventDefault();
+        close(id);
+      });
+      tab = { id, node, label, shut, source: false, url: '' };
+      items.set(id, tab);
+      strip.append(node);
+    }
+    tab.title = name;
+    tab.text = source;
+    tab.kind = resolved;
+    tab.url = resolved === 'image' || resolved === 'pdf' ? blobURL(resolved, file) : '';
+    tab.label.textContent = name;
+    tab.label.title = name;
+    tab.shut.title = '关闭';
+    tab.shut.setAttribute('aria-label', '关闭 ' + name);
+    active = id;
+    render();
+    return true;
+  }
+
+  function activate(id) {
+    if (!items.has(id)) return false;
+    active = id;
+    render();
+    return true;
+  }
+
+  function graph() {
+    active = null;
+    render();
+  }
+
+  function reset() {
+    generation++;
+    for (const tab of items.values()) {
+      release(tab);
+      tab.node.remove();
+    }
+    items.clear();
+    active = null;
+    note('');
+    render();
+  }
+
+  function pick() {
+    input.value = '';
+    input.click();
+  }
+
+  function selection() {
+    const picked = typeof window.getSelection === 'function' ? window.getSelection() : null;
+    if (!picked || picked.isCollapsed || !picked.rangeCount) return '';
+    return body.contains(picked.anchorNode) && body.contains(picked.focusNode) ? picked.toString().trim() : '';
+  }
+
+  graphTab.addEventListener('click', () => {
+    graph();
+    if (typeof onGraph === 'function') onGraph();
+  });
+  add.addEventListener('click', pick);
+  input.addEventListener('change', async () => {
+    const scope = generation;
+    const files = Array.from(input.files || []);
+    input.value = '';
+    for (const file of files) {
+      const kind = KINDS[ext(file.name)];
+      if (!kind) {
+        note('不支持的文件类型：' + file.name);
+        continue;
+      }
+      if (file.size > LIMIT) {
+        note(file.name + ' 超过 16MB，未打开');
+        continue;
+      }
+      try {
+        const text = kind === 'image' || kind === 'pdf' ? '' : await file.text();
+        if (scope !== generation) return;
+        seq += 1;
+        open({ id: 'local:' + seq + ':' + file.name, title: file.name, text, kind, file });
+      } catch {
+        note('无法读取：' + file.name);
+      }
+    }
+  });
+  strip.addEventListener(
+    'wheel',
+    (event) => {
+      if (event.deltaX || strip.scrollWidth <= strip.clientWidth) return;
+      strip.scrollLeft += event.deltaY;
+      event.preventDefault();
+    },
+    { passive: false },
+  );
+  toggle.addEventListener('click', () => {
+    const tab = active == null ? null : items.get(active);
+    if (!tab) return;
+    tab.source = !tab.source;
+    render();
+  });
+  // Keep the page selection alive while the button is pressed; quoting only ever happens on click.
+  quote.addEventListener('mousedown', (event) => event.preventDefault());
+  quote.addEventListener('click', () => {
+    const tab = active == null ? null : items.get(active);
+    if (!tab || typeof onQuote !== 'function') return;
+    onQuote({ title: tab.title, id: tab.id, text: selection() });
+  });
+
+  return {
+    open,
+    activate,
+    graph,
+    reset,
+    pick,
+    get current() {
+      return active;
+    },
+  };
+}
