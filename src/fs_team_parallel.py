@@ -266,6 +266,8 @@ def develop(root, spec, stop, update):
                         agent(tool,work,spec["goal"],assigned,stop)
                         break
                     except ValueError as error:
+                        if str(error).startswith(("运行超时", "网络连接失败", "服务暂不可用")):
+                            raise ValueError("调用结果未知，请核实后再重试，可能重复计费。") from error
                         if attempt == 2 or not transient_failure(error):
                             raise
                         record(tool,"running",message=f"{error}，{RETRY_DELAY} 秒后自动重试")

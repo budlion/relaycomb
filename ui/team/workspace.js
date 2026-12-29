@@ -194,6 +194,7 @@ export function createWorkspace({
   function restoreDocument(t, ref) {
     const doc = artifacts.find(doc => doc.id === ref.id && doc.revision === ref.revision);
     if (doc) return doc;
+    if (getData().remote) return;
     // History lives in the event store. Resolve only event numbers owned by this task.
     let parts;
     try { parts = JSON.parse(ref.id); } catch { return; }

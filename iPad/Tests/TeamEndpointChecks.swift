@@ -27,6 +27,30 @@ import Foundation
                         qr(ip).replacingOccurrences(of: pin, with: "x"), String(qr(ip).dropLast()) + "!"] {
             precondition(TeamEndpoint.invitation(invalid) == nil)
         }
+        let temp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: temp) }
+        let endpoint = TeamEndpoint.invitation(qr(ip))!.0
+        let journal = TeamJournalFile(endpoint: endpoint, device: code, root: temp)
+        let draft = "本机草稿🖋"
+        try journal.write(draft)
+        let read = try TeamJournalFile(endpoint: endpoint, device: code, root: temp).read()
+        precondition(read == draft)
+        let raw = try Data(contentsOf: temp.appendingPathComponent("TeamJournal/snapshot"))
+        precondition(raw.range(of: Data(draft.utf8)) == nil)
+        let otherDevice = TeamJournalFile(endpoint: endpoint, device: "another", root: temp)
+        precondition((try? otherDevice.read()) == nil)
+        var otherProject = endpoint.project
+        otherProject -= 1
+        let other = TeamEndpoint.invitation(qr(ip,project:String(otherProject)))!.0
+        precondition((try? TeamJournalFile(endpoint: other, device: code, root: temp).read()) == nil)
+        try journal.write(String(repeating: "a", count: 256 * 1024))
+        precondition((try? journal.write(String(repeating: "文", count: 90000))) == nil)
+        let retained = try journal.read()
+        precondition(retained?.count == 256 * 1024)
+        TeamJournalFile.clear(root: temp)
+        let cleared = try journal.read()
+        precondition(cleared == nil)
+        print("Encrypted draft restore, device/project isolation, UTF-8 bound and removal passed")
         print("Team private endpoint, host identity and credential isolation checks passed")
     }
 }

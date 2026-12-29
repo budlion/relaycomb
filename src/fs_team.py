@@ -173,10 +173,12 @@ class Host:
                 try:
                     return call(token, started)
                 except ToolFailure as error:
+                    if str(error).startswith(("执行超过 ", "服务响应超时", "服务暂不可用", "无法连接服务")):
+                        raise ToolFailure(str(error).split("，")[0] + "，结果未知。请先核实，重试可能重复计费。") from error
                     if stage == "chat" or retried or not transient_failure(error):
                         raise
                     retried = True
-                    reason = "超时" if "超" in str(error) else "服务中断"
+                    reason = "系统繁忙，工具未启动"
                     progress(f"{reason}，{RETRY_DELAY} 秒后自动重试")
                     if stop.wait(RETRY_DELAY) or self.closed.is_set():
                         raise ToolFailure("已停止执行。")

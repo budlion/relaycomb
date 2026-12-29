@@ -1,5 +1,13 @@
-// Owner-only project journal. Never store actions, selected files or execution grants.
+// Owner project journal or device-local journal bound to a mobile grant. Never store actions, selected files or execution grants.
 const groups = new Map();
+let device, revoked = false;
+export const mobileJournal = () => !!device && active;
+export function revokeJournal() {
+  revoked = true;
+  active = false;
+  for (const map of groups.values()) map.clear();
+  Promise.resolve(window.relayTeamJournal?.revoke?.()).catch(() => {});
+}
 let active = false, version = 0, generation = 0, saved = 0, pending, token, warn;
 
 export function draftMap(name) {
@@ -23,6 +31,21 @@ export function draftMap(name) {
 }
 
 async function request(body) {
+  if (revoked) throw Error('授权已结束');
+  if (device) {
+    if (body) {
+      if (new TextEncoder().encode(body).length > 256 * 1024 || await device.write(body) !== true)
+        throw Error('设备草稿未保存');
+      return {version: version + 1};
+    }
+    const raw = await device.read();
+    if (raw === null) return {version: 0, entries: []};
+    const state = JSON.parse(raw);
+    if (!Number.isSafeInteger(state.version) || !Array.isArray(state.entries) ||
+        !state.entries.every(row => Array.isArray(row) && row.length === 3 &&
+          row.every(value => typeof value === 'string'))) throw Error('设备草稿读取失败');
+    return state;
+  }
   const response = await fetch('/drafts', {
     method: body ? 'POST' : 'GET',
     headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
@@ -35,14 +58,16 @@ async function request(body) {
   return response.json();
 }
 
-export async function loadDrafts(key, notify) {
+export async function loadDrafts(key, notify, bridge) {
+  device = bridge;
   token = key;
   warn = notify;
   const state = await request();
+  if (revoked) return 0;
   version = state.version;
   for (const [group, scope, text] of state.entries) groups.get(group)?.set(scope, text);
   active = true;
-  return state.entries.filter(([group]) => group !== 'review' && group !== 'snooze').length;
+  return state.entries.filter(([group]) => !['review', 'snooze', 'view', 'receipt'].includes(group)).length;
 }
 
 // Coalesce edits while a write is in flight. A committed snapshot always precedes a restart.
@@ -75,7 +100,7 @@ export async function flushDrafts() {
     }
     return true;
   } catch {
-    warn('本机草稿未保存，请检查项目连接或其他窗口。', true);
+    if (!revoked) warn(device ? '设备草稿未保存，请缩短输入或检查设备存储。' : '本机草稿未保存，请检查项目连接或其他窗口。', true);
     return false;
   }
 }
@@ -84,3 +109,23 @@ window.addEventListener('pagehide', () => { void flushDrafts(); });
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) void flushDrafts();
 });
+
+
+// Retain only a payload fingerprint and id until the host acknowledges.
+// Recovery never dispatches anything. An explicit repeat uses the original id.
+const receipts = draftMap('receipt');
+export async function prepareReceipt(body) {
+  if (!mobileJournal()) return null;
+  const bytes = new TextEncoder().encode(JSON.stringify(body));
+  const digest = await crypto.subtle.digest('SHA-256', bytes);
+  const key = Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, '0')).join('');
+  if (!mobileJournal()) throw Error('授权已结束');
+  const request = receipts.get(key) || crypto.randomUUID();
+  receipts.set(key, request);
+  if (!await flushDrafts() || !mobileJournal())
+    throw Error('无法保存请求编号，本次未发送。请检查设备存储或缩短草稿。');
+  return {request, acknowledge() {
+    if (receipts.get(key) === request) receipts.delete(key);
+  }};
+}
+export const unresolved = () => receipts.size;

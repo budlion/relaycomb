@@ -19,6 +19,8 @@ Use HTTPS with a trusted certificate and configure the hub's public Web origin t
 
 Choose **打开远程工作台**, scan or paste a fresh mobile invitation from your Mac on the same private IPv4 network, then approve on the Mac. The app pins its SSH host key before authentication and binds a local-only port matching the project. Only the last approved device credential and host are saved in this device’s unlocked Keychain. Closing the view ends the tunnel, not the work on the Mac. This is separate from the hub viewer below.
 
+The current grant can restore text drafts and review positions from a device-local encrypted snapshot (256 KiB total). Reconnect to the same approved project to restore. Removing the connection or approving a new pairing clears the snapshot. Files must be selected again. The snapshot file is excluded from device backups and protected while locked.
+
 ### Alerts and Live Activities
 
 After signing in to a 4.0 hub, open **… → 注意力中心** to review issues or **协作与交付** for analysis, delivery, devices and continuity. These native controls require the upgraded dashboard. **实时活动与通知** offers separate opt-ins for this session.
@@ -56,7 +58,7 @@ The shared document contains only the following three fields. The maximum file s
 
 ## iPhone 和 iPad 客户端
 
-**6.1 远程工作台**。在同一局域网内选择「打开远程工作台」，扫描或粘贴 Mac 上的移动端邀请，在 Mac 上批准。设备先核对 SSH 主机指纹，只在本机钥匙串保存最近一次批准的主机和设备凭据。再次进入会自动连接。关闭窗口会断开隧道，Mac 上的任务继续运行。端口冲突、主机地址或指纹变化时，请重新生成邀请。此入口与下方监控连接独立。
+**6.1 远程工作台**。在同一局域网内选择「打开远程工作台」，扫描或粘贴 Mac 上的移动端邀请，在 Mac 上批准。设备先核对 SSH 主机指纹，只在本机钥匙串保存最近一次批准的主机和设备凭据。再次进入会自动连接。本次授权内可恢复设备加密保存的文字草稿和阅读位置，移除连接或重新配对会清除快照。关闭窗口会断开隧道，Mac 上的任务继续运行。端口冲突、主机地址或指纹变化时，请重新生成邀请。此入口与下方监控连接独立。
 
 [项目首页](../README.zh-CN.md) · [配置服务器](../docs/Sync.zh-CN.md)
 

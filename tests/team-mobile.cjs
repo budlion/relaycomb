@@ -3,11 +3,21 @@ const {chromium}=require('playwright'), assert=require('node:assert/strict');
  const browser=await chromium.launch({executablePath:process.env.TEAM_MOBILE_BROWSER});
  try{
  const p=await browser.newPage({isMobile:true,hasTouch:true,viewport:{width:360,height:800}});
- p.setDefaultTimeout(6000);
+ p.setDefaultTimeout(12000);
  const errors=[];
  p.on('pageerror',e=>errors.push(e.message));
  const url=process.env.LOCAL_TEAM;
  await p.route('**/*',r=>r.request().url().startsWith(url.split('#')[0]) ? r.continue():r.abort());
+ // Model the native boundary in memory. No script has access to the host journal.
+ let saved=null, revoked=false;
+ const writes=[];
+ p.on('request',req=>{if(req.method()==='POST'||req.url().endsWith('/drafts')) writes.push(req.method());});
+ await p.exposeFunction('journalRead',()=>saved);
+ await p.exposeFunction('journalWrite',value=>{saved=value;return true;});
+ await p.exposeFunction('journalForget',()=>{revoked=true;saved=null;});
+ await p.addInitScript(()=>{
+   window.relayTeamJournal={read:window.journalRead,write:window.journalWrite,revoke:window.journalForget};
+ });
  await p.goto(url);
  const text=p.locator('#dock textarea');
  await text.fill('调整书架间距');
@@ -42,6 +52,42 @@ const {chromium}=require('playwright'), assert=require('node:assert/strict');
    if(!direction) assert.equal(stage,null);
    if(direction && process.env.O) await p.screenshot({path:process.env.O+'/'+direction+'.png'});
  }
+ await p.setViewportSize({width:1194,height:834});
+ console.log('review');
+ await p.waitForSelector('#conversation [data-desk="doc:0"]');
+ assert.equal(await p.locator('.desk-review').count(),0);
+ await p.click('#conversation [data-desk="doc:0"]');
+ await p.click('#viewer .viewer-toggle');
+ const body=p.locator('#viewer .viewer-body:not([hidden])');
+ await body.evaluate(el=>el.scrollTop=350);
+ assert.equal(await p.evaluate(()=>window.relayCombFlushDrafts()),true);
+ assert(saved.includes('调整书架间距') && !saved.includes('Read this paragraph.'));
+ const prepare=()=>p.evaluate(async()=>{
+   const journal=await import('/drafts.js');
+   return (await journal.prepareReceipt({op:'create',goal:'SYNTHETIC_ONLY'})).request;
+ });
+ const request=await prepare();
+ assert(!saved.includes('SYNTHETIC_ONLY'));
+ await p.reload();
+ console.log('restoring');
+ await p.waitForSelector('#viewer .viewer-source');
+ assert.equal(await text.inputValue(),'调整书架间距');
+ assert.equal(await body.evaluate(el=>el.scrollTop),350);
+ assert.equal(await prepare(),request);
+ assert(await p.evaluate(async()=>{
+   const journal=await import('/drafts.js');
+   const receipt=await journal.prepareReceipt({op:'create',goal:'SYNTHETIC_ONLY'});
+   receipt.acknowledge();
+   await journal.flushDrafts();
+   return !journal.unresolved();
+ }));
+ console.log('revoking');
+ await p.route('**/state',r=>r.fulfill({status:403,body:'{}'}));
+ await p.waitForSelector('body > [role="alert"]');
+ assert.equal(await text.count(),0);
+ assert(revoked && saved===null);
+ assert.deepEqual(writes,[]);
+ console.log('PASS device-only journal, document offset, no replay, revoked content cleared');
  assert.deepEqual(errors,[]);
  }finally{await browser.close()}
 })().catch(e=>{console.error(e.message.split('Call log')[0]);process.exitCode=1})

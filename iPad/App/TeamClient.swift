@@ -38,9 +38,74 @@ private struct PairedMac: Codable {
         if status != errSecItemNotFound { return status == errSecSuccess }
         return SecItemAdd(Self.query.merging(changes) { _, new in new } as CFDictionary, nil) == errSecSuccess
     }
-    static func forget() -> Bool {
+    @MainActor static func forget() -> Bool {
+        TeamJournalBridge.clear()
         let result = SecItemDelete(query as CFDictionary)
         return result == errSecSuccess || result == errSecItemNotFound
+    }
+}
+
+@MainActor
+private final class TeamJournalBridge: NSObject, WKScriptMessageHandlerWithReply {
+    private static let io = DispatchQueue(label: "app.relaycomb.team.journal", qos: .utility)
+    private let file: TeamJournalFile
+    private let port: Int
+    private let revoke: () -> Void
+
+    static func clear() { io.async { TeamJournalFile.clear() } }
+
+    init(_ mac: PairedMac, controller: WKUserContentController, revoke: @escaping () -> Void) {
+        file = TeamJournalFile(endpoint: mac.endpoint, device: mac.device)
+        port = mac.endpoint.project
+        self.revoke = revoke
+        super.init()
+        controller.addScriptMessageHandler(self, contentWorld: .page, name: "teamJournal")
+        let source = """
+        if(location.origin === 'http://127.0.0.1:\(port)' && location.pathname === '/') {
+          const request = value => window.webkit.messageHandlers.teamJournal.postMessage(value);
+          window.relayTeamJournal = Object.freeze({
+            read: () => request(null),
+            write: text => request(text),
+            revoke: () => request(false)
+          });
+        }
+        """
+        controller.addUserScript(WKUserScript(source: source, injectionTime: .atDocumentStart, forMainFrameOnly: true))
+    }
+
+    func userContentController(_ userContentController: WKUserContentController,
+                               didReceive message: WKScriptMessage,
+                               replyHandler: @escaping (Any?, String?) -> Void) {
+        let frame = message.frameInfo
+        let origin = frame.securityOrigin
+        guard frame.isMainFrame, origin.protocol == "http", origin.host == "127.0.0.1",
+              origin.port == port, frame.request.url?.path == "/" else {
+            replyHandler(nil, "Invalid origin")
+            return
+        }
+        if let flag = message.body as? Bool, !flag {
+            replyHandler(true, nil)
+            revoke()
+            return
+        }
+        let text = message.body as? String
+        guard message.body is NSNull || (text?.utf8.count ?? Int.max) <= TeamJournalFile.limit else {
+            replyHandler(nil, "Invalid snapshot")
+            return
+        }
+        Self.io.async { [file] in
+            do {
+                if let text {
+                    try file.write(text)
+                    DispatchQueue.main.async { replyHandler(true, nil) }
+                } else {
+                    let value = try file.read()
+                    DispatchQueue.main.async { replyHandler(value ?? (NSNull() as Any), nil) }
+                }
+            } catch {
+                DispatchQueue.main.async { replyHandler(nil, "Journal unavailable") }
+            }
+        }
     }
 }
 
@@ -74,6 +139,7 @@ private final class TeamClient: ObservableObject {
         session = nil
         pageFailed = false
         waitingForRetry = false
+        web?.configuration.userContentController.removeScriptMessageHandler(forName: "teamJournal", contentWorld: .page)
         web?.stopLoading()
         web?.navigationDelegate = nil
         web = nil
@@ -128,6 +194,7 @@ private final class TeamClient: ObservableObject {
                     guard !Task.isCancelled else { return }
                     if invitation != nil {
                         invitation = nil
+                        TeamJournalBridge.clear()
                         if mac.save() { saved = mac }
                         else { warning = "未能保存配对，下次需要重新扫码。" }
                     }
@@ -137,6 +204,13 @@ private final class TeamClient: ObservableObject {
                         let config = WKWebViewConfiguration()
                         config.websiteDataStore = .nonPersistent()
                         config.userContentController.add(rules)
+                        if saved?.device == mac.device {
+                            _ = TeamJournalBridge(mac, controller: config.userContentController) { [weak self] in
+                                guard let self, self.tunnel === link else { return }
+                                self.forget()
+                                self.warning = "Mac 授权已结束，请重新配对。"
+                            }
+                        }
                         let view = WKWebView(frame: .zero, configuration: config)
                         let delegate = TeamNavigation(origin: endpoint.origin)
                         delegate.loadFailed = { [weak self] in self?.pageFailed = true }
@@ -250,6 +324,7 @@ struct TeamWorkspaceScreen: View {
             VStack(spacing: 0) {
                 if let web = client.web {
                     TeamPage(page: web).id(ObjectIdentifier(web))
+                        .opacity(client.connected ? 1 : 0)
                         .allowsHitTesting(client.connected)
                         .accessibilityHidden(!client.connected)
                         .overlay {
@@ -288,7 +363,7 @@ struct TeamWorkspaceScreen: View {
                                 .submitLabel(.join).onSubmit { submit() }
                             Button("连接",systemImage: "lock.shield") { submit() }.disabled(input.isEmpty)
                         } header: { Text("连接新工作台") } footer: {
-                            Text("在同一局域网的 Mac 上打开项目并生成移动端邀请。任务在 Mac 上运行，关闭此窗口后仍会继续。")
+                            Text("在同一局域网的 Mac 上打开项目并生成移动端邀请。任务在 Mac 上运行，关闭此窗口后仍会继续。草稿仅在此设备加密保存，移除连接后清除。")
                         }
                         if !client.warning.isEmpty { Text(client.warning).foregroundStyle(.orange) }
                     }
@@ -318,7 +393,7 @@ struct TeamWorkspaceScreen: View {
                         .toolbar { Button("取消") { scanning = false } }
                 }
             }
-            .confirmationDialog("移除此设备的连接凭据？主机任务不受影响。", isPresented: $forgetting) {
+            .confirmationDialog("移除此设备的连接凭据和草稿？主机任务不受影响。", isPresented: $forgetting) {
                 Button("忘记连接", role: .destructive) { client.forget() }
             }
             .onChange(of: phase) { _, value in client.setActive(value == .active) }

@@ -58,4 +58,20 @@ public class TeamInviteTest {
         assertTrue(table.contains("x:0,y:160,width:400,height:0,axis:\"horizontal\""));
         assertTrue(FoldGeometry.teamScript(null).contains("delete root.dataset.teamFold"));
     }
+
+    @Test public void journalBoundToGrant() throws Exception {
+        var generator = javax.crypto.KeyGenerator.getInstance("AES");
+        generator.init(256);
+        var key = generator.generateKey();
+        TeamInvite first = TeamInvite.parse(QR,true);
+        String draft = "加密草稿🖋";
+        String sealed = TeamVault.encrypt(key,first,draft);
+        assertFalse(sealed.contains(draft));
+        assertNotEquals(sealed, TeamVault.encrypt(key,first,draft));
+        assertEquals(draft, TeamVault.decrypt(key,TeamInvite.parse(first.saved(),false),sealed));
+        var otherProject = TeamInvite.parse(first.saved().replace(":9001:",":9002:"),false);
+        assertThrows(javax.crypto.AEADBadTagException.class, () -> TeamVault.decrypt(key,otherProject,sealed));
+        assertThrows(javax.crypto.AEADBadTagException.class, () -> TeamVault.decrypt(key,TeamInvite.parse(QR,true),sealed));
+        assertThrows(IllegalArgumentException.class, () -> TeamVault.encrypt(key,first,"文".repeat(90000)));
+    }
 }

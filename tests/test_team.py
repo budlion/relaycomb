@@ -454,7 +454,7 @@ printf "%s" '{"type":"result","result":"# 标题\\n\\n**正文**"}'
         self.assertIn("+revised data", self.t()["done"]["integrate"]["patch"])
 
     @patch.object(fs_team, "RETRY_DELAY", 0)
-    def test_auto_retry_timeout_only_once(self):
+    def test_timeout_does_not_replay_accepted_work(self):
         self.assertEqual(Transport().timeout, 7200)
         calls = []
         class Worker:
@@ -465,7 +465,8 @@ printf "%s" '{"type":"result","result":"# 标题\\n\\n**正文**"}'
         self.send("run", step="pm")
         run = self.store.reserve()
         fs_team.Host(self.store, Worker()).process(run, threading.Event())
-        self.assertEqual(len(set(calls)), 2)
+        self.assertEqual(len(calls), 1)
+        self.assertIn("结果未知", self.t()["problems"]["pm"])
         self.assertIn("7200", self.t()["problems"]["pm"])
         for reason in ("已停止执行。", "账号权限不足", "登录失效", "服务商限流或余额不足"):
             self.assertFalse(fs_team.transient_failure(fs_team.ToolFailure(reason)))

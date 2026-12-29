@@ -51,3 +51,42 @@ struct TeamEndpoint: Codable, Equatable {
         return TeamEndpoint.encode(Data(SHA256.hash(data: bytes))) == pin
     }
 }
+
+/// Local-only encrypted snapshot, bound to this device's grant and SSH host.
+/// The directory is excluded from backups. File protection also gates reads while locked.
+struct TeamJournalFile {
+    static let limit = 256 * 1024
+    private let key: SymmetricKey
+    private let folder: URL
+    private var file: URL { folder.appendingPathComponent("snapshot") }
+
+    init(endpoint: TeamEndpoint, device: String, root: URL = .applicationSupportDirectory) {
+        folder = root.appendingPathComponent("TeamJournal", isDirectory: true)
+        key = HKDF<SHA256>.deriveKey(inputKeyMaterial: SymmetricKey(data: Data(device.utf8)),
+                                    salt: Data(endpoint.pin.utf8),
+                                    info: Data("RelayComb mobile journal v1 / \(endpoint.project)".utf8),
+                                    outputByteCount: 32)
+    }
+
+    func write(_ text: String) throws {
+        guard text.utf8.count <= Self.limit else { throw CocoaError(.fileWriteOutOfSpace) }
+        let data = try AES.GCM.seal(Data(text.utf8), using: key)
+        guard let sealed = data.combined else { throw CocoaError(.fileWriteUnknown) }
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        var location = folder
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        try location.setResourceValues(values)
+        try sealed.write(to: file, options: [.atomic, .completeFileProtection])
+    }
+
+    func read() throws -> String? {
+        guard FileManager.default.fileExists(atPath: file.path) else { return nil }
+        let box = try AES.GCM.SealedBox(combined: Data(contentsOf: file))
+        return String(decoding: try AES.GCM.open(box, using: key), as: UTF8.self)
+    }
+
+    static func clear(root: URL = .applicationSupportDirectory) {
+        try? FileManager.default.removeItem(at: root.appendingPathComponent("TeamJournal/snapshot"))
+    }
+}

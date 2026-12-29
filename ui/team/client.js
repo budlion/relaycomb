@@ -1,6 +1,6 @@
 import {approvalHint} from './review-insights.js';
 import { releasePanel, releaseAction, releaseLabel } from './release.js';
-import { draftMap, loadDrafts, flushDrafts, hasJournal } from './drafts.js';
+import { draftMap, loadDrafts, flushDrafts, hasJournal, mobileJournal, revokeJournal, prepareReceipt, unresolved } from './drafts.js';
 import { createWorkspace } from './workspace.js';
 import { createDirectory } from './directory.js';
 import { createSetup } from './setup.js';
@@ -198,6 +198,20 @@ let data,
   changed = 0,
   lastScreen = '';
 const drafts = draftMap('form');
+const mobileView = draftMap('view');
+let revoked = false;
+function endMobileSession() {
+  if (revoked) return;
+  revoked = true;
+  changed++;
+  clearTimeout(timerForPoll);
+  clearTimeout(timer);
+  revokeJournal();
+  const status = document.createElement('p');
+  status.setAttribute('role','alert');
+  status.textContent = '授权已结束，请返回连接页，向主机索取新邀请。';
+  document.body.replaceChildren(status);
+}
 window.relayCombFlushDrafts = async () => !busy && !modal.open && await flushDrafts();
 window.relayCombHasFormDrafts = () => modal.open || [...drafts.values()].some(Boolean);
 const views = new Map();
@@ -1691,6 +1705,10 @@ function watchDisclosure(section) {
 // Persist identifiers only. Never pass project content, drafts or execution grants to the bridge.
 let lastView;
 function rememberView() {
+  if (mobileJournal() && id) {
+    mobileView.set('current', JSON.stringify({id, tab, selected, person, revision: task()?.rev}));
+    return;
+  }
   const bridge = window.webkit?.messageHandlers?.teamView;
   if (!id || !bridge || data.preview !== 'project' || !localOwner()) return;
   const view = { id, tab, selected, person };
@@ -1901,6 +1919,7 @@ function focus(k, edge = null, member = '') {
   if (innerWidth < 800) $('#lens').scrollIntoView({ block: 'start' });
 }
 function flash(text, sticky = false) {
+  if (revoked) return;
   clearTimeout(timer);
   $('#flash').textContent = text;
   $('#flash').classList.add('open');
@@ -1916,12 +1935,17 @@ async function api(payload, force = false, path = '/state') {
     body: payload ? JSON.stringify(payload) : undefined,
   });
   if (response.status === 304) return null;
+  if (response.status === 403 && window.relayTeamJournal && (!data || data.remote)) endMobileSession();
   if (response.status === 403)
     throw Error(
       data?.remote ? '授权已结束，请返回项目总览，向主机索取新邀请。' : '请使用本次启动的工作台专属链接。',
     );
   const reply = await response.json();
-  if (!response.ok) throw Error(reply.error || '工作台请求失败');
+  if (!response.ok) {
+    const error = Error(reply.error || '工作台请求失败');
+    error.rejected = response.status === 400;
+    throw error;
+  }
   return reply;
 }
 async function refresh(force = false) {
@@ -1938,6 +1962,19 @@ async function refresh(force = false) {
       JSON.stringify([data.people, data.duties, data.defaults, data.templates, data.learning]) !==
         JSON.stringify([next.people, next.duties, next.defaults, next.templates, next.learning]));
   const firstLoad = !data;
+  let deviceView;
+  if (firstLoad && next.remote && next.writable && window.relayTeamJournal) {
+    try {
+      const count = await loadDrafts(null, flash, window.relayTeamJournal);
+      if (stamp !== changed) return;
+      if (unresolved()) flash('上次请求未收到回执，请先查看任务状态。没有自动重发。', true);
+      else if (count) flash('已恢复设备草稿，未自动发送。附件请重新选择。');
+      const view = JSON.parse(mobileView.get('current') || 'null');
+      if (view && next.tasks.some(t => t.id === view.id && t.rev === view.revision)) deviceView = view;
+    } catch {
+      flash('设备草稿读取失败，本次输入只保留在当前窗口。', true);
+    }
+  }
   if (firstLoad && next.draftStore && next.preview === 'project' && !next.remote && next.writable) {
     const count = await loadDrafts(token, flash);
     if (stamp !== changed) return;
@@ -1962,7 +1999,7 @@ async function refresh(force = false) {
     icons[role.id] = 'product';
     providers[role.id] = true;
   }
-  if (restored) restoreView(restored);
+  if (restored || deviceView) restoreView(restored || deviceView);
   id = task()?.id || data.tasks[0]?.id;
   for (const [key, pending] of pendingReviews) {
     // Only a read begun after the POST finished can resolve an uncertain receipt.
@@ -2002,7 +2039,7 @@ function taskSafe() {
   return data && task();
 }
 async function poll() {
-  if (polling) return;
+  if (polling || revoked) return;
   polling = true;
   // A newly created Mac window can be occluded before its first paint.
   if (!busy && (!document.hidden || !data)) {
@@ -2010,6 +2047,7 @@ async function poll() {
       await refresh();
       if (/^(连接中断|已受理)/.test($('#flash').textContent)) $('#flash').classList.remove('open');
     } catch (e) {
+      if (revoked) return;
       flash('连接中断 · ' + e.message, true);
     }
   }
@@ -2370,10 +2408,12 @@ async function submit(body, { inline = false } = {}) {
       (pendingReviews.has(body.id) || !sameReview(task(), body) || !reviewable(task())))
     throw Error('审批状态已变化，请核对最新方案。');
   const key = JSON.stringify(body);
-  const request = retryable?.key === key ? retryable.request : crypto.randomUUID();
+  const receipt = mobileJournal() ? await prepareReceipt(body) : null;
+  const request = receipt?.request ?? (retryable?.key === key ? retryable.request : crypto.randomUUID());
   let result;
   try {
     result = await api({ ...body, request });
+    receipt?.acknowledge();
     if (body.op === 'approve')
       pendingReviews.set(body.id, { ...body, after: changed, accepted: true });
     retryable = null;
@@ -2388,6 +2428,10 @@ async function submit(body, { inline = false } = {}) {
         throw Error('连接中断，恢复后将自动核对审批结果。');
       }
       throw Error('审批未确认，请核对后重试。' + error.message);
+    }
+    if (receipt) {
+      if (error.rejected) receipt.acknowledge();
+      else throw Error('未收到主机回执，请先核对进度。再次发送相同内容将复用请求编号。');
     }
     if (error instanceof TypeError) retryable = { key, request };
     throw error;

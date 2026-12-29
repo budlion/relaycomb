@@ -90,6 +90,13 @@ async def mobile(folder, server):
                     if initial:
                         first=task
                         if env.get("TEAM_MOBILE_BROWSER"):
+                            # Seed review evidence without making model calls.
+                            store = server.host.store
+                            with store.tx():
+                                item = store.get(task)
+                                store.accept(item, "pm", 1, dict(text="## Specification" + "\n\nRead this paragraph." * 100))
+                                store.accept(item, "design", 1, dict(text="# Design"))
+                                store.log(item, "Synthetic mobile review")
                             # A single machine simulates two devices. Match the synthetic
                             # HTTP origin to the guest port for the duration of the UI pass.
                             original=server.authority

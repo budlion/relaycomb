@@ -100,7 +100,8 @@
 2. 在该项目的远程菜单选择「连接移动设备…」。默认只能查看和登记需求。按需勾选「允许执行任务和调整当前需求成员」，再点「生成二维码」。执行使用 Mac 上的工具和账户，可能产生费用。
 3. 在 iPad 点「打开远程工作台」，Android 点「连接团队工作台」。60 秒内扫码或粘贴配对码，核对 Mac 上的来源地址后批准。请勿共享配对码。无需开启系统远程登录、填写 SSH 命令或在移动设备安装开发环境。
 4. 在对话里登记需求，查看协作图、进度和交付物。批准方案和发布仍在 Mac 完成。窄屏用工具栏切换对话和图。Android 分隔式竖折屏在宽度至少 680 CSS 像素时左右分栏，横折屏在高度至少 640 CSS 像素时上图下文。
-5. 每个项目同时限一台移动设备，与原有中转托管互斥。保留项目窗口和 Mac 网络连接，短暂断线后可重新连接。授权最长 8 小时。在 Mac 终止授权、关闭项目、切换调用状态或换网后可能需要重新配对。移动端端口占用时请关闭冲突连接。移动端未发送的草稿不保证跨进程恢复。
+5. 每个项目同时限一台移动设备，与原有中转托管互斥。保留项目窗口和 Mac 网络连接，短暂断线后可重新连接。授权最长 8 小时。在 Mac 终止授权、关闭项目、切换调用状态或换网后可能需要重新配对。移动端端口占用时请关闭冲突连接。在配套 6.1 客户端中，同一授权重连后可恢复已保存的文字草稿、所选需求和交付物阅读位置。附件需重选。草稿与回执编号加密保存在设备上，总计最多 256 KiB。授权撤销、移除连接或重新配对后不能继续读取上一授权草稿。旧版 Android WebView 可能只保留当前窗口的输入。
+6. 如提示未收到回执，先核对任务状态。不会自动重发。原样再次提交时使用保留的请求号。工具启动后超时或连接中断，主机不自动重复调用，手动重试可能产生额外费用。系统繁忙导致本地进程未能创建时最多自动重试一次。
 
 仅支持可达的私网地址。跨公网直连、自动穿透与移动端中继尚未提供。主机只监听一个私网接口。若多网卡自动选择的地址不可达，请切换到双方可互访的网络。不要向公网开放端口。
 
@@ -170,7 +171,7 @@ Build the Mac app with Go 1.26+ on PATH in addition to the usual Mac tools. The 
 
 Open a trusted local Git project on the Mac and use the remote menu to generate a one-time mobile invitation. Scan or paste it within 60 seconds and confirm the incoming connection on the Mac. Default access is viewing and filing requests. Optional execution uses host tools and may incur charges. Approval and release remain host actions. One mobile client per shared project, up to eight hours. Keep the host awake. Revoke from the host to end access.
 
-The host selects one private IPv4 interface. Both devices need a route to it. No system SSH login, public relay or mobile build tools are required. The client checks the ephemeral host key against the invitation before authentication. Only project forwarding and authenticated credential retrieval are allowed. A device-specific resume secret lives in Keychain or Android Keystore-protected storage. The mobile loopback port must be available. Unsaved mobile drafts may be lost if the app exits.
+The host selects one private IPv4 interface. Both devices need a route to it. No system SSH login, public relay or mobile build tools are required. The client checks the ephemeral host key against the invitation before authentication. Only project forwarding and authenticated credential retrieval are allowed. A device-specific resume secret lives in Keychain or Android Keystore-protected storage. The mobile loopback port must be available. With matching clients, a device-local encrypted snapshot of up to 256 KiB restores saved text, task selection and document positions under the same grant. Reselect local files. Older Android WebViews may lack this feature. A lost receipt never initiates a replay. Check the task first. A manual repeat of the same pending payload reuses the saved request ID. Timeouts after launch do not trigger automatic model retries.
 
 ### Team 6.0.0
 

@@ -213,6 +213,7 @@ class Store:
             CREATE UNIQUE INDEX IF NOT EXISTS seats ON runs(seat)
                 WHERE status IN ('reserved','running','stopping','unknown');
             CREATE TABLE IF NOT EXISTS requests(id TEXT PRIMARY KEY, result TEXT);
+            CREATE TABLE IF NOT EXISTS request_payloads(id TEXT PRIMARY KEY, digest TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS workflow_plugins(id TEXT PRIMARY KEY, manifest TEXT);
             CREATE TABLE IF NOT EXISTS agents(step TEXT PRIMARY KEY, tools TEXT NOT NULL);
         """)
@@ -653,10 +654,17 @@ class Store:
     def change(self, p, execute):
         op = p.get("op")
         request = clean(p.get("request"), 80)
+        # Bind a retry to its original command, including task revision and member.
+        # Keep the two-column receipt format readable by earlier app versions.
+        canonical = json.dumps(p, sort_keys=True, separators=(",", ":"), allow_nan=False)
+        digest = hashlib.sha256(canonical.encode()).hexdigest()
         with self.tx():
-            prior = self.db.execute("SELECT result FROM requests WHERE id=?", (request,)).fetchone()
+            prior = self.db.execute("""SELECT result,digest FROM requests
+                LEFT JOIN request_payloads USING(id) WHERE id=?""", (request,)).fetchone()
             if prior:
-                return json.loads(prior[0])
+                require(prior["digest"], "旧版请求已处理，请核对任务记录，不要重复提交")
+                require(prior["digest"] == digest, "同一请求的内容已变化，请核对原操作结果")
+                return json.loads(prior["result"])
             require(execute or not p.get("auto"), "请在本机明确开启执行")
             if execute and op in ("agents", "assign", "addRole") and p.get("tools"):
                 require(isinstance(p["tools"], list) and all(
@@ -743,6 +751,7 @@ class Store:
                 self.db.execute("UPDATE tasks SET data=? WHERE id=?", (encode(t), t["id"]))
                 result = t["id"]
             self.db.execute("INSERT INTO requests VALUES(?,?)", (request, encode(result)))
+            self.db.execute("INSERT INTO request_payloads VALUES(?,?)", (request, digest))
             return result
 
     def assign(self, t, p):
@@ -1047,12 +1056,17 @@ class Store:
 
     def reserve(self):
         with self.lock:
-            item = self.db.execute("""SELECT * FROM runs WHERE status='queued' AND seat NOT IN
+            # Skip idle writes, but never act on a read made before BEGIN IMMEDIATE.
+            # Another connection may reserve, pause or cancel the row in between.
+            eligible = """ FROM runs WHERE status='queued' AND seat NOT IN
                 (SELECT seat FROM runs WHERE status IN ('reserved','running','stopping','unknown'))
-                ORDER BY rowid LIMIT 1""").fetchone()
-            if not item:
+                ORDER BY rowid LIMIT 1"""
+            if not self.db.execute("SELECT 1" + eligible).fetchone():
                 return None
             with self.tx():
+                item = self.db.execute("SELECT *" + eligible).fetchone()
+                if not item:
+                    return None
                 t = self.get(item["task"])
                 item = dict(item)
                 if item["stage"] == "chat":

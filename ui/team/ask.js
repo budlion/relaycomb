@@ -1,4 +1,4 @@
-import { draftMap, hasJournal } from './drafts.js';
+import { draftMap, hasJournal, mobileJournal } from './drafts.js';
 import { answerQuestion } from './ask-data.js';
 
 const prompts = ['查看项目队列', '查看当前分工', '列出验收缺口'];
@@ -266,7 +266,7 @@ export function createAsk({ reduced, onOpen, root, context, modal, ic, esc, open
     const session = current;
     openBox(
       '随手问草稿',
-      (hasJournal() ? '<p>仅保存在本机项目中。</p>' : '<p>仅保留在当前窗口，关闭项目后清空。</p>') +
+      (mobileJournal() ? '<p>仅在当前授权下保存在此设备。</p>' : hasJournal() ? '<p>仅保存在本机项目中。</p>' : '<p>仅保留在当前窗口，关闭项目后清空。</p>') +
         session.notes
           .map(
             (v, j) =>

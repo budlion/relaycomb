@@ -8,6 +8,8 @@
 
 From the connection screen choose **连接团队工作台**, or **… → 团队工作台** on the monitor dashboard. Scan or paste the Team invitation from a trusted Mac on the same private IPv4 network and approve on that Mac. The project stays on the Mac. Android pins the SSH host key and forwards the project to the same port on device loopback only. If that port is busy, close the conflicting workspace first. The latest connection uses an Android Keystore protected resume secret. The invite and project token are never saved by the client. Choose **断开 → 移除连接** to forget the device credential. Revoke access separately on the Mac.
 
+The current grant can restore text drafts and review positions from a device-local encrypted snapshot (256 KiB total). Reconnect to the same approved project to restore. Removing the connection or approving a new pairing clears the snapshot. Files must be selected again. A current Android System WebView with origin-scoped messaging and document-start scripts is required for draft storage. Older WebViews warn and keep edits only in memory.
+
 ### Scan to sign in
 
 1. On the management device open **设备与授权 → 添加设备**. Keep the invitation private.

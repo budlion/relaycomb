@@ -404,10 +404,20 @@ def tool_message(tool, err):
     return name + " · " + message
 
 
+class LaunchBusy(ToolFailure):
+    """Local process creation failed before an agent could accept the job."""
+
+
+def launch(*args, **kwargs):
+    try:
+        return subprocess.Popen(*args, **kwargs)
+    except BlockingIOError as exc:
+        raise LaunchBusy("系统繁忙，工具尚未启动。") from exc
+
+
 def transient_failure(error):
-    # Match only our own normalized errors. Never retry based on arbitrary CLI text.
-    return str(error).startswith(("执行超过 ", "服务响应超时", "无法连接服务", "服务暂不可用",
-                                  "运行超时，请检查测试或工具状态", "网络连接失败"))
+    # A timeout, disconnected CLI or 5xx response cannot prove non-execution.
+    return isinstance(error, LaunchBusy)
 
 
 class Transport:
@@ -463,7 +473,7 @@ class Transport:
                     text = json.dumps(dict(event="user", message=dict(role="user", content=text))) + "\n"
                 payload.write(text.encode())
                 payload.seek(0)
-                proc = subprocess.Popen(
+                proc = launch(
                     args,
                     cwd=cwd,
                     env=env,

@@ -54,7 +54,8 @@ test('integration', () => assert.equal(require('./a')+require('./b')+require('./
                 if not failed:
                     failed.append(folder)
                     path.write_text("partial")
-                    raise ValueError("网络连接失败")
+                    from fs_team_worker import LaunchBusy
+                    raise LaunchBusy("系统繁忙，工具尚未启动。")
                 self.assertNotEqual(folder,failed[0])
                 self.assertNotIn("partial",path.read_text())
             self.edit(tool,folder,goal,paths,stop)
@@ -99,12 +100,15 @@ test('integration', () => assert.equal(require('./a')+require('./b')+require('./
 
     @patch.object(p,"verify_project")
     def test_retry_one(self,verify):
+        attempts=[]
         def edit(tool,*args):
             if tool=="agy":
+                attempts.append(tool)
                 raise ValueError("网络连接失败")
             self.edit(tool,*args)
         with patch.object(p,"agent",side_effect=edit), self.assertRaisesRegex(ValueError,"分工"):
             self.execute()
+        self.assertEqual(attempts,["agy"])
         self.assertEqual(set(self.state["parts"]),{"claude","codex"})
         verify.assert_not_called()
         self.calls.clear()

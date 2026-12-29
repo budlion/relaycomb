@@ -148,7 +148,7 @@ public final class TeamActivity extends ComponentActivity {
         action = button("断开", () -> {
             if (ticket == null) return;
             new android.app.AlertDialog.Builder(this).setTitle("断开工作台？")
-                    .setMessage("Mac 上的任务继续运行。断开后未发文字会丢失，移除连接需重新扫码。")
+                    .setMessage("Mac 上的任务继续运行。移除连接会清除设备草稿，下次需重新扫码。")
                     .setNegativeButton("取消",null)
                     .setNeutralButton("移除连接",(d,w) -> {vault.forget(); picker(null);})
                     .setPositiveButton("断开",(d,w) -> picker(null)).show();
@@ -198,7 +198,7 @@ public final class TeamActivity extends ComponentActivity {
         TextView title = label("连接 Mac 工作台",22);
         title.setTypeface(Typeface.DEFAULT_BOLD);
         form.addView(title);
-        TextView help = label("连接同一局域网，在 Mac 项目中打开移动设备配对。代码和工具始终在主机上运行。",15);
+        TextView help = label("连接同一局域网，在 Mac 项目中打开移动设备配对。代码和工具始终在主机上运行，草稿仅在本机加密保存。",15);
         help.setPadding(0,dp(10),0,dp(16));
         form.addView(help);
         if (error != null) {
@@ -350,6 +350,11 @@ public final class TeamActivity extends ComponentActivity {
                 }
             }
         });
+        if (!TeamJournal.install(web, origin, ticket, vault, worker,
+                () -> serial == generation && !expired.get(),
+                () -> { expired.set(true); main.post(refresh); })) {
+            Toast.makeText(this, "更新 Android 系统 WebView 后可在本机保存草稿", Toast.LENGTH_LONG).show();
+        }
         content.addView(web);
         web.loadUrl(origin + "/#" + token);
     }

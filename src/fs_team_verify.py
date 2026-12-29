@@ -15,7 +15,7 @@ import time
 
 from fs_team_redaction import redact, classify
 import fs_team_parallel as engineering
-from fs_team_worker import MODEL_TIMEOUT, GIT, git, head, diff
+from fs_team_worker import launch, MODEL_TIMEOUT, GIT, git, head, diff
 
 LIMIT = 120_000
 
@@ -53,7 +53,7 @@ def invoke(args, cwd, stop, timeout, env=None, stdin=b""):
     with tempfile.TemporaryFile() as output, tempfile.TemporaryFile() as source:
         source.write(stdin)
         source.seek(0)
-        proc = subprocess.Popen(args, cwd=cwd, stdin=source, stdout=output,
+        proc = launch(args, cwd=cwd, stdin=source, stdout=output,
                                 stderr=subprocess.STDOUT, env=env, start_new_session=True)
         try:
             end = time.monotonic() + timeout

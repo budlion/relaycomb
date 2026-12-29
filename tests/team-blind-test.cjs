@@ -74,7 +74,29 @@ async function main(){
     page.once('dialog',d=>d.accept());
     await click('clear');
     assert.equal(await page.locator('[data-id=export]').count(),0);
+    await page.setViewportSize({width:360,height:800});
+    await click('mobile');
+    const pick=(i,value)=>page.locator('select').nth(i).selectOption({label:value});
+    await click('observe');
+    assert.match(await page.innerText('#hint'),/请记录/);
+    for(let i=0;i<5;i++){
+      await pick(0,i%2?'Android 折叠屏':'iPad');
+      await pick(1,i%2?'TalkBack':'VoiceOver');
+      for(let j=2;j<7;j++)await pick(j,i===4&&j===4?'需要提示':'独立完成');
+      await click('observe');
+      if(i===0)assert.equal((await download()).mobile.summary.verdict,'样本不足');
+    }
+    const mobile=await download();
+    assert.equal(mobile.rows.length,0);
+    assert.equal(mobile.mobile.summary.independent,4);
+    assert.equal(mobile.mobile.summary.verdict,'达到 4/5');
+    assert.deepEqual(mobile.mobile.summary.byStep[2],[4,1,0,0]);
+    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth),360);
+    page.once('dialog',d=>d.accept());
+    await click('clear');
+    assert.equal(await page.locator('[data-id=export]').count(),0);
     assert.deepEqual(errors,[]);
+    console.log('PASS simulated observer entries, missing data, 4/5 threshold, narrow layout, no upload');
     console.log('PASS synthetic sessions, masking, crossover, scoring, export and reset');
   }finally{await browser.close()}
 }
