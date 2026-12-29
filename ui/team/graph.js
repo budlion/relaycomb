@@ -1,3 +1,4 @@
+import { deliveryPreview, renderFlow } from './delivery.js';
 const SVG_NS = 'http://www.w3.org/2000/svg';
 const CANVAS_W = 760;
 
@@ -834,6 +835,23 @@ export function drawGraph(host, states, selected, impacted, select, onMember) {
       prevPort && prevPort.querySelector('[data-stage="' + stage.id + '"]')?.dataset.status !== statusText;
     function markProgress(button) {
       button.dataset.status = statusText;
+      const info = st.nodeActions?.[stage.id];
+      const live = info?.started || ['执行中','并行中'].includes(statusText);
+      if (live) {
+        button.classList.add('rc6g-running');
+        if (info?.started) button.dataset.since = String(info.started);
+      }
+      if (info?.retry) {
+        const slot = stage.kind === 'slot';
+        const chip = el(doc, 'button', 'rc6g-action rc6g-nodeRetry', '重试');
+        chip.type = 'button';
+        chip.dataset.act = 'nodeRetry:' + stage.id;
+        chip.dataset.focusKey = chip.dataset.act;
+        chip.title = stage.title + ' · 重试失败的任务';
+        chip.setAttribute('aria-label', chip.title);
+        locate(chip, { x:stage.x + (slot ? (compact ? 40 : 63) : 34), y:stage.y - (slot ? 29 : 39) });
+        canvas.appendChild(chip);
+      }
       if (changed) button.classList.add('rc6g-updated');
     }
     const tone = tones[stage.id];
@@ -923,7 +941,7 @@ export function drawGraph(host, states, selected, impacted, select, onMember) {
     btn.appendChild(el(doc, 'b', 'rc6g-node-title', stage.title));
     btn.appendChild(el(doc, 'small', 'rc6g-node-status', statusText));
 
-    if (isUrgent && !isMaster) {
+    if (isUrgent && !isMaster && !st.nodeActions?.[stage.id]?.retry) {
       const bang = el(doc, 'span', 'rc6g-bang', '!');
       bang.setAttribute('aria-hidden', 'true');
       btn.appendChild(bang);
@@ -936,6 +954,11 @@ export function drawGraph(host, states, selected, impacted, select, onMember) {
     roster(doc, canvas, stage, tools, st, onMember, onSelect);
   }
 
+  for (const node of canvas.querySelectorAll('.rc6g-running[data-since]')) {
+    const time = el(doc, 'time', 'rc6g-elapsed');
+    time.dataset.start = node.dataset.since;
+    node.querySelector('.rc6g-node-status,.rc6g-slot-status').append(time);
+  }
   // The primary roles come before the optional dependency details in Tab order.
   canvas.appendChild(tagFrag);
   const space = el(doc, 'div', 'rc6g-space');
@@ -1017,14 +1040,16 @@ function messages(host, st, names) {
     const state = el(doc, 'b', urgent ? 'attention' : '', label || '动态');
     summary = el(doc, 'span');
     summary.setAttribute('role', 'status');
-    const describe = f => names.get(f.from) + ' → ' + names.get(f.to) + '　' + (f.label || '') + ' · ' + f.text;
+    const describe = f => names.get(f.from) + ' → ' + names.get(f.to) + '　' + (f.label || '') + ' · ' + deliveryPreview(f.text);
     latest = items.length ? describe(items.at(-1)) : [names.get(selected), st[selected]].filter(Boolean).join(' · ') || '等待任务';
     summary.textContent = latest;
     toggle.append(state, summary, makeStrokeIcon(doc, 'next', 13));
     const list = el(doc, 'ol');
     for (const f of items.slice(-60).reverse()) {
       const row = el(doc, 'li');
-      row.append(el(doc,'small','',[f.time,names.get(f.from)+' → '+names.get(f.to),f.label].filter(Boolean).join('　')),el(doc,'div','',f.text));
+      const copy = el(doc, 'div');
+      renderFlow(copy, f.text);
+      row.append(el(doc,'small','',[f.time,names.get(f.from)+' → '+names.get(f.to),f.label].filter(Boolean).join('　')), copy);
       list.appendChild(row);
     }
     if (!items.length) list.appendChild(el(doc,'li','',latest));
@@ -1066,10 +1091,10 @@ function messages(host, st, names) {
       el(doc, 'b', '', names.get(item.to)),
       el(doc, 'time', '', item.time || ''),
     );
-    if (kind !== 'auto') summary.textContent = names.get(item.from)+' → '+names.get(item.to)+'　'+item.text;
+    if (kind !== 'auto') summary.textContent = names.get(item.from)+' → '+names.get(item.to)+'　'+deliveryPreview(item.text);
     const content = el(doc, 'p');
     if (item.label) content.append(el(doc, 'b', '', item.label + ' · '));
-    content.append(el(doc, 'span', '', item.text));
+    content.append(el(doc, 'span', '', deliveryPreview(item.text)));
     bubble.replaceChildren(line, content);
     bubble.setAttribute('aria-hidden', 'false');
     button.setAttribute('aria-describedby', bubble.id);
@@ -1095,7 +1120,13 @@ function messages(host, st, names) {
     cleanup = new AbortController();
     const options = { signal: cleanup.signal };
     port.addEventListener('scroll', move, options);
-    window.addEventListener('resize', move, options);
+    // Never display stale coordinates while a split or window resize reflows the graph.
+    const resizeMessage = () => {
+      bubble.classList.remove('rc6g-visible');
+      bubble.setAttribute('aria-hidden', 'true');
+      move();
+    };
+    window.addEventListener('resize', resizeMessage, options);
     const resize = new ResizeObserver(move);
     resize.observe(port);
     cleanup.signal.addEventListener('abort', () => resize.disconnect(), { once: true });
@@ -1235,8 +1266,9 @@ function positionMessage(port, bubble, anchors) {
   const horizontal = anchor ? anchor.width / 2 + 9 : 8;
   // Never trade a covered control for a shorter distance. Search beside the
   // anchor, then along free edges. Dense maps keep the text in the status row.
-  if (width+12>bounds.width || height+6>floor || port.closest('.workbench.inspecting')) return false;
-  const avoid = [...port.querySelectorAll('[data-stage], [data-member], .rc6g-tag')]
+  // Very narrow ports leave less than one node beside the bubble. Keep the status row only.
+  if (bounds.width < 360 || width+12>bounds.width || height+6>floor || port.closest('.workbench.inspecting')) return false;
+  const avoid = [...port.querySelectorAll('[data-stage], [data-member], .rc6g-tag, .rc6g-action')]
     .map(node => node.getBoundingClientRect())
     .filter(r => r.right>bounds.left && r.left<bounds.right && r.bottom>bounds.top && r.top<bounds.bottom);
   const choices = [[x-width/2,y+vertical],[x-width/2,y-height-vertical],

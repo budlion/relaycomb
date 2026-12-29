@@ -95,7 +95,9 @@ function staticHTML(text) {
 }
 
 export function createViewer({ tabs, view, onGraph, onQuote, onFiles, onOpen } = {}) {
-  const items = new Map();
+  // Per-WebView only. Never serialize local files or their blob URLs.
+  const parked = new Map();
+  let items = new Map();
   let active = null;
   let seq = 0,
     generation = 0;
@@ -140,9 +142,9 @@ export function createViewer({ tabs, view, onGraph, onQuote, onFiles, onOpen } =
     }
   };
   bar.append(heading, device, toggle, quote, review);
-  const body = el('div', 'viewer-body');
+  let body, displayed;
   view.classList.add('viewer-view');
-  view.replaceChildren(bar, body);
+  view.replaceChildren(bar);
   view.hidden = true;
 
   function note(message) {
@@ -152,7 +154,24 @@ export function createViewer({ tabs, view, onGraph, onQuote, onFiles, onOpen } =
     if (message) noteTimer = setTimeout(() => note(''), 5000);
   }
 
+  function parkBody() {
+    if (!body) return;
+    if (body === displayed.frameBody) {
+      // Detaching a PDF or sandboxed page destroys its native scroll and form state.
+      body.hidden = true;
+      body.inert = true;
+    } else {
+      if (body.clientHeight) displayed.positions[body.dataset.mode] = [body.scrollLeft, body.scrollTop];
+      body.remove();
+    }
+    body = displayed = null;
+  }
+
   function release(tab) {
+    if (tab === displayed) parkBody();
+    tab.frameBody?.remove();
+    tab.frameBody = null;
+    tab.positions = {};
     if (tab.url) URL.revokeObjectURL(tab.url);
     tab.url = '';
   }
@@ -207,6 +226,7 @@ export function createViewer({ tabs, view, onGraph, onQuote, onFiles, onOpen } =
   }
 
   function render() {
+    parkBody();
     const tab = active == null ? null : items.get(active);
     view.hidden = !tab;
     onFiles?.();
@@ -220,13 +240,19 @@ export function createViewer({ tabs, view, onGraph, onQuote, onFiles, onOpen } =
       item.label.tabIndex = on ? 0 : -1;
     }
     if (!tab) {
-      body.replaceChildren();
+      heading.textContent = heading.title = '';
       return;
     }
     const switchable = tab.kind === 'md' || tab.kind === 'html' || tab.kind === 'page';
     const mode = switchable && tab.source ? 'text' : tab.kind;
     device.hidden = !['html', 'page'].includes(mode);
     device.textContent = tab.narrow ? '全宽' : '窄屏';
+    displayed = tab;
+    const framed = ['page', 'html', 'pdf'].includes(mode);
+    body = (framed && tab.frameBody) || el('div');
+    if (framed) tab.frameBody = body;
+    body.hidden = body.inert = false;
+    body.dataset.mode = mode;
     body.style.maxWidth = tab.narrow && !device.hidden ? '375px' : '';
     body.style.marginInline = 'auto';
     body.style.width = '100%';
@@ -236,8 +262,11 @@ export function createViewer({ tabs, view, onGraph, onQuote, onFiles, onOpen } =
     toggle.textContent = tab.source ? '预览' : '原文';
     toggle.setAttribute('aria-pressed', String(Boolean(tab.source)));
     body.className = 'viewer-body viewer-is-' + mode;
-    body.scrollTop = 0;
-    body.replaceChildren(content(tab, mode));
+    if (!body.isConnected) {
+      body.append(content(tab, mode));
+      view.append(body);
+      if (tab.positions[mode]) body.scrollTo(...tab.positions[mode]);
+    }
     tab.node.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   }
 
@@ -313,7 +342,7 @@ export function createViewer({ tabs, view, onGraph, onQuote, onFiles, onOpen } =
         event.preventDefault();
         close(id);
       });
-      tab = { id, node, label, shut, source: false, url: '' };
+      tab = { id, node, label, shut, source: false, url: '', positions: {} };
       items.set(id, tab);
       strip.append(node);
     }
@@ -342,14 +371,22 @@ export function createViewer({ tabs, view, onGraph, onQuote, onFiles, onOpen } =
     render();
   }
 
-  function reset() {
+  function switchScope(previous, next, valid) {
     generation++;
-    for (const tab of items.values()) {
-      release(tab);
-      tab.node.remove();
+    parkBody();
+    strip.replaceChildren();
+    if (items.size) parked.set(previous, { items, active });
+    const saved = parked.get(next);
+    parked.delete(next);
+    // Discard obsolete revisions and bound the number of inactive workspaces.
+    for (const [key, entry] of parked) {
+      if (valid.has(key) && parked.size <= 6) continue;
+      for (const tab of entry.items.values()) release(tab);
+      parked.delete(key);
     }
-    items.clear();
-    active = null;
+    items = saved?.items ?? new Map();
+    active = saved?.active ?? null;
+    for (const tab of items.values()) strip.append(tab.node);
     note('');
     render();
   }
@@ -390,6 +427,7 @@ export function createViewer({ tabs, view, onGraph, onQuote, onFiles, onOpen } =
         seq += 1;
         open({ id: 'local:' + seq + ':' + file.name, title: file.name, text, kind, file });
       } catch {
+        if (scope !== generation) return;
         note('无法读取：' + file.name);
       }
     }
@@ -421,7 +459,7 @@ export function createViewer({ tabs, view, onGraph, onQuote, onFiles, onOpen } =
     open,
     activate,
     graph,
-    reset,
+    switchScope,
     pick,
     get current() {
       return active;

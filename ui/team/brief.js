@@ -1,5 +1,5 @@
 // The default brief never requests a catalogue or sends existing file paths.
-export function brief({ api, submit, openBox, esc, ic, flow, remote = false, execute = false }) {
+export function brief({ api, submit, openBox, esc, ic, flow, remote = false, execute = false, sample = false }) {
   const selected = new Map();
   let base;
   const section = (name, icon, title, hint, body) => `
@@ -37,9 +37,9 @@ export function brief({ api, submit, openBox, esc, ic, flow, remote = false, exe
               )
         }
       </div>
-      <p class="brief-note">${ic('lock', 15)}<span>${execute ? '创建后团队将自动领取，向所选工具发送需求和选定文件，可能产生费用。' : remote ? '仅登记需求。执行需要主机授权。' : '先登记，开启模型调用后自动领取。'}</span></p>
+      <p class="brief-note">${ic('lock', 15)}<span>${sample ? '仅在离线示例中模拟，不发送文件，不调用模型。' : execute ? '创建后团队将自动领取，向所选工具发送需求和选定文件，可能产生费用。' : remote ? '仅登记需求。执行需要主机授权。' : '先登记，开启模型调用后自动领取。'}</span></p>
     </div>`,
-    execute ? '创建并执行' : '创建需求',
+    sample ? '创建并模拟' : execute ? '创建并执行' : '创建需求',
     () => {
       const goal = target.value.trim();
       if (!goal) {

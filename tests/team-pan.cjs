@@ -77,7 +77,7 @@ async function main() {
       render();
       window.finishPair = () => {
         flows.push(
-          { ...start, live: false, id: 3, label: '返回', text: '需求已整理' },
+          { ...start, live: false, id: 3, label: '返回', text: '# 需求已整理 **说明**：核对 `API`' },
           { ...start, live: false, id: 4, from: 'design', label: '返回', text: '设计已完成' },
         );
         render();
@@ -90,6 +90,9 @@ async function main() {
     await tip.filter({ hasText: '设计已完成' }).waitFor();
     const strip = page.locator('#live-test .rc6g-activity');
     await strip.locator('summary').filter({ hasText: '设计已完成' }).waitFor();
+    assert.equal(await strip.locator('li h1').textContent(), '需求已整理');
+    assert.equal(await strip.locator('li strong').textContent(), '说明');
+    assert.equal(await strip.locator('li code').textContent(), 'API');
     for (const width of [650, 480, 320]) {
       await page.setViewportSize({ width, height: 560 });
       await page.waitForTimeout(100);

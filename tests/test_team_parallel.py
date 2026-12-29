@@ -43,6 +43,26 @@ test('integration', () => assert.equal(require('./a')+require('./b')+require('./
     def execute(self):
         p.develop(self.root,self.spec,self.stop,self.state.update)
 
+    @patch.object(p,"RETRY_DELAY",0)
+    @patch.object(p,"verify_project")
+    def test_transient_failure_retries_on_clean_tree(self,verify):
+        failed=[]
+        def edit(tool,folder,goal,paths,stop):
+            path=folder/paths[0]
+            if tool=="claude":
+                if not failed:
+                    failed.append(folder)
+                    path.write_text("partial")
+                    raise ValueError("网络连接失败")
+                self.assertNotEqual(folder,failed[0])
+                self.assertNotIn("partial",path.read_text())
+            self.edit(tool,folder,goal,paths,stop)
+        with patch.object(p,"agent",side_effect=edit):
+            self.execute()
+        self.assertEqual(len(failed),1)
+        self.assertEqual(len(self.calls),3)
+        verify.assert_called_once()
+
     @patch.object(p,"verify_project")
     def test_isolation_and_export(self,verify):
         barrier=threading.Barrier(3,timeout=8)

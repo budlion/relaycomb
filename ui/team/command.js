@@ -131,6 +131,10 @@ export function createCommand({
 
   const dock = document.querySelector('#dock');
   const drafts = new Map();
+  // Only a boolean crosses the native boundary. Include drafts on other tasks.
+  window.relayCombHasDrafts = () => Boolean(
+    drafts.size || mounted?.input.value || window.relayCombHasAskDrafts?.() || window.relayCombHasFormDrafts?.()
+  );
   const follow = new Map();
   const scope = () => JSON.stringify([getData().project, getTask()?.id, getTask()?.rev]);
   let mounted;
@@ -521,7 +525,7 @@ export function createCommand({
         '">' +
         ic(calls ? 'wave' : 'lock', 14) +
         '<span>' +
-        (calls ? '确认后将调用工具，可能产生费用。' : '不会调用工具。') +
+        (getData().preview === 'sample' ? '离线模拟，不调用外部工具。' : calls ? '确认后将调用工具，可能产生费用。' : '不会调用工具。') +
         '</span></div></div>' +
         '<div class="command-confirm"><button type="button" class="ctrl" data-command="edit">继续修改</button>' +
         '<button type="button" class="ctrl cta" data-command="apply">' +

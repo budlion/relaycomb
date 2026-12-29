@@ -268,8 +268,12 @@ async function check(page) {
   });
   await assertInspector(page, 2);
   await get('#team-ask [data-ask=close]').click();
-  await page.setViewportSize({ width: 1460, height: 958 });
   const settings = get('#lens .node-settings summary');
+  await settings.focus();
+  const disclosure = await settings.elementHandle();
+  await page.setViewportSize({ width: 1460, height: 958 });
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  assert(await disclosure.evaluate(el => el.isConnected && document.activeElement === el));
   const template = get('#lens [data-act="template:pm"]');
   assert(await template.isHidden());
   await settings.press('Enter');

@@ -12,7 +12,7 @@ import fs_team_learning as learning
 import fs_team_profiles as prof
 import fs_team_skills as skills
 from fs_team_store import require
-from fs_team_worker import head
+from fs_team_worker import head, tool_message
 
 SPECIAL = {
     "learnEngine",
@@ -125,7 +125,7 @@ class Control:
             dict(
                 name="调用",
                 status="ready" if self.host.transport else "skipped",
-                message="已开启" if self.host.transport else "已关闭，可先登记需求",
+                message="离线模拟，不调用模型" if sample else "已开启" if self.host.transport else "已关闭，可先登记需求",
             )
         )
         if online:
@@ -182,8 +182,8 @@ class Control:
                 self.store.version = secrets.token_hex(16)
             try:
                 text, _ = h.transport.call(tool, "chat", ctx, uuid.uuid4().hex, lambda _: None, h.closed)
-            except Exception:
-                raise ValueError("工具未完成，请检查本机登录或使用本地模式") from None
+            except Exception as err:
+                raise ValueError(tool_message(tool, err)) from None
             require(isinstance(text, str) and len(text) <= 4000, "模型返回无效")
             return text.strip()
         finally:
@@ -239,6 +239,7 @@ class Control:
                 bool(h.transport and (not remote or self.allow_run)),
                 (lambda ctx: self.infer(p, ctx)) if p.get("tool") else None,
                 remote=remote,
+                sample=getattr(h, "preview", "") == "sample",
             )
         if op == "learnEngine":
             role, tool = p.get("role"), p.get("tool")

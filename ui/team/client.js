@@ -4,7 +4,7 @@ import { createSetup } from './setup.js';
 import { createAsk } from './ask.js';
 import { createCommand, describePlan } from './command.js';
 import { createLearning } from './learning.js';
-import { bindDelivery, deliveryPreview } from './delivery.js';
+import { bindDelivery, deliveryPreview, renderFlow } from './delivery.js';
 import { brief } from './brief.js';
 import { drawGraph, graphOffset, highlightContacts, positionGraph } from './graph.js';
 const svg = (id, size = 20, cls = '') =>
@@ -165,7 +165,7 @@ const completed = {
   integrate: '已集成',
   qa: '已通过',
   review: '已通过',
-  release: '已记录',
+  release: '决定已记录',
 };
 const upstream = {
   pm: ['lead'],
@@ -194,6 +194,7 @@ let data,
   changed = 0,
   lastScreen = '';
 const drafts = new Map();
+window.relayCombHasFormDrafts = () => modal.open || [...drafts.values()].some(Boolean);
 const views = new Map();
 const remember = () => {
   const port = $('#canvas .rc6g-port');
@@ -214,7 +215,8 @@ let edgeSelection = null,
 new ResizeObserver(([entry]) => {
   const width = entry.contentRect.width;
   if (!width || !data || tab !== 'graph' || !$('#canvas .rc6g-port')) return;
-  if (!!$('#canvas .rc6g-compact') !== width < 680) render();
+  // A width change must not replace the focused disclosure between keydown and keyup.
+  if (!!$('#canvas .rc6g-compact') !== (width < 680)) render({ resizeOnly: true });
 }).observe($('#canvas'));
 const task = () => data.tasks.find((t) => t.id === id);
 const modeName = (m) => (m === 'parallel' ? '并行复核' : '质量通过后设计复核');
@@ -366,6 +368,7 @@ function openLibrary() {
           }
         }
       : null,
+    titles[k],
   );
 }
 const { openCommand, syncCommand, importSuggestion } = createCommand({
@@ -542,9 +545,14 @@ function nodeSettings(t, k, context) {
   );
 }
 
+function outputLink(k) {
+  const count = desk.documents(k).length;
+  return count ? ctl('outputs:' + k, '查看交付物 · ' + count, '', 'text') : '';
+}
+
 function delivery(t, k) {
   const record = t?.done[k];
-  if (!record) return '';
+  if (!record) return outputLink(k);
   const prior = record.revision && record.revision !== t.rev ? '沿用 r' + record.revision : '';
   const label = '交付记录' + (prior ? ' · ' + prior : '');
   const excerpt = deliveryPreview(record.text);
@@ -564,7 +572,7 @@ function delivery(t, k) {
     '</span>' +
     '<span class="full-label">交付记录</span><span class="fold">' +
     ic('next', 13) +
-    '</span></summary><div class="details"></div></details>'
+    '</span></summary>' + outputLink(k) + '<div class="details"></div></details>'
   );
 }
 
@@ -592,7 +600,9 @@ function nodeSummary(t, k, inline) {
       : '') +
     (k === 'release'
       ? note(
-          (spec.target ? spec.target + ' · ' : '') + '两项复核通过后，确认并导出发布交接单。分发需单独授权。',
+          (spec.target ? spec.target + ' · ' : '') +
+          (t?.done.release ? '决定已记录，尚未执行分发。请导出交接单核对渠道和版本。'
+            : '两项复核通过后，确认并导出发布交接单。分发需单独授权。'),
         )
       : '') +
     (manual && k !== 'lead' && t?.ready.includes(k)
@@ -648,6 +658,9 @@ function toolPicker(current) {
 function pickedTools() {
   const choices = Array.from(modal.querySelectorAll('[name=agents]:checked'), (x) => x.value);
   if (!choices.length) throw Error('请选择至少一个工具。');
+  const missing = choices.filter(key => !data.available.includes(key));
+  if (data.execute && missing.length)
+    throw Error(missing.map(key => tools[key]).join('、') + ' 未安装，请更换成员或重新检测工具。');
   return choices;
 }
 function configure(t, k, isTemplate, workflows = [], suggested) {
@@ -683,6 +696,7 @@ function configure(t, k, isTemplate, workflows = [], suggested) {
     if (!isTemplate) {
       box.innerHTML =
         toolPicker(members(scope(), k)) +
+        (data.preview === 'project' ? '<small>节点支持 Claude Code 与 Antigravity。Codex 可用于本地并行验证。</small>' : '') +
         note(
           providers[k]
             ? '同时选择两位后，分别占用一次调用。两人完成后由你选择结果。'
@@ -963,6 +977,38 @@ function ticketState(t) {
 
 const taskProgress = (t) => '已完成 ' + progressOf(t) + ' 步';
 
+// Resolve inside the project page. Only the action crosses the native bridge.
+window.relayCombShowPending = () => {
+  if (!data || modal.open || busy) return;
+  const pending = data.tasks.find(t => ticketState(t).tone === 'wait') ||
+    data.tasks.find(t => !t.done.release && t.ready.length && !active(t).some(r => r.stage !== 'chat'));
+  if (!pending) {
+    $('#top [data-act=tasks]')?.click();
+    return;
+  }
+  if (pending.id !== id) switchTask(pending.id);
+  const paused = active(pending).find(r => r.stage !== 'chat' && ['unknown','paused'].includes(r.status));
+  focus(pending.draft ? 'change' : paused?.stage ||
+    pending.ready.find(k => pending.problems[k] || pending.choices?.[k]?.length) || stepNow(pending));
+};
+
+function switchTask(k) {
+  desk.dismiss();
+  remember();
+  const saved = views.get(k);
+  lastScreen = '';
+  id = k;
+  selected = saved?.selected || '';
+  person = saved?.person || '';
+  edgeSelection = saved?.edgeSelection || null;
+  tab = saved?.tab || 'graph';
+  if (selected?.startsWith('role_') && !specOf(task(), selected)) selected = 'lead';
+  if (selected === 'change' && !task()?.draft) selected = '';
+  modal.close();
+  render();
+  if (saved?.offset && tab === 'graph') positionGraph($('#canvas .rc6g-port'), saved.offset);
+}
+
 function tickets(picker = false) {
   return (
     data.tasks
@@ -1093,7 +1139,7 @@ function chrome(t) {
         : data.execute
           ? '调用已开启'
           : '调用已关闭';
-  $('#top').innerHTML =
+  if (!document.body.classList.contains('modern')) $('#top').innerHTML =
     `<div class="toolbar"><div class="title">${tiny('tasks', '选择需求', 'menu')}<div><h1>${esc(t?.title || '团队工作台')}</h1><small>${t ? taskProgress(t) : project}</small></div></div>
  <div class="switch">${[
    ['graph', '协作图', 'flow'],
@@ -1106,6 +1152,7 @@ function chrome(t) {
   syncCommand();
   quickAsk.sync();
   desk.sync(t,access);
+  updateExchanges(t);
 }
 function conditions(t) {
   return group(
@@ -1138,7 +1185,8 @@ function execution(t, k, inline = new Map()) {
   if (data.execute && unavailable.length)
     return note('主机缺少 ' + unavailable.map((t) => tools[t]).join('、') + '，请安装或更换成员。', 'amber');
   const problem = t.problems[k];
-  const legacy = problem === '输出格式、文件范围或签收不符' && ['pm', 'tech', 'design', 'art'].includes(k);
+  const legacy = problem?.startsWith('工具未完成，请检查本机登录、服务状态或超时设置 · ') ||
+    (problem === '输出格式、文件范围或签收不符' && ['pm', 'tech', 'design', 'art'].includes(k));
   // A disabled retry and a separate activation banner repeat the same instruction.
   if (disabledRetry(t, k)) {
     return note(legacy ? '旧版未记录原因。开启调用后可重试。' : '开启调用后可重试。' + problem, 'amber retry-hint');
@@ -1199,8 +1247,11 @@ function inspect(t, k) {
   if (!specOf(t, k)) return '';
   let context = '';
   const inline = inlineCalls(t, k);
-  let body = nodeSummary(t, k, inline) + (t && k !== 'lead' ? execution(t, k, inline) : '');
-  const recent = (t || data.discussion).messages.filter((m) => m.role === k).slice(-2);
+  const exchanges = peerMessages(t, k);
+  let body = nodeSummary(t, k, inline) +
+    (exchanges.length ? ctl('peers:' + k, '节点沟通 · ' + exchanges.length, '', 'text') : '') +
+    (t && k !== 'lead' ? execution(t, k, inline) : '');
+  const recent = (t || data.discussion).messages.filter((m) => !m.peer && m.role === k).slice(-2);
   if (recent.length)
     context += detail(
       '最近代问 · ' + recent.length,
@@ -1259,7 +1310,7 @@ function inspect(t, k) {
   }
   if (k === 'approve') {
     const review =
-      documentDetail('产品定义', t.done.pm?.text || '待交付') + documentDetail('设计稿', t.done.design?.text || '待交付');
+      documentDetail('产品定义', t.done.pm?.text || '待交付') + documentDetail('设计稿', t.done.design?.text || '待交付', needsAction);
     if (needsAction) body += review;
     else context += review;
   }
@@ -1347,30 +1398,22 @@ function history(t) {
   if (!t) return project();
   return (
     heading('项目记忆', t.id + ' · r' + t.rev + ' · ' + t.base.slice(0, 10)) +
+    '<h3>关键决定</h3><ol class="journal">' +
+    t.events
+      .map(
+        (e) =>
+          `<li><small>${when(e.at)} · r${e.rev}</small>${esc(e.text)}${e.note ? detail(e.reviewer || '记录', e.note) : ''}${e.hasDocuments && !data.remote ? ctl('oldDocs:' + e.seq, '查看当时的交付物', 'page') : ''}${e.archived && !data.remote ? ctl('archive:' + e.seq, '下载已退回的 ' + e.archived, 'down') : ''}</li>`,
+      )
+      .join('') +
+    '</ol>' +
     conditions(t) +
     (t.flows?.length
-      ? detail(
-          '近期交接 · ' + t.flows.length,
-          [...t.flows]
-            .reverse()
-            .map(
-              (f) =>
-                when(f.at) +
-                ' · r' +
-                f.rev +
-                ' · ' +
-                titles[f.from] +
-                ' → ' +
-                titles[f.to] +
-                ' · ' +
-                f.label +
-                ' ' +
-                who(f.member) +
-                '\n' +
-                f.text,
-            )
-            .join('\n\n'),
-        )
+      ? '<details><summary>近期交接 · ' + t.flows.length + '</summary><div class="details">' +
+        [...t.flows].reverse().map(f =>
+          '<small>' + esc([when(f.at), 'r' + f.rev, titles[f.from] + ' → ' + titles[f.to],
+            f.label, who(f.member)].filter(Boolean).join(' · ')) +
+          '</small><div class="flow-content">' + esc(f.text) + '</div>'
+        ).join('') + '</div></details>'
       : '') +
     '<h3>代问和讨论</h3>' +
     (t.messages.length
@@ -1397,16 +1440,8 @@ function history(t) {
             ),
         )
       : note('暂无消息')) +
-    '<h3>调用记录</h3>' +
-    group(...data.runs.filter((r) => r.task === id).map(runLine)) +
-    '<h3>关键决定</h3><ol class="journal">' +
-    t.events
-      .map(
-        (e) =>
-          `<li><small>${when(e.at)} · r${e.rev}</small>${esc(e.text)}${e.note ? detail(e.reviewer || '记录', e.note) : ''}${e.archived && !data.remote ? ctl('archive:' + e.seq, '下载已退回的 ' + e.archived, 'down') : ''}</li>`,
-      )
-      .join('') +
-    '</ol>' +
+    '<details><summary>调用记录</summary>' +
+    group(...data.runs.filter((r) => r.task === id).map(runLine)) + '</details>' +
     (data.discussion.messages.length ? project() : '')
   );
 }
@@ -1425,7 +1460,7 @@ function recipe() {
           ),
         )
       : '') +
-    heading('让超级节点编排复核', '当前默认 v' + data.policy.version + ' · ' + modeName(data.policy.mode)) +
+    heading('新需求的复核顺序', '已有需求保持原顺序 · v' + data.policy.version + ' · ' + modeName(data.policy.mode)) +
     (localOwner()
       ? '<label>流程要求<textarea id="rule" maxlength="240">' +
         esc(drafts.get('rule') ?? '设计和质量并行复核') +
@@ -1433,7 +1468,6 @@ function recipe() {
         '<div class="wrap">' +
         ctl('sample:parallel', '并行复核') +
         ctl('sample:serial', '串行复核') +
-        ctl('sample:deny', '试试越权') +
         '</div>' +
         main('trial', '核对并试跑', 'play')
       : '') +
@@ -1536,11 +1570,33 @@ function restoreView(view) {
   if (selected && peopleFor(t, selected).includes(view.person)) person = view.person;
 }
 
-function render() {
+function peerMessages(t, step) {
+  return (t?.messages || []).filter(m => m.peer && m.rev === t.rev && [m.role, m.peer].includes(step));
+}
+function exchangeBody(t, step) {
+  return peerMessages(t, step).slice().reverse().map(m => {
+    const status = statuses[data.runs.find(r => r.id === m.id)?.status] || '未收到答复';
+    return documentDetail(titles[m.peer] + ' → ' + titles[m.role] + ' · 补问', m.question, true) +
+      documentDetail('@' + m.speaker + ' → ' + titles[m.peer] + ' · ' + (m.answer ? '答复' : status),
+        m.answer || status, true);
+  }).join('');
+}
+function updateExchanges(t) {
+  const step = modal.dataset.peer;
+  if (!step || !modal.open || !modal.querySelector('.peer-thread')) return;
+  if (modal.dataset.scope !== JSON.stringify([t?.id,t?.rev])) return modal.close();
+  const thread = modal.querySelector('.peer-thread');
+  const body = exchangeBody(t, step);
+  if (body === thread.lastBody) return;
+  thread.lastBody = body;
+  thread.innerHTML = body;
+  thread.querySelectorAll('.review-document').forEach(mountDocument);
+}
+function render({ resizeOnly = false } = {}) {
   const t = task();
   const k = selected || (t ? stepNow(t) : 'lead');
   if (person && !peopleFor(t, k).includes(person)) person = '';
-  chrome(t);
+  if (!resizeOnly) chrome(t);
   const doc = $('#document'),
     graph = $('#canvas');
   doc.hidden = tab === 'graph';
@@ -1548,6 +1604,7 @@ function render() {
   $('#maptop').hidden = graph.hidden;
   if (graph.hidden) {
     doc.innerHTML = '<div class="doc">' + (tab === 'history' ? history(t) : recipe()) + '</div>';
+    doc.querySelectorAll('.flow-content').forEach(node => renderFlow(node, node.textContent));
   } else {
     const canChange = t?.done.tech && !t.candidate && localOwner();
     $('#maptop').innerHTML =
@@ -1575,6 +1632,18 @@ function render() {
     const running = new Set((t ? active(t) : [])
       .filter((r) => r.status === 'running')
       .map((r) => r.stage + '.' + r.tool));
+    states.nodeActions = {};
+    if (t) for (const step of Object.keys(states.assignments)) {
+      const live = active(t).filter(r => r.stage === step);
+      const started = live.find(r => r.status === 'running')?.started;
+      const failed = t.problems[step] && !live.length && t.ready.includes(step) && providers[step];
+      const batch = t.batch?.[step];
+      const retry = failed && canWork() && data.execute && !t.opinions[step] &&
+        (batch ? Object.keys(batch).some(tool => data.available.includes(tool) &&
+          !(t.choices?.[step] || []).some(c => c.tool === tool)) :
+          members(t, step).every(tool => data.available.includes(tool)));
+      if (started || retry) states.nodeActions[step] = { started, retry: !!retry };
+    }
     states.flows = ((t || data.discussion).flows || [])
       .filter((f) => f.rev === (t?.rev || 1))
       .map((f) => ({
@@ -1590,6 +1659,7 @@ function render() {
     const key = JSON.stringify([id, states, k, affected, graph.clientWidth < 680]);
     if (graphKey !== key) {
       drawGraph(graph, states, k, affected, focus, (key) => focus(key.split('.')[0], null, key));
+      desk.tick();
       showContacts();
       graphKey = key;
     }
@@ -1609,6 +1679,7 @@ function render() {
     lastStep = k;
     lastScreen = id;
   }
+  if (resizeOnly) return;
   const lens = $('#lens');
   const same = lens.dataset.node === id + '|' + k + '|' + tab;
   const scroll = same ? lens.scrollTop : 0;
@@ -1646,12 +1717,13 @@ function render() {
                 : data.preview === 'project'
                   ? window.relayCombRestoredView
                     ? '已恢复进度。开启调用后，待领取的自动任务会继续。'
-                    : '需要执行任务时，点顶部「开启调用」。'
+                    : '需要执行任务时，点播放键「开启模型调用」。'
                   : '工具执行已关闭。在本机启动工作台时使用 --execute 开启。',
             )
           : '') +
         (showOptions && !resumePending(t) ? '' : autoControl(t))) +
     '</div>';
+  lens.classList.toggle('review-wide', ['approve', 'design', 'art', 'change'].includes(k));
   for (const d of lens.querySelectorAll('details')) {
     const key = disclosureKey(d);
     if (expanded.has(key)) d.open = expanded.get(key);
@@ -1790,7 +1862,7 @@ async function poll() {
     }
   }
   polling = false;
-  if (!document.hidden) timerForPoll = setTimeout(poll, 1800);
+  if (!document.hidden) timerForPoll = setTimeout(poll, data?.runs.some(r => ['queued', 'reserved', 'running', 'stopping'].includes(r.status)) ? 500 : 1800);
 }
 const field = (name, label, value = '', short = false) =>
   `<label>${label}${short ? ' <input name="' + name + '" maxlength="120" value="' + esc(value) + '">' : '<textarea name="' + name + '" maxlength="3000">' + esc(value) + '</textarea>'}</label>`;
@@ -1820,7 +1892,7 @@ function dialogFor(op, k) {
   const checked = (name) => modal.querySelector('[name="' + name + '"]')?.checked === true;
   const items = () => lines(value('items'));
   const requirements = () => field('items', '验收要求 · 每行一项', t.items.join('\n'));
-  if (op === 'new') return brief({ api, submit, openBox, esc, ic, flow, remote: data.remote, execute: data.execute });
+  if (op === 'new') return brief({ api, submit, openBox, esc, ic, flow, remote: data.remote, execute: data.execute, sample: data.preview === 'sample' });
   if (op === 'addRole') return addRole(t);
   if (op === 'setup') return configure(t, k, false);
   if (op === 'duty' && localOwner()) {
@@ -1848,6 +1920,34 @@ function dialogFor(op, k) {
       '保存',
       () => submit({ op: 'rename', member: k, name: value('alias') }),
     );
+  if (op === 'outputs' || op === 'artifact') {
+    const [stage, index] = k.split('.');
+    const docs = desk.documents(stage);
+    if (!docs.length) return;
+    if (op === 'outputs' && docs.length > 1)
+      return openBox(titles[stage] + ' · 交付物', docs.map((doc,i) =>
+        ctl('artifact:' + stage + '.' + i, doc.title, 'page')).join(''));
+    if (modal.open) modal.close();
+    if (docs[index || 0]) desk.openDocument(docs[index || 0]);
+    return;
+  }
+  if (op === 'peers' && peerMessages(t,k).length) {
+    modal.dataset.peer = k;
+    modal.dataset.scope = JSON.stringify([t.id,t.rev]);
+    openBox(titles[k] + ' · 节点沟通', '<div class="peer-thread"></div>');
+    updateExchanges(t);
+    return;
+  }
+  if (op === 'nodeRetry' && t && data.execute && canWork() && t.problems[k] &&
+      t.ready.includes(k) && !active(t).some(r => r.stage === k)) {
+    const missing = Object.keys(t.batch?.[k] || {}).filter(tool =>
+      data.available.includes(tool) && !(t.choices?.[k] || []).some(c => c.tool === tool));
+    if (missing.length > 1)
+      return openBox('选择重试成员', missing.map(tool =>
+        ctl('retry:' + k + '.' + tool, '重试 ' + who(k + '.' + tool), 'run')).join(''));
+    if (t.batch?.[k] && !missing.length) return;
+    return missing.length ? dialogFor('retry', k + '.' + missing[0]) : dialogFor('run', k);
+  }
   if (['chat', 'meet', 'roster', 'consult'].includes(op)) return directory(t, op, k);
   if (op === 'choose' || op === 'retry') {
     const [step, key] = k.split('.');
@@ -2048,7 +2148,10 @@ async function submit(body, { inline = false } = {}) {
     edgeSelection = null;
   }
   if (body.op === 'retireRole' && !task()) selected = 'lead';
-  if (body.op === 'policy') trial = null;
+  if (body.op === 'policy') {
+    trial = null;
+    drafts.delete('rule');
+  }
   if (!inline && body.op === 'ask' && !selected) tab = 'history';
   if (body.op === 'addRole' && (body.id || !task())) {
     selected = result.id;
@@ -2163,23 +2266,7 @@ document.addEventListener('click', async (e) => {
     }
     if (op === 'tasks')
       return openBox('项目需求', '<div class="listing">' + tickets(true) + '</div>' + railFooter());
-    if (op === 'switch') {
-      desk.dismiss();
-      remember();
-      const saved = views.get(k);
-      lastScreen = '';
-      id = k;
-      selected = saved?.selected || '';
-      person = saved?.person || '';
-      edgeSelection = saved?.edgeSelection || null;
-      tab = saved?.tab || 'graph';
-      if (selected?.startsWith('role_') && !specOf(task(), selected)) selected = 'lead';
-      if (selected === 'change' && !task()?.draft) selected = '';
-      modal.close();
-      render();
-      if (saved?.offset && tab === 'graph') positionGraph($('#canvas .rc6g-port'), saved.offset);
-      return;
-    }
+    if (op === 'switch') return switchTask(k);
     if (op === 'ask-panel') {desk.dismiss();return quickAsk.toggle();}
     if(op === 'preferences') return desk.preferences();
     if (op === 'theme') {
@@ -2209,7 +2296,6 @@ document.addEventListener('click', async (e) => {
         {
           parallel: '设计和质量并行复核',
           serial: '质量通过后设计复核',
-          deny: '设计和QA并行，跳过用户评审，自动发布',
         }[k],
       );
       trial = null;
@@ -2226,6 +2312,18 @@ document.addEventListener('click', async (e) => {
       }
       if ($('#rule')?.value === text) $('#trial').innerHTML = preview();
       else trial = null;
+      return;
+    }
+    if (op === 'oldDocs') {
+      const record = await api(null, true, '/archive/' + k);
+      if (record.task !== task()?.id || !task().events.some(e => e.seq === Number(k))) return;
+      const docs = desk.archived(record, k);
+      openBox('历史交付 · r' + record.rev, docs.map((doc,i) =>
+        '<button class="ctrl" data-old="' + i + '">' + ic('page') + esc(doc.title) + '</button>').join(''));
+      for (const b of modal.querySelectorAll('[data-old]')) b.onclick = () => {
+        modal.close();
+        if (record.task === task()?.id) desk.openDocument(docs[b.dataset.old]);
+      };
       return;
     }
     if (op === 'download' || op === 'archive' || op === 'handoff') {
@@ -2251,7 +2349,7 @@ document.addEventListener('click', async (e) => {
     b.disabled = false;
   }
 });
-const desk = createWorkspace({ic,svg,esc,btn,tiny,titles,statuses,task,active,who,focus,flash,explain,stepNow,taskProgress,peopleFor,memberStatus,openSetup,openLibrary,localOwner,
+const desk = createWorkspace({ic,svg,esc,btn,tiny,autoControl,titles,statuses,task,active,who,focus,flash,explain,stepNow,taskProgress,peopleFor,memberStatus,openSetup,openLibrary,localOwner,
  importSuggestion, getData:()=>data, getTab:()=>tab, navigate: (where)=>{tab=where;render()}, quickAsk});
 let timerForPoll,
   polling = false;
@@ -2278,3 +2376,54 @@ document.addEventListener('keydown', (e) => {
     openCommand();
   }
 });
+
+// A single, non-interactive hint above both the workspace and modal dialogs.
+function installIconHints() {
+  const tip = document.createElement('div');
+  tip.id = 'team-icon-tip';
+  tip.setAttribute('role', 'tooltip');
+  tip.hidden = true;
+  let anchor, timer, original;
+  const removal = new MutationObserver(() => { if (!anchor?.isConnected) hide(); });
+  function hide() {
+    clearTimeout(timer);
+    removal.disconnect();
+    tip.hidden = true;
+    if (anchor && original && !anchor.hasAttribute('title')) anchor.title = original;
+    anchor = null;
+  }
+  function show(event) {
+    const target = event.target.closest?.('button,summary,[role="button"]');
+    if (!target || target === anchor || target.closest('#canvas') ||
+        !target.matches('[aria-label],[title]') || target.textContent.trim().length > 2) return;
+    hide();
+    anchor = target;
+    removal.observe(document.body, { childList: true, subtree: true });
+    original = target.getAttribute('title');
+    const text = original || target.getAttribute('aria-label');
+    if (original) target.removeAttribute('title');
+    timer = setTimeout(() => {
+      if (!target.isConnected || !target.getClientRects().length) return hide();
+      (target.closest('dialog[open]') || document.body).append(tip);
+      tip.textContent = text;
+      tip.hidden = false;
+      const r = target.getBoundingClientRect();
+      const parent = tip.offsetParent?.getBoundingClientRect();
+      const x = Math.max(6, Math.min(innerWidth - tip.offsetWidth - 6, r.left + (r.width - tip.offsetWidth) / 2));
+      const y = r.bottom + 6 + tip.offsetHeight < innerHeight ? r.bottom + 6 : r.top - tip.offsetHeight - 6;
+      tip.style.left = x - (parent?.left || 0) + 'px';
+      tip.style.top = y - (parent?.top || 0) + 'px';
+    }, event.type === 'focusin' ? 0 : 330);
+  }
+  document.addEventListener('pointerover', e => { if (e.pointerType !== 'touch') show(e); });
+  document.addEventListener('focusin', e => { if (e.target.matches(':focus-visible')) show(e); });
+  for (const event of ['pointerout', 'focusout']) document.addEventListener(event, e => {
+    if (anchor?.contains(e.target) && (!(e.relatedTarget instanceof Node) || !anchor.contains(e.relatedTarget))) hide();
+  });
+  document.addEventListener('keydown', e => { if (e.key === 'Escape') hide(); });
+  document.addEventListener('pointerdown', hide, true);
+  document.addEventListener('scroll', e => { if (anchor && e.target.contains(anchor)) hide(); }, true);
+  window.addEventListener('resize', hide);
+  window.addEventListener('blur', hide);
+}
+installIconHints();

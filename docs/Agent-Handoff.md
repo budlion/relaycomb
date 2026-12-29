@@ -46,3 +46,20 @@ A synthetic Claude background task finishes after a later request begins. The le
 | AC-03 | Filtering to Codex omits this Claude session | Evaluate the isolated collector fixture |
 
 Keep these cases pending until measured. If a changed identifier makes AC-01 fail, return the case to the collector owner. Record the new request revision before reusing any evidence. If the user asked only for investigation, stop after describing the discrepancy.
+
+### Team application review · RC-01–14
+
+The approved implementation keeps the composer reachable, separates task context and requires an up-to-date project-wide confirmation before changing call state. The scope is the standalone Mac workbench on preview/team-workbench-v6, based on 2cc81dd and its Beta 4.5 candidate. Local commit only.
+
+Claude Code proposed bounding the overlay against the composer and testing a change to the second job. Antigravity proposed reserving the measured input height and retaining review state in memory. Both identified the extra confirmation cost when any job changes. Codex chose to collapse the overview at the narrow breakpoint and reserve space when reopened. A higher stacking order alone would hide part of the overview. Keep six inactive scopes per window to limit memory. No draft text crosses the native bridge.
+
+| Area | Acceptance evidence | Remaining checks |
+| --- | --- | --- |
+| RC-01, 02, 04 | team-workspace checks send hit testing through 820 px, floating query across 1200 px, A/B/A tab isolation and scroll restoration | Native PDF page retention |
+| RC-03, 05 | Lifecycle and preview tests cover changed jobs, simulated tools and scope. Browser tests cover draft detection and offline creation | Interactive paid session restart |
+| RC-06, 07 | Home and monitor smoke checks, pending work selected in the browser fixture | Production device feeds |
+| RC-08, 09, 10, 11 | Workspace and composer checks cover members, queued work, history, settings, IME and example files | Verify installed tools in a second environment |
+| RC-12, 13 | Synthetic tunnel checks, explicit invitation dismissal, separate handoff and distribution states | Two physical hosts. No external release performed |
+| RC-14 | Repeated canvas checks at 650, 480 and 320 px, reduced motion and dark theme | VoiceOver and extended profiling |
+
+This change does not introduce a CI callback or a distribution service. A release decision alone must never be shown as successful publication.

@@ -49,8 +49,9 @@ export function createAsk({ root, context, modal, ic, esc, openBox, localOwner, 
     if (!visible()) return;
     const top = document.querySelector('#top').getBoundingClientRect();
     root.style.setProperty('--ask-top', Math.max(8, top.bottom - 5) + 'px');
-    root.style.right =
-      innerWidth >= 1201 ? Math.max(8, innerWidth - lens.getBoundingClientRect().right) + 'px' : '8px';
+    const anchor = lens.getBoundingClientRect();
+    const inset = innerWidth >= 1201 && anchor.width ? innerWidth - anchor.right : 8;
+    root.style.right = Math.max(8, Math.min(inset, innerWidth - root.offsetWidth - 8)) + 'px';
   }
   // Let the inspector scroll below the floating card without resizing the graph.
   const lens = document.querySelector('#lens');
@@ -58,6 +59,7 @@ export function createAsk({ root, context, modal, ic, esc, openBox, localOwner, 
     lens.style.setProperty('--ask-space', entry.borderBoxSize[0].blockSize + 4 + 'px');
   }).observe(root);
   new ResizeObserver(position).observe(document.querySelector('#top'));
+  new ResizeObserver(position).observe(lens);
   window.addEventListener('resize', position);
   function dismiss(restore = false) {
     if (!popup) return;
@@ -346,5 +348,7 @@ export function createAsk({ root, context, modal, ic, esc, openBox, localOwner, 
     if (popup && !popup.contains(e.target) && !anchor.contains(e.target)) dismiss();
     if (!pinned && !root.contains(e.target) && !e.target.closest(shortcut)) close(false);
   });
+  window.relayCombHasAskDrafts = () => Boolean(input.value) ||
+    [...sessions.values()].some(session => session.text || session.notes.length);
   return { sync, trigger, toggle };
 }

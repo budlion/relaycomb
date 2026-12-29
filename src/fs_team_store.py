@@ -134,6 +134,8 @@ def chat_history(t, run):
     members = [m["role"] for m in messages if m["group"] == current["group"]]
     speakers = [m.get("speaker", m["role"]) for m in messages if m["group"] == current["group"]]
     history = []
+    if current.get("peer"):
+        return dict(members=members, speakers=speakers, history=[])
     for m in messages:
         if m == current:
             break
@@ -336,11 +338,11 @@ class Store:
         if not text:
             return
         event = dict(id=uuid.uuid4().hex, rev=t["rev"], at=int(time.time()), label=label,
-                     text=" ".join(text.split())[:180], member=member, to=dest)
+                     text=text.strip()[:600] + ("…" if len(text.strip()) > 600 else ""), member=member, to=dest)
         event["from"] = src
         t["flows"] = (t.get("flows", []) + [event])[-60:]
 
-    def queue(self, t, stage, role=None, question=None, tool=None, directive=None):
+    def queue(self, t, stage, role=None, question=None, tool=None, directive=None, peer=None):
         ctx = snapshot(t, stage, role, question)
         if stage == "chat":
             # Freeze the role's progress at send time, even if the reply lands in a later revision.
@@ -364,7 +366,9 @@ class Store:
             ctx["task_instruction"] = directive
             self.flow(t, "lead", stage, "派发", directive, member)
         if stage == "chat":
-            self.flow(t, "lead", role, "代问", question, member)
+            self.flow(t, peer or "lead", role, "补问" if peer else "代问", question, member)
+            if peer:
+                ctx["asking_role"] = peer
         else:
             parents = dependencies(t["mode"]).get(ctx.get("before", stage), [])
             sources = [k for k in parents if k in ctx["materials"]]
@@ -395,6 +399,35 @@ class Store:
             (run, t["id"], stage, t["rev"], t["base"], tool, seat, int(time.time()), encode(ctx)),
         )
         return run
+
+    def consult(self, run, target, question):
+        """The coordinator routes a bounded question through the normal chat seat."""
+        with self.tx():
+            t = self.get(run["task"])
+            stage = run["stage"]
+            require(self.current_call(t, run) and stage != target
+                    and (target in TOOLS or any(x["id"] == target for x in t.get("extra", []))))
+            tool = assigned(t, target)[0]
+            require(tool in self.available)
+            member = target + "." + tool
+            child = self.queue(t, "chat", target, clean(question, 360), tool, peer=stage)
+            t["messages"].append(dict(id=child, group=child, meeting=True, parallel=False,
+                peer=stage, parentRun=run["id"], role=target, member=member, rev=t["rev"],
+                speaker=prof.config(self.db)["people"][member], question=question))
+            self.log(t, "节点补问 · " + stage + " → " + target, child)
+            return child
+
+    def current_call(self, t, run):
+        return (run["rev"] == t["rev"] and run["base"] == t["base"]
+                and run["stage"] in allowed(t) and self.on_baseline(run["base"])
+                and self.db.execute("SELECT status FROM runs WHERE id=?", (run["id"],)).fetchone()[0] == "running")
+
+    def continue_call(self, run, child, pid):
+        with self.tx():
+            t = self.get(run["task"])
+            require(self.current_call(t, run))
+            self.db.execute("UPDATE runs SET pid=? WHERE id=?", (pid, run["id"]))
+            self.log(t, ("已补充上下文 · " if child else "自动重试 · ") + run["stage"], child)
 
     def schedule(self, t):
         if not t["auto"]:
@@ -974,9 +1007,14 @@ class Store:
             if state == "returned":
                 if stage == "chat":
                     msg = next(m for m in t["messages"] if m["id"] == run)
-                    self.flow(t, msg["role"], "lead", "回复", result["text"], msg.get("member"))
+                    self.flow(t, msg["role"], msg.get("peer", "lead"), "答复" if msg.get("peer") else "回复",
+                              result["text"], msg.get("member"))
                 else:
                     self.flow(t, stage, "lead", "候选返回" if member else "已返回", result["text"], stage + "." + r["tool"])
+            elif stage == "chat":
+                msg = next(m for m in t["messages"] if m["id"] == run)
+                if msg.get("peer"):
+                    self.flow(t, msg["role"], msg["peer"], "补问中断", error or "已停止", msg["member"])
             elif stage != "chat" and state in ("failed", "cancelled") and r["rev"] == t["rev"]:
                 self.flow(t, stage, "lead", "失败" if state == "failed" else "已停止",
                           t["problems"].get(stage) or "本次执行已停止", stage + "." + r["tool"])
@@ -996,6 +1034,63 @@ class Store:
                 {"id": run, "error": error},
             )
             return state
+
+    def call_plan(self, enabled, tasks=None):
+        """Read-only preview of work affected by restarting this local project."""
+        with self.lock:
+            rows = self.db.execute(
+                "SELECT id,task,stage,status,started,rev,base,tool FROM runs WHERE ended IS NULL ORDER BY rowid"
+            ).fetchall()
+            by_task = {}
+            for row in rows:
+                by_task.setdefault(row["task"], []).append(row)
+            jobs = []
+            baseline = None
+            if tasks is None:
+                tasks = (json.loads(row[0]) for row in self.db.execute("SELECT data FROM tasks ORDER BY rowid"))
+            for t in tasks:
+                runs = by_task.get(t["id"], [])
+                affected = []
+                if enabled:
+                    affected = [r for r in runs if r["status"] in ("queued", "running", "reserved", "stopping")]
+                    steps = [r["stage"] for r in affected]
+                else:
+                    if not t.get("resumeAuto") or "release" in t["done"] or any(r["status"] == "unknown" for r in runs):
+                        continue
+                    if baseline is None:
+                        try:
+                            baseline = head(self.root)
+                        except (ValueError, OSError, TimeoutError):
+                            baseline = ""
+                    if t["base"] != baseline:
+                        continue
+                    steps = []
+                    for step in allowed(t):
+                        if not automatic(step) or step in t["problems"]:
+                            continue
+                        prior = [r for r in runs if r["stage"] == step]
+                        if prior:
+                            paused = [r for r in prior if r["status"] == "paused" and r["started"] is None
+                                      and r["rev"] == t["rev"] and r["base"] == baseline
+                                      and r["tool"] in self.available]
+                            if not paused:
+                                continue
+                            affected.extend(paused)
+                        elif step in t.get("batch", {}) or not set(assigned(t, step)) <= self.available:
+                            continue
+                        steps.append(step)
+                if steps:
+                    names = {k: v[0] for k, v in prof.GUIDES.items()}
+                    names.update({x["id"]: x["title"] for x in t.get("extra", [])})
+                    # Paused jobs retain their original seats, even if assignments changed.
+                    members = [(r["stage"], r["tool"]) for r in affected]
+                    reserved = {step for step, _ in members}
+                    members.extend((step, tool) for step in steps if step not in reserved for tool in assigned(t, step))
+                    roles = "、".join(dict.fromkeys(names.get(k, "团队讨论") for k in steps))
+                    jobs.append(dict(id=t["id"], rev=t["rev"], title=t.get("title", "团队讨论")[:96],
+                                     roles=roles, tools=sorted({tool for _, tool in members}),
+                                     version=fingerprint([t["base"], t["seq"], members, [r["id"] for r in affected]])))
+            return dict(count=len(jobs), jobs=jobs)
 
     def summary(self):
         """Only counts cross project windows. Cache until the next transaction."""
@@ -1022,7 +1117,7 @@ class Store:
                 self._count_version = self.version
             return dict(self._counts)
 
-    def view(self):
+    def view(self, *, local_files=False):
         with self.lock:
             tasks = []
             settings = prof.config(self.db)
@@ -1046,7 +1141,10 @@ class Store:
                 }
                 for key in DEVELOPMENT:
                     if key in t["done"]:
-                        t["done"][key].pop("files", None)
+                        files = t["done"][key].pop("files", None)
+                        if local_files and files:
+                            # Only accepted text snapshots. Never resolve paths against the checkout.
+                            t["done"][key]["attachments"] = files
                 t["events"] = []
                 for e in self.db.execute(
                     "SELECT * FROM events WHERE task=? ORDER BY seq DESC LIMIT 100", (t["id"],)
@@ -1057,6 +1155,8 @@ class Store:
                         evidence = info.get("evidence", info)
                         event["note"] = evidence.get("text") or "\n".join(info.get("items", []))
                         event["reviewer"] = evidence.get("reviewer")
+                        if info.get("done"):
+                            event["hasDocuments"] = True
                         archived = info.get("done", {}).get("integrate")
                         if archived:
                             event["archived"] = archived["text"]
@@ -1083,6 +1183,18 @@ class Store:
                 runs=runs,
                 version=self.version,
             )
+
+    def archived_documents(self, seq):
+        with self.lock:
+            row = self.db.execute("SELECT task,rev,detail FROM events WHERE seq=?", (seq,)).fetchone()
+            require(row)
+            info = json.loads(row["detail"])
+            require(isinstance(info, dict))
+            done = info.get("done", {})
+            require(done)
+            return dict(task=row["task"], rev=row["rev"],
+                        documents={k: v["text"] for k,v in done.items() if v.get("text") and k != "approve"},
+                        patch=done.get("integrate", {}).get("patch"))
 
     def archived_patch(self, seq):
         with self.lock:

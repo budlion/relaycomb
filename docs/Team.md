@@ -10,6 +10,10 @@
 
 Beta 4 默认打开对话工作台，工具栏可切回经典布局。
 
+回到项目总览时，优先显示待处理项目。点击待处理可定位需求，右栏的书本图标打开决定和交接记录。窗口变窄时概览自动收起。离线示例只模拟执行，点击「体验示例」可展开示例文件。
+
+开启或停止调用前，请核对项目内受影响的需求、角色与工具。任务变化后需再次确认。发现未发送草稿时请取消操作并先处理草稿，勾选丢弃后重启无法恢复。发布节点的「决定已记录」只表示已保存交接决定，不代表分发成功。
+
 ### R49 本机并行开发
 
 在可信的本地 Git 工程开启调用，在主对话输入 `/并行 为三个版本解析函数增加可选的 release- 前缀支持，默认行为不变`。检查自动推荐的三个文件，可在下拉列表改选。Claude Code、Codex、Antigravity 各改一个不同的已有源文件。确认前核对提交、测试命令和共享文件清单。**三家工具都可读取清单内的整个副本**，请仅使用允许共享的材料。需要已安装并登录三个 CLI，可能产生费用。文件名过滤无法识别所有敏感内容。
@@ -29,12 +33,12 @@ Beta 4 默认打开对话工作台，工具栏可切回经典布局。
 - R47 在协作图底部显示当前需求的运行、待处理节点数和最新交接。点击状态栏展开近期消息，再点收起。提示只显示一行摘要，空间不足时保留底栏消息。已安装正式版时，在「RelayComb」菜单中按 ⇧⌘2 可打开原版监控与设备连接。
 - R46 的左栏用于对话。输入 `@` 选择成员，输入 `/` 选择技能。拖动中线可以调整宽度。右栏的第一个标签固定为协作图。点击齿轮可查看项目与执行、外观与布局、角色与技能、快捷键。
 - 选择「离线示例」并展开「执行概览」。点「示例文件」中的需求说明、评审稿、书架设计、书架原型或验收报告即可打开对应标签。在书架原型中可以切换离线状态、继续阅读、返回书架。示例文件只在离线示例中列出。
-- 右栏的「＋」可打开本地文件，每个文件上限 16 MiB。HTML 预览禁用脚本及联网。引用和评审先写入对话草稿。图片与 PDF 只引用文件名。切换需求或修订版会关闭文件标签。
+- 右栏的「＋」可打开本地文件，每个文件上限 16 MiB。HTML 预览禁用脚本及联网。引用和评审先写入对话草稿。图片与 PDF 只引用文件名。在同一项目内切换需求会在内存中保留最近 6 个非当前需求的标签。更换修订版或重启会话后请重新打开文件。
 
 - 首页优先显示已打开的项目、队列和等待状态。项目多时可按名称搜索。返回首页再切换项目会保留原项目的进程和草稿。
 - 退出 Mac 预览版会记住仍打开的本机 Git 项目、上次选择的需求、页签和成员。下次启动只恢复原目录中的项目。关闭单个项目可将它移出恢复列表。恢复记录位于应用支持目录的 `workspace-v1.json`，只存目录、文件系统标识和视图标识。草稿、远程连接、托管和调用授权不会随应用重启恢复。
 - 选中成员只定位该行。点姓名旁的箭头或按回车展开图标，铅笔改名，清单编辑职责。悬停可查工具和按钮说明。按 Esc 收起。执行中的停止和对话按钮仍在主行。
-- 继续执行时，点顶部「开启调用」并确认。开启后不限次数，随时可暂停自动领取或停止当前任务。创建本机需求默认自动领取。调用关闭时先登记，确认开启后自动继续。明确暂停的任务、讨论、人工批准和失败项不会被自动重新派发。如果出现「核实」，先确认旧进程确实已结束。失败任务需明确重试。
+- 继续执行时，在对话输入框上方点绿色播放键（经典布局在顶部），核对本项目的待领取需求和工具并确认。运行时可点顶部红色停止键，确认后关闭本项目的调用。开启后不限次数，随时可暂停自动领取或停止当前任务。创建本机需求默认自动领取。调用关闭时先登记，确认开启后自动继续。明确暂停的任务、讨论、人工批准和失败项不会被自动重新派发。如果出现「核实」，先确认旧进程确实已结束。失败任务需明确重试。
 - 展开「交付记录」可阅读 Markdown 或切到原文。标题、列表、表格和代码块在本机排版，批准窗口和交付记录共用排版。支持内嵌 PNG、JPEG、GIF、WebP 和静态 SVG 代码块，外部链接和文件路径不自动加载，HTML 按普通文本处理。产品、设计、技术方案和设计修订每次支持最多 64 KiB 的 UTF-8 文本。解析使用随包附带的 [Marked 18.4.4](../ui/team/Marked-LICENSE.txt)。
 - 协作图逐人显示成员。点成员查看状态与职责。超级节点到各角色的细虚线表示可以直接沟通，点名时高亮相关路径。执行顺序仍由交付依赖决定。
 - 在常驻对话框按回车发送，Shift + 回车换行。中文输入法选词或 @ 候选展开时，回车只确认候选。创建需求与配置修改会先显示预览，确认后才生效。
@@ -60,7 +64,7 @@ Beta 4 默认打开对话工作台，工具栏可切回经典布局。
 3. 点击标题旁菜单切换需求。经典布局左侧列出需求、版本和当前步骤。切换后返回会恢复所选节点。点击节点查看成员、配置、调用和结果。点击连线或用键盘聚焦查看交接摘要，Esc 收起。记忆中可回看最近 60 条流转。
 4. 在「超级节点」选择「添加角色」。例如输入「在发布前加一位安全审查员，负责检查依赖」。可在本机提取或授权一次模型调用。核对插入点、职责和成员后保存。最多新增 8 个顾问角色，下游需等建议就绪，其他工作继续。可一并添加到手动模式下尚未启动对应步骤的需求。
 5. 节点的成员和模板均可针对单条需求或项目默认配置。已交付或运行中的节点仅可更改默认值。每位成员的英文名可改。通过成员列表查状态，在底部常驻对话框用 @名字 或 @角色 指定对象。群组按序讨论。选择两个工具时可并行征询独立意见。审批和集成决策仍由你确认。
-6. 调用默认关闭。先确认材料允许对外分享，保存输入，再点「开启调用」并确认。更改调用开关会重启这个项目。真实项目与源码模式共用本机记录。初次升级保存原数据库，旧需求沿用原工具分配。
+6. 调用默认关闭。先确认材料允许对外分享，保存输入，再点「开启模型调用」并确认。更改调用开关会重启这个项目。真实项目与源码模式共用本机记录。初次升级保存原数据库，旧需求沿用原工具分配。
 7. [查看本次迭代的分工和进度](https://github.com/budlion/relaycomb/issues/11)。
 
 ## Beta 4 使用与恢复
@@ -126,13 +130,17 @@ Beta 4 默认打开对话工作台，工具栏可切回经典布局。
 
 ## 运行与数据范围
 
-- 每个项目一次运行一个主机。角色的收件记录和工作状态保存在本机。主机存活时等待任务，空闲不调用模型。两个研发席位分别使用 Claude Code（`claude-fable-5-2`、high）和 Antigravity CLI。另有各一个讨论和变更核对席位，每项目最多四个调度席位，角色解析可单独调用模型。一个节点选两人时会分别调用模型，等两份都结束才可选择结果。失败成员可单独重试。同一工具可能同时参与不同类型的工作。
+- 每个项目一次运行一个主机。角色的收件记录和工作状态保存在本机。主机存活时等待任务，空闲不调用模型。两个研发席位分别使用 Claude Code（沿用本机 CLI 默认模型与推理强度）和 Antigravity CLI。另有各一个讨论和变更核对席位，每项目最多四个调度席位，角色解析可单独调用模型。一个节点选两人时会分别调用模型，等两份都结束才可选择结果。失败成员可单独重试。同一工具可能同时参与不同类型的工作。
 - 仅支持两种复核顺序。默认「质量通过后设计复核」，可选「设计和质量并行复核」。不支持任意脚本或任意工作流。自动领取停在方案批准、集成和人工验收等节点。工具调用最长约五分钟。停止后可手动重试。重启后自动领取关闭，排队工作暂停。中断时未核实的进程保留席位，先在主机确认已结束，再从「记忆」核实释放。
 - 每路自动分配新文件或点选 1–10 个互不重叠的源码文件。读取登记时的 Git 提交，全部已选 UTF-8 文本合计最多 48,000 字节。忽略未提交修改，拒绝覆盖未跟踪文件。若 HEAD 已变，恢复原基线或另建需求。两项需求的补丁可能冲突，应用前应逐份检查。
 - 目标、验收要求、相关成员名、模板要求和已交付的方案会进入相关工具的上下文。开发阶段传递该路文件，复核工具可看到两路集成差异。只选已确认可分享的文件，避免把凭据、私有内容写进问题或交接材料。工具从临时目录运行，沿用本机登录和服务商的数据处理设置。临时目录和提示词无法提供操作系统级隔离，只在可信环境使用。
 - SQLite 在 `~/.config/relaycomb/teams/<项目路径摘要>/team.sqlite3`，支持 `RELAYCOMB_CONFIG_DIR`。本地明文记录包含选定文件、交接材料、模型输入输出及审核记录，工作台不会将这些记录推送到同步服务器。「记忆」显示最近 100 条本需求事件、活动调用及全项目最近 150 条调用。服务仅监听 `127.0.0.1`。`--no-open` 打印本次私有操作链接，`--viewer-url` 额外打印只读链接，后者也能阅读项目内容和补丁。请勿转发、截图或公开代理两种链接。重启会换发链接。
 
 ## English
+
+Home prioritizes projects needing attention. Open pending work directly and use the book button to review decisions and handoffs. The overview collapses in narrow windows. Offline examples simulate calls without sending files.
+
+Check every affected task, role and tool before toggling project calls. Changes require renewed confirmation. Cancel to keep unsent drafts. Explicitly discarding drafts and restarting the session loses them. A recorded release decision does not distribute a build.
 
 ### Team Beta 4
 
@@ -148,11 +156,13 @@ R47 adds a bottom activity strip to the graph. Click to expand recent events. A 
 
 Use `@` to mention a member or `/` to select a skill in the left conversation pane. Drag the divider to resize it. The first tab on the right always returns to the graph. The gear opens project and execution settings, appearance, roles and skills, and shortcuts.
 
-In the offline sample, open the execution overview to try five example files. The bookshelf prototype lets you toggle offline mode, resume reading and return to the shelf. The plus button opens local files up to 16 MiB each. HTML runs without scripts or network access. Quote and review actions prepare drafts. For images and PDFs they reference the filename only. Switching tasks or revisions closes file tabs.
+In the offline sample, open the execution overview to try five example files. The bookshelf prototype lets you toggle offline mode, resume reading and return to the shelf. The plus button opens local files up to 16 MiB each. HTML runs without scripts or network access. Quote and review actions prepare drafts. For images and PDFs they reference the filename only. The current window keeps tabs for up to six inactive tasks in memory. Reopen files after a revision change or session restart.
 
 In Beta 4, return to an open project from the home queue or search by project name. Switching projects keeps each host and draft alive. Choose a person in the graph to inspect their status. Mentioning them highlights their contact path to the coordinator. These dashed paths leave delivery dependencies unchanged.
 
-The Mac preview remembers open local Git projects and your last task, tab, node and member. It stores only paths, directory identities and view identifiers in `workspace-v1.json` in the app's Application Support folder. Closing a project removes it from the list. Relaunch skips moved or replaced folders. Remote sessions, hosting, unsent drafts and call permissions expire on exit. Confirm **开启调用** once per session to enable model calls without a call-count cap. Enabling calls resumes eligible automatic steps. New local requests default to automatic pickup. Explicit pauses, failures and human approvals still require intervention. Verify uncertain processes have stopped before reconciling them. Failed work requires an explicit retry.
+The Mac preview remembers open local Git projects and your last task, tab, node and member. It stores only paths, directory identities and view identifiers in `workspace-v1.json` in the app's Application Support folder. Closing a project removes it from the list. Relaunch skips moved or replaced folders. Remote sessions, hosting, unsent drafts and call permissions expire on exit. Select the green Play button above the composer (top toolbar in Classic), review the project and pending work, then confirm **开启模型调用** once per session to enable model calls without a call-count cap. Enabling calls resumes eligible automatic steps. Use the red Stop button in the header to turn off calls for this project. Changing the setting restarts the project, stops running work and discards unsent drafts. New local requests default to automatic pickup. Explicit pauses, failures and human approvals still require intervention. Verify uncertain processes have stopped before reconciling them. Each model attempt has a two-hour deadline. An execution node can request one clarification from another role via the coordinator. Select either node to read the exchange in its details. The coordinator sends the shared project snapshot without private conversation history and returns the answer to the requesting node. A transient interruption or timeout can trigger one automatic retry after ten seconds per node run or isolated development lane. These extra calls may cost money. Chat replies, authorization errors, scope violations and manual stops are not automatically retried. Use the node retry button to confirm a new attempt after a final failure.
+
+Select a node and use 查看交付物 in its details to open delivered material in a tab. Choose among embedded attachments, static HTML, Markdown, text, JSON, code and integration patches. Images and PDFs require embedded bytes or a local file opened explicitly. Arbitrary URLs and paths in model output are never fetched. On the host, open Memory → Key decisions to inspect earlier archived deliveries from the recent event list.
 
 Selecting a member keeps the row compact. Click the name or press Return to reveal the rename and responsibility icons. Hover for tooltips or press Escape to close. Active calls retain their stop and chat controls.
 

@@ -13,11 +13,17 @@ const THEMES = [
 
 const ROLE_ACTIONS = [
   ['library', '角色库', '查看角色职责、技能与工具', '打开'],
-  ['recipe', '流程编排', '设置新需求的复核顺序', '管理'],
+  ['recipe', '流程编排', '仅设置新需求的复核顺序', '管理'],
   ['history', '记忆与历史', '查看交接记录、讨论与关键决定', '查看'],
 ];
 
 const SHORTCUTS = [
+  ['项目总览', ['⌘', '0']],
+  ['切换项目', ['⌘', 'K']],
+  ['打开项目', ['⌘', 'O']],
+  ['工作台', ['⌘', '1']],
+  ['监控', ['⌘', '2']],
+  ['随手问', ['⌘', '⇧', 'J']],
   ['发送消息', ['Enter']],
   ['换行', ['Shift', 'Enter']],
   ['提及成员', ['@']],
@@ -213,7 +219,7 @@ export function openPreferences({
         ),
       ),
     ),
-    el('p', { className: 'cp-note', text: '本机调用从 Mac 工具栏开启，远程权限由主机授权' }),
+    el('p', { className: 'cp-note', text: '本机项目可点播放键开启调用，远程权限由主机授权' }),
     el(
       'div',
       { className: 'cp-card' },
@@ -299,7 +305,7 @@ export function openPreferences({
       { className: 'cp-card' },
       row(
         '工作区概览',
-        '在主视图中展示任务摘要与状态栏',
+        '显示任务概览，底部动态栏始终保留',
         el('input', {
           type: 'checkbox',
           role: 'switch',

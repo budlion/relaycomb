@@ -50,6 +50,24 @@ class AdvisorLifecycle(unittest.TestCase):
         self.assertEqual("returned", self.store.finish(row["id"], answer or reply(step, context)))
         return context
 
+    def test_call_plan_covers_changed_second_job_and_queued_seats(self):
+        first = self.command("create", goal="同名需求", flow=1, auto=True)
+        self.assertEqual(first, self.store.call_plan(True)["jobs"][0]["id"])
+        self.store.recover(execute=False)
+        second = self.store.change(dict(op="create", goal="同名需求", flow=1,
+                                       request="deferred", autoOnEnable=True), False)
+        # The first job keeps its paused seat, the second is still configurable.
+        baseline = self.store.call_plan(False)
+        self.assertEqual([first, second], [job["id"] for job in baseline["jobs"]])
+        self.assertEqual(baseline, self.store.call_plan(False))
+        self.command("agents", second, step="pm", tools=["agy"])
+        after = self.store.call_plan(False)
+        self.assertEqual(2, after["count"])
+        self.assertEqual(baseline["jobs"][0], after["jobs"][0])
+        self.assertEqual(["claude"], baseline["jobs"][1]["tools"])
+        self.assertEqual(["agy"], after["jobs"][1]["tools"])
+        self.assertNotEqual(baseline["jobs"][1]["version"], after["jobs"][1]["version"])
+
     def test_local_deferred_claim_starts_on_enabled_host_and_waits_for_approval(self):
         local = Host(self.store)
         self.addCleanup(local.close)
@@ -62,6 +80,7 @@ class AdvisorLifecycle(unittest.TestCase):
         self.assertIsNone(self.store.reserve())
         local.command(dict(op="auto", auto=False, id=cancelled, request="pause",
                            seq=self.store.get(cancelled)["seq"], rev=1))
+        self.assertEqual(self.store.call_plan(False)["count"], 1)
         seen = []
         ready = threading.Event()
 
@@ -83,6 +102,8 @@ class AdvisorLifecycle(unittest.TestCase):
         self.assertNotIn("resumeAuto", self.store.get(task))
         self.assertTrue(self.store.get(task)["auto"])
         self.assertEqual({"pm", "design"}, set(self.store.get(task)["done"]))
+        self.store.recover(execute=False)
+        self.assertEqual(self.store.call_plan(False)["count"], 0)
         self.assertFalse(self.store.get(manual)["auto"])
         self.assertFalse(self.store.get(cancelled)["auto"])
         self.assertIsNone(self.store.reserve())
@@ -119,6 +140,7 @@ class AdvisorLifecycle(unittest.TestCase):
         git(self.root, "commit", "--allow-empty", "-qm", "Changed")
         self.store.recover(execute=True)
         self.assertFalse(self.store.get(stale)["auto"])
+        self.assertEqual(self.store.call_plan(False)["count"], 0)
         self.assertIsNone(self.store.reserve())
 
     def test_retirement_keeps_existing_task_identity_history_and_pending_work(self):

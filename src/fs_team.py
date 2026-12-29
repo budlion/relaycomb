@@ -10,14 +10,18 @@ import os
 from pathlib import Path
 import secrets
 import threading
+import time
+import uuid
 import webbrowser
 from fs_team_verify import Checks
 from fs_team_control import Control, SPECIAL, remote_allowed
 
 from fs_sync import config_dir
 from fs_team_store import Store, clean, encode, require
-from fs_team_worker import Transport, git, head
+from fs_team_worker import Transport, ToolFailure, TOOLS, git, head, tool_message
 from fs_team_scope import catalog
+from fs_team_worker import MODEL_TIMEOUT, RETRY_DELAY, transient_failure
+from fs_team_redaction import redact
 from fs_team_skills import suggest
 from fs_team_roles import preview as preview_role
 from fs_team_profiles import workflows
@@ -73,6 +77,7 @@ class Host:
         if hasattr(transport, "bins"):
             store.available = {tool for tool, binary in transport.bins.items() if binary}
         self.events = {}
+        self.activity = {}
         self.planning = threading.Lock()
         self.closed = threading.Event()
         self.wake = threading.Event()
@@ -95,6 +100,31 @@ class Host:
             stop.set()
             thread.join()
 
+    def peer_reply(self, run, target, question, stop):
+        try:
+            child = self.store.consult(run, target, question)
+        except ValueError:
+            raise ToolFailure("补问对象不可用或任务已变化，请检查节点成员后重试。") from None
+        self.wake.set()
+        end = time.monotonic() + MODEL_TIMEOUT + 60
+        while not self.closed.is_set() and not stop.wait(.15) and time.monotonic() < end:
+            with self.store.lock:
+                row = self.store.db.execute("SELECT status,result FROM runs WHERE id=?", (child,)).fetchone()
+                if row["status"] == "returned":
+                    if not self.store.current_call(self.store.get(run["task"]), run):
+                        raise ToolFailure("任务已变化，未继续使用旧答复。")
+                    return child, json.loads(row["result"])["text"]
+                if row["status"] not in ("running", "queued", "reserved"):
+                    raise ToolFailure("节点补问未完成，请查看沟通记录后重试。")
+        with self.store.lock:
+            if any(r["id"] == child and r["status"] in ("queued", "reserved", "running")
+                   for r in self.store.live(run["task"], "chat")):
+                t = self.store.get(run["task"])
+                self.store.change(dict(op="stop", id=t["id"], rev=t["rev"], seq=t["seq"],
+                                       run=child, request=uuid.uuid4().hex), True)
+        self.wake.set()
+        raise ToolFailure("补问已停止或超时，可重试该节点。")
+
     def process(self, run, stop):
         key = run["id"]
         try:
@@ -104,21 +134,71 @@ class Host:
             if stop.is_set():
                 self.store.finish(key, error="已停止")
                 return
-            text, session = self.transport.call(
-                run["tool"],
-                run["stage"],
-                json.loads(run["input"]),
-                key,
-                lambda pid: self.store.started(key, pid),
-                stop,
-            )
+            def progress(label):
+                # Ephemeral progress must not invalidate optimistic task revisions.
+                with self.store.lock:
+                    trail = self.activity.setdefault(key, [])
+                    if not trail or trail[-1] != label:
+                        self.activity[key] = (trail + [label])[-4:]
+                        self.store.version = secrets.token_hex(16)
+
+            ctx = json.loads(run["input"])
+            stage = run["stage"]
+            if stage in TOOLS or stage.startswith("role_"):
+                with self.store.lock:
+                    t = self.store.get(run["task"])
+                    ctx["peer_roles"] = [k for k in TOOLS if k != stage and k not in ("art", "impact")]
+                    ctx["peer_roles"].extend(x["id"] for x in t.get("extra", []) if x["id"] != stage)
+            retried = False
+
+            def invoke(token, started):
+                nonlocal retried
+                def call(identifier, register):
+                    return self.transport.call(run["tool"], stage, ctx, identifier, register, stop,
+                        **({"progress": progress} if isinstance(self.transport, Transport) else {}))
+                try:
+                    return call(token, started)
+                except ToolFailure as error:
+                    if stage == "chat" or retried or not transient_failure(error):
+                        raise
+                    retried = True
+                    reason = "超时" if "超" in str(error) else "服务中断"
+                    progress(f"{reason}，{RETRY_DELAY} 秒后自动重试")
+                    if stop.wait(RETRY_DELAY) or self.closed.is_set():
+                        raise ToolFailure("已停止执行。")
+                    with self.store.lock:
+                        if not self.store.current_call(self.store.get(run["task"]), run):
+                            raise ToolFailure("任务或基线变化，已取消自动重试。")
+                    progress("正在自动重试 · 1/1")
+                    return call(uuid.uuid4().hex, lambda pid: self.store.continue_call(run, None, pid))
+
+            text, session = invoke(key, lambda pid: self.store.started(key, pid))
+            if ctx.get("peer_roles") and isinstance(text, str) and len(text) <= 1200:
+                try:
+                    ask = json.loads(text)
+                except (ValueError, RecursionError):
+                    ask = None
+                if isinstance(ask, dict) and "ask_role" in ask:
+                    target, question = ask["ask_role"], ask.get("question")
+                    if (set(ask) != {"ask_role", "question"} or target not in ctx["peer_roles"]
+                            or not isinstance(question, str) or not question.strip() or len(question) > 360
+                            or redact(question) != question or "```" in question):
+                        raise ToolFailure("补问格式无效，请指定其他节点并简要描述问题。")
+                    progress("等待节点答复")
+                    child, reply = self.peer_reply(run, target, question, stop)
+                    ctx = ctx.copy()
+                    ctx.pop("peer_roles")
+                    ctx["peer_reply"] = dict(role=target, question=question, answer=reply)
+                    progress("已收到答复，继续执行")
+                    text, session = invoke(uuid.uuid4().hex, lambda pid: self.store.continue_call(run, child, pid))
+                    if isinstance(text, str) and text.lstrip().startswith("{") and '"ask_role"' in text[:100]:
+                        raise ToolFailure("本轮已补问一次，仍需更多信息，请补充任务要求后重试。")
             self.store.finish(key, text, session)
         except Exception as err:
-            # Provider errors can contain command lines, paths or data. Never mirror those.
-            self.store.finish(
-                key, error="工具未完成，请检查本机登录、服务状态或超时设置 · " + type(err).__name__
-            )
+            self.store.finish(key, error=tool_message(run["tool"], err))
         finally:
+            with self.store.lock:
+                self.activity.pop(key, None)
             self.wake.set()
 
     def loop(self):
@@ -269,7 +349,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 if remote:
                     return self.answer(403, {})
                 seq = int(self.path[len("/archive/") :])
-                return self.answer(200, dict(patch=host.store.archived_patch(seq)))
+                return self.answer(200, host.store.archived_documents(seq))
+            if self.path == "/call-preview":
+                if remote or not owner or getattr(host, "preview", "") != "project":
+                    return self.answer(403, {})
+                return self.answer(200, host.store.call_plan(bool(host.transport)))
             if self.path == "/summary":
                 return self.answer(200, host.store.summary())
             if self.path == "/state":
@@ -278,10 +362,15 @@ class Handler(http.server.BaseHTTPRequestHandler):
                         self.send_response(304)
                         self.end_headers()
                         return
-                    result = host.store.view()
+                    result = host.store.view(local_files=owner and not remote)
+                    for run in result["runs"]:
+                        if run["status"] == "running" and run["id"] in host.activity:
+                            run["activity"] = host.activity[run["id"]]
                     if hasattr(host, "preview"):
                         result["preview"] = host.preview
                     if owner and not remote:
+                        if result.get("preview") == "project" and not host.transport:
+                            result["pendingCalls"] = host.store.call_plan(False, reversed(result["tasks"]))["count"]
                         result["engines"]=dict(host.control.engines)
                         result["localCheck"] = host.checks.latest()
                         if result["localCheck"]:

@@ -141,6 +141,77 @@ class Team(unittest.TestCase):
         self.assertEqual(documents, json.loads(r["input"])["materials"])
         self.assertEqual("returned", self.finish(r))
 
+    def test_provider_failure_message_and_retry(self):
+        cli = self.root.parent / "claude"
+        cli.write_text("#!/bin/sh\necho 'Not logged in /private-marker' >&2\nexit 1\n")
+        cli.chmod(0o700)
+        transport = Transport()
+        transport.bins["claude"] = str(cli)
+        host = fs_team.Host(self.store, transport)
+        self.addCleanup(host.close)
+        self.send("run", step="pm")
+        host.process(self.store.reserve(), threading.Event())
+        reason = self.t()["problems"]["pm"]
+        for part in ("Claude Code", "登录", "退出码 1"):
+            self.assertIn(part, reason)
+        self.assertNotIn("private-marker", json.dumps(self.t()))
+        cli.write_text("""#!/bin/sh
+case "$*" in *--model*|*--effort*) exit 2;; esac
+echo '{"result":"ready"}'
+""")
+        self.send("run", step="pm")
+        host.process(self.store.reserve(), threading.Event())
+        self.assertNotIn("pm", self.t()["problems"])
+        self.assertEqual("ready", self.t()["done"]["pm"]["text"])
+
+    def test_stream_reports_public_events_without_leaking_deltas(self):
+        from fs_team_worker import public_activity
+        cli = self.root.parent / "claude"
+        cli.write_text("""#!/bin/sh
+echo '{"type":"system","subtype":"init","private":"not-for-display"}'
+echo '{"type":"assistant","message":{"content":[{"type":"thinking","thinking":"not-for-display"}]}}'
+echo '{"type":"assistant","message":{"content":[{"type":"tool_use","input":"not-for-display"}]}}'
+sleep 0.6
+printf "%s" '{"type":"result","result":"# 标题\\n\\n**正文**"}'
+""")
+        cli.chmod(0o700)
+        transport = Transport()
+        transport.bins["claude"] = str(cli)
+        host = fs_team.Host(self.store, transport)
+        self.addCleanup(host.close)
+        self.send("run", step="pm")
+        run = self.store.reserve()
+        thread = threading.Thread(target=host.process, args=(run, threading.Event()))
+        thread.start()
+        self.addCleanup(thread.join)
+        for _ in range(50):
+            if host.activity.get(run["id"]):
+                break
+            time.sleep(0.02)
+        self.assertEqual(host.activity[run["id"]], ["会话已建立", "正在调用工具"])
+        thread.join(3)
+        self.assertFalse(host.activity)
+        self.assertEqual(self.t()["flows"][-1]["text"], "# 标题\n\n**正文**")
+        self.assertNotIn("not-for-display", json.dumps(self.t()))
+        self.assertEqual(public_activity('{"event":"tool_result"}'), "工具已返回")
+
+    def test_provider_reply_errors_are_safe(self):
+        from io import BytesIO
+        from fs_team_worker import decode_reply, ToolFailure, tool_message
+        for tool, raw, expected in [
+            ("claude", b'{"is_error":true,"result":"model not found private-marker"}', "模型不可用"),
+            ("agy", b'{"event":"result","result":{"status":"ERROR","error":"quota private-marker"}}', "限流"),
+            ("agy", b'{"event":"init"}', "最终结果"),
+            ("claude", b'private-marker', "JSON"),
+        ]:
+            with self.assertRaises(ToolFailure) as caught:
+                decode_reply(tool, raw, BytesIO(), 0)
+            self.assertIn(expected, str(caught.exception))
+            self.assertNotIn("private-marker", str(caught.exception))
+        self.assertNotIn("private-marker", tool_message("claude", ValueError("private-marker")))
+        self.assertEqual(("ok", ""), decode_reply("agy",
+            b'\n{"event":"result","result":{"status":"SUCCESS","response":"ok"}}\n', BytesIO(), 0))
+
     def test_design_errors_are_specific_and_retryable(self):
         self.do("pm")
         for reply, reason in ((" \n\t", "为空"), ("设" * 22000, "66000.*65536")):
@@ -370,11 +441,75 @@ class Team(unittest.TestCase):
         self.assertNotIn("local evidence", r["input"])
         task = self.store.view()["tasks"][0]
         self.assertNotIn("files", task["rework"]["core"])
+        self.assertNotIn("attachments", task["done"]["ui"])
+        local = self.store.view(local_files=True)["tasks"][0]
+        self.assertIn("new data", local["done"]["ui"]["attachments"].values())
         archived = next(e for e in task["events"] if e.get("archived"))
         self.assertIn("+new data", self.store.archived_patch(archived["seq"]))
+        record = self.store.archived_documents(archived["seq"])
+        self.assertEqual(record["documents"]["pm"], "pm report")
+        self.assertNotIn("new data", str(record["documents"]))
         self.finish(r)
         self.send("integrate")
         self.assertIn("+revised data", self.t()["done"]["integrate"]["patch"])
+
+    @patch.object(fs_team, "RETRY_DELAY", 0)
+    def test_auto_retry_timeout_only_once(self):
+        self.assertEqual(Transport().timeout, 7200)
+        calls = []
+        class Worker:
+            def call(self, tool, stage, ctx, key, started, stop):
+                started(42)
+                calls.append(key)
+                raise fs_team.ToolFailure("执行超过 7200 秒")
+        self.send("run", step="pm")
+        run = self.store.reserve()
+        fs_team.Host(self.store, Worker()).process(run, threading.Event())
+        self.assertEqual(len(set(calls)), 2)
+        self.assertIn("7200", self.t()["problems"]["pm"])
+        for reason in ("已停止执行。", "账号权限不足", "登录失效", "服务商限流或余额不足"):
+            self.assertFalse(fs_team.transient_failure(fs_team.ToolFailure(reason)))
+
+    def test_peer_exchange_returns_to_origin_without_private_chat(self):
+        self.send("ask", roles=["design"], text="private")
+        prior = self.store.reserve()
+        self.store.started(prior["id"], 42)
+        self.store.finish(prior["id"], "private-only")
+        calls = []
+
+        class Worker:
+            def call(self, tool, stage, ctx, key, started, stop):
+                started(42)
+                calls.append((tool, stage, ctx))
+                if stage == "chat":
+                    return "**应该保留**", ""
+                if "peer_reply" in ctx:
+                    return "已保留", ""
+                return '{"ask_role":"design","question":"是否保留？"}', ""
+
+        host = fs_team.Host(self.store, Worker())
+        host.start()
+        try:
+            self.send("run", step="pm")
+            host.wake.set()
+            for _ in range(100):
+                with self.store.lock:
+                    if not self.store.live(self.id):
+                        break
+                time.sleep(.05)
+        finally:
+            host.close()
+        t = self.t()
+        self.assertEqual(t["problems"], {})
+        self.assertEqual([stage for _,stage,_ in calls], ["pm", "chat", "pm"])
+        self.assertEqual(calls[1][0], "agy")
+        self.assertNotIn("private-only", str(calls))
+        self.assertEqual(calls[2][2]["peer_reply"]["answer"], "**应该保留**")
+        self.assertNotIn("peer_roles", calls[2][2])
+        self.assertEqual(t["done"]["pm"]["text"], "已保留")
+        self.assertEqual([(f["from"],f["to"]) for f in t["flows"] if f["label"] in ("补问","答复")],
+                         [("pm","design"),("design","pm")])
+        self.assertEqual(t["messages"][-1]["peer"], "pm")
 
     def test_chat_reads_only_previous_same_thread_replies_on_claim(self):
         self.send("ask", roles=["design"], text="private")

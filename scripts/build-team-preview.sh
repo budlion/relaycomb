@@ -14,7 +14,7 @@ cp src/fs_{sync,team,team_preview,team_model,team_worker,team_verify,team_parall
 cp -R ui/team/examples "$res/ui/team/"
 cp ui/team/{page.html,workspace.js,lanes.js,workspace.css,viewer.js,viewer.css,preferences.js,preferences.css,marks.svg,delivery.js,delivery.css,marked.esm.js,Marked-LICENSE.txt,ask.css,ask.js,ask-data.js,app.css,graph.css,brief.css,studio.css,setup.css,learning.css,command.css,setup.js,learning.js,command.js,client.js,directory.js,brief.js,graph.js} "$res/ui/team/"
 cp src/monitor.py src/fs_{sync,harness,extra,usage,engineering,ops,history}.py src/index.html src/bridge.js "$res/"
-cp ui/NOTICE.txt ui/brands/{claude,codex}.png "$res/"
+cp ui/NOTICE.txt ui/brands/{claude,codex}.png ui/brands/antigravity-color.svg "$res/"
 cp ui/vendor/LICENSE "$res/Vendor-LICENSE.txt"
 cp ui/brands/LICENSE "$res/Icons-LICENSE.txt"
 swiftc -parse-as-library -target arm64-apple-macos14 -O -D TEAM_PREVIEW \

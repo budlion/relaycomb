@@ -1,7 +1,7 @@
 import { laneEvidence } from './lanes.js';
 import { createViewer } from './viewer.js';
 import { openPreferences } from './preferences.js';
-import { bindDelivery } from './delivery.js';
+import { bindDelivery, renderFlow } from './delivery.js';
 const $ = (s) => document.querySelector(s);
 const examples = [
   ['requirement.md', '需求说明', 'Markdown', 'md'],
@@ -47,6 +47,7 @@ export function createWorkspace({
   openSetup,
   openLibrary,
   localOwner,
+  autoControl,
   quickAsk,
   importSuggestion,
 }) {
@@ -61,9 +62,10 @@ export function createWorkspace({
     artifacts = [],
     lastLog = '',
     lastPanel = '',
+    lastHeader = '',
     legacy = false;
   try {
-    legacy = localStorage.getItem('team.layout') === 'classic';
+    legacy = window.teamPreferences?.classic ?? (localStorage.getItem('team.layout') === 'classic');
   } catch {}
   function apply(p, save = false) {
     prefs = { ...p };
@@ -75,11 +77,25 @@ export function createWorkspace({
       try {
         localStorage.setItem(storeKey, JSON.stringify(p));
       } catch {}
-      window.webkit?.messageHandlers?.teamPreferences?.postMessage(p);
+      window.webkit?.messageHandlers?.teamPreferences?.postMessage({ ...p, classic: legacy });
     }
   }
   apply(prefs);
+  const wide = matchMedia('(min-width: 1100px)');
+  let restoreOverview = false;
+  wide.addEventListener('change', () => {
+    if (legacy) return;
+    if (!wide.matches) {
+      const wasOpen = !panel.hidden;
+      overview(false);
+      restoreOverview = wasOpen;
+    } else if (restoreOverview) overview(true);
+  });
+  new ResizeObserver(([entry]) => {
+    panel.style.setProperty('--shelf-height', Math.ceil(entry.borderBoxSize[0].blockSize) + 'px');
+  }).observe($('.team-shelf'));
   function overview(show) {
+    restoreOverview = false;
     panel.hidden = !show;
     shell.classList.toggle('overview-open', show);
     $('#top [data-desk=overview]')?.setAttribute('aria-expanded', String(show));
@@ -161,6 +177,7 @@ export function createWorkspace({
   const viewer = createViewer({
     onFiles: localFiles,
     onOpen: () => {
+      $('#workbar [data-desk=history]')?.setAttribute('aria-pressed', 'false');
       shell.classList.remove('inspecting', 'expanded');
       if (innerWidth < 1100) overview(false);
       shell.classList.add('show-work');
@@ -174,7 +191,8 @@ export function createWorkspace({
     `<button type="button" data-desk="${id}" ${title ? 'aria-label="' + esc(title) + '" title="' + esc(title) + '"' : ''}>${body}</button>`;
   $('#workbar').insertAdjacentHTML(
     'beforeend',
-    action('members', ic('group'), '成员与节点') +
+    action('history', ic('memory'), '需求记忆与交接') +
+      action('members', ic('group'), '成员与节点') +
       action('solo', ic('expand'), '切换专注查看') +
       action('chat', ic('chat'), '返回对话'),
   );
@@ -213,39 +231,77 @@ export function createWorkspace({
   function reviewActions(t) {
     const toggle = (label) => action('snooze', ic('clock', 14) + '<span>' + label + '</span>', label);
     const controls = snoozed.has(scope)
-      ? toggle('恢复提醒') + '<small>方案仍待批准</small>'
+      ? toggle('恢复提醒')
       : btn('approve', ic('check', 14) + '批准', 'desk-approve', '批准 r' + t.rev) +
         action('followup', ic('chat', 14) + '<span>追问</span>', '追问') +
         toggle('暂缓') +
         '<small>' + (t.auto ? '批准后自动推进' : '批准后手动领取') + '</small>';
-    return '<div class="desk-review">' + controls + '</div>';
+    const link = action('current', ic('flow', 14) + '<b>待你评审</b><span>r' + esc(t.rev) + '</span>', '查看方案');
+    return '<div class="desk-review"><div class="flow-outcome" role="status">' + link + '</div>' + controls + '</div>';
   }
-  function readTask(t, d) {
+  function collectDocuments(t, d, archive = null) {
+    const docs = [];
+    function collect(stage, value, suffix = '') {
+      if (!value) return;
+      const revision = value.revision || value.rev || t.rev, label = (titles[stage] || stage) + suffix;
+      let part = 0;
+      function add(ext, text, extra = {}) {
+        const name = label + (part ? ' · ' + (part + 1) : '');
+        docs.push({id: JSON.stringify([scope, archive, stage, suffix, revision, value.run || value.id, part++]),
+          stage, label: name, revision, title: name + ' · r' + revision + '.' + ext, ext, text,
+          kind: ({md:'md', svg:'md', html:'html'})[ext] || 'text', ...extra});
+      }
+      if (value.patch) return add('patch', value.patch);
+      const text = value.text?.trim();
+      if (!text) return;
+      if (/^[{\[]/.test(text)) {
+        try { return add('json', JSON.stringify(JSON.parse(text), null, 2)); } catch {}
+      }
+      if (/^<(?:!doctype html|html|body|main|section|div|style)\b/i.test(text)) return add('html', text);
+      if (/^<svg\b[\s\S]*<\/svg>$/i.test(text)) return add('svg', text);
+      const formats = new Map(Object.entries({html:'html', svg:'svg', json:'json', css:'css', js:'js',
+        javascript:'js', typescript:'ts', ts:'ts', python:'py', swift:'swift', diff:'diff', sql:'sql', csv:'csv'}));
+      const blocks = [...text.matchAll(/^```(\w+)[ \t]*\r?\n([\s\S]*?)^```[ \t]*$/gm)]
+        .filter(m => formats.has(m[1].toLowerCase()));
+      if (blocks.length !== 1 || blocks[0][0] !== text)
+        add(/^(?:#{1,6} |[-*+] |\d+[.)] |> |```|\|.*\|)|\*\*.+?\*\*|\[.*?\]\(/m.test(text) ? 'md' : 'txt', text);
+      for (const [,lang,body] of blocks) add(formats.get(lang.toLowerCase()), body);
+      if (d.preview === 'sample' && text.includes('](/examples/shelf.png)')) add('png', '', {sample:2});
+      for (const [,type,bytes] of text.matchAll(/(?:^|\()data:(image\/(?:png|jpeg|webp)|application\/pdf);base64,([A-Za-z0-9+/]+=*)(?=\)|$)/g)) {
+        try {
+          const pdf = type === 'application/pdf', raw = atob(bytes);
+          if (pdf && !raw.startsWith('%PDF-')) continue;
+          const ext = type.split('/')[1];
+          add(ext, '', {kind:pdf?'pdf':'image', file:new File([Uint8Array.from(raw,c=>c.charCodeAt(0))], 'attachment.' + ext, {type})});
+        } catch { /* Keep malformed data in the original document. */ }
+      }
+    }
+    for (const [stage,v] of Object.entries(t?.done || {})) {
+      if (stage !== 'approve') collect(stage,v);
+      for (const [path,text] of Object.entries(v.attachments || {})) {
+        const revision = v.revision || t.rev;
+        const ext = path.split('.').pop().toLowerCase();
+        const kind = ['html','htm'].includes(ext) ? 'html' : ['svg','md','markdown'].includes(ext) ? 'md' : 'text';
+        const label = path.split('/').pop();
+        docs.push({id:JSON.stringify([scope,stage,path,revision]), stage, revision, label, text, kind,
+          title:path, ext:/^[a-z0-9]{1,10}$/.test(ext) ? ext : 'txt'});
+      }
+    }
+    for (const [k,choices] of Object.entries(t?.choices || {}))
+      for (const c of choices) collect(k,c,' · ' + c.tool);
+    for (const k of ['art','impact']) collect(k,t?.draft?.[k]);
+    for (const [k,text] of Object.entries(t?.opinions || {})) collect(k,{text},' · 意见');
+    return docs;
+  }
+  function archived(record, key) {
+    const done = Object.fromEntries(Object.entries(record.documents).map(([k,text]) => [k,{text}]));
+    if (record.patch) done.integrate = {patch:record.patch};
+    return collectDocuments({done,rev:record.rev},getData(),key);
+  }
+  let lastTask;
+  function readTask(t,d) {
     const current = t || d.discussion;
-    const docs = Object.entries(t?.done || {})
-      .filter(([, v]) => v.text)
-      .map(([k, v]) => ({
-        id: JSON.stringify([scope, k, v.rev, v.run]),
-        label: titles[k] || k,
-        revision: v.rev || t.rev,
-        title: (titles[k] || k) + ' · r' + (v.rev || t.rev) + '.md',
-        text: v.text,
-        kind: 'markdown',
-        stage: k,
-      }));
-    for (const [k, choices] of Object.entries(t?.choices || {}))
-      for (const c of choices)
-        if (c.text)
-          docs.push({
-            id: JSON.stringify([scope, k, c.id]),
-            label: titles[k] + ' · ' + c.tool,
-            revision: t.rev,
-            title: titles[k] + ' · ' + c.tool + ' · r' + t.rev + '.md',
-            text: c.text,
-            kind: 'markdown',
-            stage: k,
-          });
-    artifacts = docs;
+    const docs = artifacts;
     const runs = active(current);
     const heading = (s) => '<h4>' + s + '</h4>';
     const files = docs
@@ -260,7 +316,7 @@ export function createWorkspace({
       action('overview', ic('close'), '收起执行概览') +
       '</div>';
     html +=
-      heading('当前需求') +
+      heading(reviewing ? '待你评审' : '当前需求') +
       (t
         ? action('current', ic('branch') + '<span>' + esc(t.title) + '</span><small>' + esc(t.id) + '</small>')
         : '<small>暂无需求</small>');
@@ -286,15 +342,17 @@ export function createWorkspace({
                 '<span>' +
                 esc(who(member) || titles[k]) +
                 '</span><small>' +
-                esc(titles[k] + ' · ' + statuses[r.status]) +
+                esc(titles[k] + ' · ' + (r.activity?.at(-1) || statuses[r.status])) +
                 '</small>',
             );
           })
           .join('');
-    if (files) html += heading('交付物') + files;
+    if (files) html += docs.length > 3
+      ? '<details data-group="delivery"><summary>交付物 · ' + docs.length + '</summary>' + files + '</details>'
+      : heading('交付物') + files;
     if (d.preview === 'sample') {
       html +=
-        heading('示例文件') +
+        '<details data-group="examples" open><summary>示例文件</summary>' +
         examples
           .map(([, title, format, kind], index) =>
             action(
@@ -307,7 +365,7 @@ export function createWorkspace({
                 '</small>',
             ),
           )
-          .join('');
+          .join('') + '</details>';
     }
     html += '<section class="local-files"></section>';
     const rest = d.tasks.filter((x) => x !== t);
@@ -331,7 +389,11 @@ export function createWorkspace({
           .join('');
     if (html !== lastPanel) {
       lastPanel = html;
+      const groups = new Map([...panel.querySelectorAll('[data-group]')].map(el => [el.dataset.group, el.open]));
       panel.innerHTML = html;
+      for (const el of panel.querySelectorAll('[data-group]')) {
+        if (groups.has(el.dataset.group)) el.open = groups.get(el.dataset.group);
+      }
       localFiles();
     }
     const key = JSON.stringify([
@@ -339,14 +401,14 @@ export function createWorkspace({
       d.people,
       current.seq,
       stage,
-      runs.map((r) => [r.id, r.status]),
+      runs.map((r) => [r.id, r.status, r.activity]),
       d.discussion.seq,
       d.localCheck?.updated, d.localCheck?.token,
-      d.writable, reviewing, t?.auto, d.preview,
+      d.writable, reviewing, t?.auto, d.preview, d.execute,
     ]);
     if (lastLog === key) return;
     const changed = log.dataset.scope !== scope;
-    const expanded = !changed && log.querySelector('details')?.open;
+    const expanded = changed ? [] : [...log.querySelectorAll('details[data-section][open]')].map(el => el.dataset.section);
     const follow = changed || log.scrollHeight - log.clientHeight - log.scrollTop < 50;
     const offset = log.scrollTop;
     log.dataset.scope = scope;
@@ -354,48 +416,45 @@ export function createWorkspace({
     let body = t
       ? '<div class="mine">' + esc(t.title) + '</div><p>' + esc(t.items.join(' · ')) + '</p>'
       : '<h2>今天想推进什么？</h2><p>描述你的需求，或用 @ 邀请成员一起讨论。</p>';
-    const recent = current.flows?.at(-1);
-    if (recent) {
-      body +=
-        '<div class="latest-flow"><small>' +
-        ic('branch', 14) +
-        esc(
-          (titles[recent.from] || recent.from) + ' → ' + (titles[recent.to] || recent.to) + ' · ' + recent.label,
-        ) +
-        '</small><p>' +
-        esc(recent.text) +
-        '</p></div>';
+    if (t && localOwner() && d.preview === 'project' && !t.done.release && !t.auto) {
+      if (d.execute && t.resumeAuto) {
+        body += '<p class="claim-state" role="status">' +
+          (runs.some(r => r.status === 'unknown') ? '请先在节点中核对上次中断的任务。' :
+            '自动领取未恢复，请核对 Git 提交是否与创建需求时一致。') + '</p>';
+      } else if (d.execute && !reviewing) {
+        body += '<div class="claim-state" role="status">本项目调用已开启 · 当前需求未自动领取 ' +
+          autoControl(t) + '</div>';
+      } else if (!d.execute && t.resumeAuto && !window.webkit?.messageHandlers?.teamCalls) {
+        body += '<p class="claim-state">等待开启调用 · 确认后自动领取</p>';
+      }
     }
-    if (current.flows?.length)
-      body +=
-        '<details><summary>已记录 ' +
-        current.flows.length +
-        ' 次流转</summary>' +
-        current.flows
-          .map(
-            (f) =>
-              '<p>' +
-              esc((titles[f.from] || f.from) + ' → ' + (titles[f.to] || f.to) + ' · ' + f.label + '　' + f.text) +
-              '</p>',
-          )
-          .join('') +
-        '</details>';
+    const flows = (current.flows || []).filter(f => f.rev === current.rev);
+    const row = f => '<div class="flow-line"><time>' +
+      esc(new Date(f.at * 1000).toLocaleTimeString('zh-CN', {hour12:false})) + '</time><span>' +
+      esc((titles[f.from] || f.from) + ' → ' + (titles[f.to] || f.to)) +
+      '</span><strong>' + esc(f.label) + '</strong></div><div class="flow-content">' + esc(f.text) + '</div>';
+    if (flows.length > 3)
+      body += '<details class="flow-history" data-section="flows"><summary>更早的流转 · ' + (flows.length-3) +
+        '</summary>' + flows.slice(0,-3).map(row).join('') + '</details>';
     if (files) {
-      body += '<div class="deskfiles">' + docs.map((doc, i) =>
-        action('doc:' + i, ic('page', 15) + '<span>' + esc(doc.label) +
-          '</span><small>r' + esc(doc.revision) + '</small>', doc.title),
-      ).join('') + '</div>';
+      const start = Math.max(0, docs.length - 3);
+      body += '<div class="deskfiles">' + docs.slice(start).map((doc, index) =>
+        action('doc:' + (start + index), ic('page', 15) + '<span>' + esc(doc.label) +
+          '</span><small>' + esc(doc.ext.toUpperCase()) + ' · r' + esc(doc.revision) + '</small>', doc.title),
+      ).join('') + (start ? action('all-files', '全部 ' + docs.length + ' 份') : '') + '</div>';
     }
     if (d.preview === 'sample' && t?.id === 'T-1') {
-      body += '<div class="deskfiles" role="group" aria-label="示例文件">' +
+      body += '<details class="flow-history" data-section="examples"><summary>体验示例</summary>' +
+        '<div class="deskfiles" role="group" aria-label="示例文件">' +
         action('sample:0', ic('page', 15) + '需求说明') +
         action('sample:2', '<img alt="" src="/examples/shelf.png">书架设计') +
-        action('sample:3', ic('side', 15) + '试用原型') + '</div>';
+        action('sample:3', ic('side', 15) + '试用原型') + '</div></details>';
     }
     const answers = [];
     let prior;
     for (const m of current.messages) {
-      if (!prior || prior.group !== m.group || m.question !== prior.question)
+      if (m.peer) body += '<small>' + esc(titles[m.peer]) + ' → ' + esc(titles[m.role]) + ' · 补问</small><p>' + esc(m.question) + '</p>';
+      else if (!prior || prior.group !== m.group || m.question !== prior.question)
         body += '<div class="mine">' + esc(m.question) + '</div>';
       prior = m;
       const run = d.runs.find((r) => r.id === m.id);
@@ -408,11 +467,7 @@ export function createWorkspace({
     }
     if (t?.done.tech && !t.candidate && localOwner() && !t.draft)
       body += btn('proposal', ic('fork') + '提出变更', 'desk-change');
-    if (t) {
-      const label = stage + (reviewing ? ' · r' + t.rev : '');
-      body += action('current', ic('flow') + '<b>' + esc(label) + '</b>' + ic('next', 15));
-      if (reviewing) body += reviewActions(t);
-    } else if (d.writable) body += btn('new', ic('plus') + '新建需求');
+    if (!t && d.writable) body += btn('new', ic('plus') + '新建需求');
     const run = d.localCheck;
     if (run && run.task === (t?.id ?? null) && run.rev === (t?.rev ?? null)) {
       body += '<div class="mine">' + esc(run.goal) + '</div>' + evidence(run, esc);
@@ -420,51 +475,120 @@ export function createWorkspace({
       else if (run.status === 'passed') body += btn('saveCheck:' + run.token, ic('page', 15) + '保存补丁') + btn('saveBundle:' + run.token, '下载源码与证据');
       else if (!run.candidate) body += btn('retryCheck:' + run.token, '重新核对并验证');
     }
+    if (flows.length || runs.length || t) {
+      const running = runs.filter(r => r.status === 'running');
+      const failed = t?.ready.find(k => t.problems[k]);
+      const live = running.map(r => {
+        const m = current.messages.find(m => m.id === r.id);
+        const k = m?.role || r.stage;
+        const title = who(m?.member || k + '.' + r.tool) || titles[k] || k;
+        return action('run:' + r.id, svg(r.tool, 15) + '<b>' + esc(title) + '</b><span>' +
+          esc(r.activity?.join(' → ') || '执行中') + '</span><time data-start="' +
+          Number(r.started) + '"></time>', '查看运行节点');
+      }).join('');
+      body += '<section class="latest-flow" aria-label="本轮动态">' +
+        flows.slice(-3).map(row).join('') + live +
+        (reviewing ? reviewActions(t) : t ? '<div class="flow-outcome" role="status">' +
+          action(failed ? 'failed:' + failed : 'current', ic(failed ? 'next' : 'branch', 14) +
+            esc(failed ? titles[failed] + ' · 查看原因并重试' : stage), '查看当前节点') + '</div>' : '') +
+        '</section>';
+    }
     log.innerHTML = '<div class="thread">' + body + '</div>';
-    if (expanded && log.querySelector('details')) log.querySelector('details').open = true;
+    for (const el of log.querySelectorAll('details[data-section]')) el.open = expanded.includes(el.dataset.section);
     log.querySelectorAll('.desk-answer').forEach((el, i) => {
       el.open = true;
       el.innerHTML = '<div class="details"></div>';
       bindDelivery(el, answers[i]);
     });
+    log.querySelectorAll('.flow-content').forEach(node => renderFlow(node, node.textContent));
+    tick();
     log.scrollTop = follow ? log.scrollHeight : offset;
+  }
+  function tick() {
+    if (document.hidden) return;
+    for (const time of shell.querySelectorAll('time[data-start]')) {
+      const seconds = Math.max(0, Math.floor(Date.now()/1000) - Number(time.dataset.start));
+      const label = seconds >= 3600 && time.classList.contains('rc6g-elapsed')
+        ? Math.floor(seconds/3600) + 'h' + String(Math.floor(seconds/60)%60).padStart(2,'0')
+        : Math.floor(seconds/60) + ':' + String(seconds%60).padStart(2,'0');
+      if (time.textContent !== label) time.textContent = label;
+    }
+  }
+  setInterval(tick, 1000);
+  function layoutSwitch() {
+    const segment = (classic, label) =>
+      '<button type="button" aria-pressed="' + (classic === legacy) + '"' +
+      (classic === legacy ? '' : ' data-desk="layout"') + '>' + label + '</button>';
+    return '<div class="layout-switch" role="group" aria-label="工作台布局">' +
+      segment(false, '对话') + segment(true, '经典') + '</div>';
+  }
+  const gate = document.createElement('div');
+  gate.className = 'call-gate';
+  gate.hidden = true;
+  $('#dock').before(gate);
+  function callControls(d) {
+    const native = d.preview === 'project' && localOwner() && window.webkit?.messageHandlers?.teamCalls;
+    gate.hidden = !native || legacy || d.execute;
+    if (!native) return '';
+    if (d.execute)
+      return '<div class="call-live"><span role="status">调用已开启</span>' +
+        action('stopCalls', '<i aria-hidden="true"></i>', '停止本项目的模型调用') + '</div>';
+    if (legacy) return action('requestCalls', ic('play', 16), '开启本项目的模型调用');
+    const n = d.pendingCalls;
+    const hint = n > 0 ? n + ' 项需求待领取 · 确认后自动开始' : '确认后可自动领取新需求';
+    if (gate.dataset.hint !== hint) {
+      gate.dataset.hint = hint;
+      gate.innerHTML = action('requestCalls',
+        '<svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M6 4.9Q6 2.6 8.2 3.8L21 11Q22.5 12 21 13L8.2 20.2Q6 21.4 6 19.1Z"/></svg>',
+        '开启模型调用') + '<div><strong>开启模型调用</strong><small>' + esc(hint) + '</small></div>';
+    }
+    return '';
   }
   function sync(t, mode) {
     access = mode;
-    if (legacy) {
-      $('#top .tools').insertAdjacentHTML('beforeend', action('layout', ic('chat'), '对话工作台'));
-      return;
-    }
-    const d = getData(),
-      next = JSON.stringify([d.project, t?.id, t?.rev]);
+    const d = getData(), controls = callControls(d);
+    const scopeOf = item => JSON.stringify([d.project, item?.id, item?.rev]);
+    const next = scopeOf(t);
     if (scope !== next) {
       if (scope) {
         pendingExample?.abort();
-        viewer.reset();
         dismiss();
+        viewer.switchScope(scope, next, new Set(d.tasks.map(scopeOf)));
       }
       scope = next;
     }
+    if (lastTask !== t) {
+      artifacts = collectDocuments(t,d);
+      lastTask = t;
+    }
+    if (legacy) {
+      $('#top .tools').insertAdjacentHTML('beforeend', controls + layoutSwitch());
+      return;
+    }
     const title =
       (t ? '<span class="project-name">' + esc(d.project) + '　/　</span>' : '') + esc(t?.title || d.project);
-    $('#top').innerHTML =
+    const header =
       btn(
         'tasks',
         ic('menu') + '<b>' + title + '</b>' + ic('down', 14),
         'desk-title',
         '选择需求',
-        'title="' + esc(d.project + ' · ' + (t ? taskProgress(t) : mode)) + '"',
+        '',
       ) +
-      '<small class="access">' +
-      esc(mode) +
-      '</small>' +
+      (controls || (gate.hidden ? '<small class="access" role="status">' + esc(mode) + '</small>' : '')) +
       (d.writable ? tiny('new', '新建需求', 'plus') : '') +
       quickAsk.trigger() +
-      action('layout', ic('nodes'), '经典布局') +
+      layoutSwitch() +
       tiny('preferences', '工作台设置', 'gear') +
       action('work', ic('flow'), '查看协作图') +
       action('overview', ic('queue'), '执行概览');
+    if (lastHeader !== header || !$('#top .desk-title')) {
+      $('#top').innerHTML = header;
+      lastHeader = header;
+    }
+    $('#top .desk-title').title = d.project + ' · ' + (t ? taskProgress(t) : mode);
     $('#top [data-desk=overview]').setAttribute('aria-expanded', String(!panel.hidden));
+    $('#workbar [data-desk=history]').setAttribute('aria-pressed', String(getTab() === 'history' && $('#viewer').hidden));
     const graphButton = $('#tabs .viewer-graph');
     const section = { history: '记忆', recipe: '编排' }[getTab()];
     graphButton.textContent = section ? '← 协作图' : '协作图';
@@ -475,6 +599,7 @@ export function createWorkspace({
     const t = task(),
       d = getData();
     inspect();
+    lens.classList.remove('review-wide');
     const roles = Object.keys(t?.agents || d.defaults);
     lens.innerHTML =
       '<div class="deskrow"><b>成员与节点</b>' +
@@ -530,6 +655,16 @@ export function createWorkspace({
       viewer.pick();
       return;
     }
+    if (op === 'requestCalls' || op === 'stopCalls') {
+      const d = getData();
+      if (e.isTrusted && localOwner() && d.preview === 'project' && d.execute === (op === 'stopCalls')) {
+        const r = button.getBoundingClientRect();
+        window.webkit?.messageHandlers?.teamCalls?.postMessage({
+          action: op, x: r.left + r.width / 2, y: r.top + r.height / 2,
+        });
+      }
+      return;
+    }
     if (op === 'layout') {
       chat();
       viewer.graph();
@@ -537,19 +672,43 @@ export function createWorkspace({
       try {
         localStorage.setItem('team.layout', legacy ? 'classic' : 'chat');
       } catch {}
+      apply(prefs, true);
       layout();
       lastLog = '';
       navigate('graph');
+      $('#top .layout-switch [aria-pressed=true]')?.focus({ preventScroll: true });
+      return;
+    }
+    if (op === 'all-files') {
+      overview(true);
+      const list = panel.querySelector('[data-group=delivery]');
+      if (list) {
+        list.open = true;
+        list.querySelector('summary').focus();
+        list.scrollIntoView({ block: 'nearest' });
+      }
       return;
     }
     if (op === 'overview') {
       overview(panel.hidden);
       return;
     }
+    if (op === 'history') {
+      dismiss();
+      viewer.graph();
+      shell.classList.add('show-work');
+      navigate(button.getAttribute('aria-pressed') === 'true' ? 'graph' : 'history');
+      return;
+    }
     if (op === 'members') {
       viewer.graph();
       graph();
       members();
+      return;
+    }
+    if (op === 'failed') {
+      viewer.graph();
+      focus(key);
       return;
     }
     if (op === 'current') {
@@ -577,9 +736,7 @@ export function createWorkspace({
       return;
     }
     if (op === 'doc' && artifacts[key]) {
-      dismiss();
-      shell.classList.add('show-work');
-      viewer.open(artifacts[key]);
+      openDocument(artifacts[key]);
       return;
     }
     if (op === 'run') {
@@ -624,7 +781,21 @@ export function createWorkspace({
       prefs.theme === 'dark' || (prefs.theme === 'system' && matchMedia('(prefers-color-scheme: dark)').matches);
     apply({ ...prefs, theme: dark ? 'light' : 'dark' }, true);
   }
-  return { sync, inspect, chat, dismiss, preferences, theme };
+  function openDocument(doc) {
+    // Use the tabbed layout temporarily for previews opened from Classic.
+    if (legacy) {
+      legacy = false;
+      layout();
+      lastLog = '';
+      navigate('graph');
+    }
+    dismiss();
+    shell.classList.add('show-work');
+    if (doc.sample != null) return openExample(doc.sample);
+    viewer.open(doc);
+  }
+  const documents = stage => artifacts.filter(doc => doc.stage === stage);
+  return { sync, tick, documents, archived, openDocument, inspect, chat, dismiss, preferences, theme };
 }
 
 const STATUS_LABELS = Object.freeze({

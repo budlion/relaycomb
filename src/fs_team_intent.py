@@ -189,7 +189,7 @@ def _members(tools):
     return names + ("（并行）" if len(tools) > 1 else "")
 
 
-def draft(store, p, execute, infer=None, *, remote=False):
+def draft(store, p, execute, infer=None, *, remote=False, sample=False):
     text = p.get("text")
     if not isinstance(text, str) or not 1 <= len(text.strip()) <= 1200:
         raise ValueError("请用一句话描述目标，最多 1200 字")
@@ -257,7 +257,7 @@ def draft(store, p, execute, infer=None, *, remote=False):
             note = "主机未开启调用，已改为仅登记。" + _ENABLE
         else:
             info = "先登记，等待领取"
-        effect = "自动执行会调用模型，可能产生费用" if auto else "仅登记，不调用模型"
+        effect = "自动执行会调用模型，可能产生费用" if auto and not sample else "离线模拟" if auto else "仅登记，不调用模型"
         lines = [f"新建需求 · {info}", goal, "作用域：" + scope, effect] + ([note] if note else [])
         return apply(
             lines,
@@ -294,7 +294,7 @@ def draft(store, p, execute, infer=None, *, remote=False):
         new_name = skills.SKILLS[skill]["name"] if skill else old_name
         new_tools = tools or old_tools
         scope = "本项目新需求默认，不影响已有需求" if default else "仅需求 " + task["id"]
-        effect = "保存配置不调用模型" + ("。并行执行时每位成员都会调用模型，可能产生费用" if len(new_tools) > 1 else "")
+        effect = "保存配置不调用模型" + ("。并行执行时每位成员都会调用模型，可能产生费用" if len(new_tools) > 1 and not sample else "")
         lines = [
             " · ".join([label, roles[step]] + choices) + (" · 并行" if len(tools) == 2 else ""),
             "作用域：" + scope,
@@ -325,7 +325,7 @@ def draft(store, p, execute, infer=None, *, remote=False):
         if action == "auto":
             enabled = result.get("enabled") is True
             head = " · 开启自动领取" if enabled else " · 暂停领取，运行中的工作继续"
-            effect = "自动执行会调用模型，可能产生费用" if enabled else "暂停操作不调用模型"
+            effect = "自动执行会调用模型，可能产生费用" if enabled and not sample else "离线模拟" if enabled else "暂停操作不调用模型"
             return apply(
                 [task["id"] + head, "作用域：" + scope, effect],
                 dict(scope=scope, callsModel=enabled),
@@ -337,7 +337,7 @@ def draft(store, p, execute, infer=None, *, remote=False):
             [
                 task["id"] + " · 启动" + roles[step],
                 "作用域：" + scope + " · " + roles[step],
-                "执行会调用模型，可能产生费用",
+                "离线模拟" if sample else "执行会调用模型，可能产生费用",
             ],
             dict(scope=scope, callsModel=True),
             op="run",

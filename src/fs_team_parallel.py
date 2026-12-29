@@ -12,7 +12,7 @@ import time
 import uuid
 
 from fs_team_scope import SENSITIVE, SKIP
-from fs_team_worker import git, head
+from fs_team_worker import git, head, MODEL_TIMEOUT, RETRY_DELAY, transient_failure
 
 TOOLS = ("claude", "codex", "agy")
 LABEL = {"claude": "Claude Code", "codex": "Codex", "agy": "Antigravity"}
@@ -138,19 +138,23 @@ def agent(tool, folder, goal, paths, stop):
         args=[binary,"exec","--ephemeral","--ignore-user-config","--sandbox","workspace-write",
               "--disable","shell_tool","--disable","unified_exec","-"]
     elif tool=="claude":
-        args=[binary,"--session-id",str(uuid.uuid4()),"--model","claude-fable-5-2","--effort","high",
+        args=[binary,"--session-id",str(uuid.uuid4()),
               "--safe-mode","--strict-mcp-config","--permission-mode","acceptEdits",
               "--tools","Read,Edit,Write,Glob,Grep","-p"]
     else:
         args=[binary,"--mode","accept-edits","--sandbox","--disable-slash-commands",
-              "--input-format","stream-json","--output-format","stream-json","--print-timeout","280s","-p",""]
+              "--input-format","stream-json","--output-format","stream-json","--print-timeout",f"{MODEL_TIMEOUT}s","-p",""]
         data=(json.dumps(dict(event="user",message=dict(role="user",content=prompt)))+"\n").encode()
-    code, text=invoke(args,folder,stop,300,env,data)
+    code, text=invoke(args,folder,stop,MODEL_TIMEOUT,env,data)
     if code or tool=="agy" and not re.search(r'"status"\s*:\s*"SUCCESS"',text):
         if re.search("401|unauthorized|not logged|sign in|login required",text,re.I):
             raise ValueError("工具未登录")
         if re.search("quota|rate limit|429",text,re.I):
             raise ValueError("服务商限流")
+        if re.search("403|permission denied|forbidden",text,re.I):
+            raise ValueError("工具权限不足")
+        if re.search("timeout|timed out|overloaded|service unavailable|bad gateway",text,re.I):
+            raise ValueError("服务暂不可用")
         if re.search("network|connection|connect to",text,re.I):
             raise ValueError("网络连接失败")
         raise ValueError("工具执行失败，请检查 CLI 版本和授权")
@@ -232,13 +236,24 @@ def develop(root, spec, stop, update):
                     return
                 if stop.is_set() or head(root)!=base:
                     raise ValueError("已停止或基线变化")
-                work=tmp/tool
-                # Detached private worktree; agents have no reference to the source repository.
-                private=tmp/(tool+"-base")
-                shutil.copytree(source,private)
-                isolated(private,"worktree","add","--detach",str(work),"HEAD")
-                record(tool,"running",started=time.time())
-                agent(tool,work,spec["goal"],assigned,stop)
+                for attempt in (1, 2):
+                    # Never reuse the failed process's partially edited tree or index.
+                    work=tmp/f"{tool}-{attempt}"
+                    private=tmp/f"{tool}-{attempt}-base"
+                    with git_lock:
+                        shutil.copytree(source,private,ignore=lambda path,names: ["worktrees"] if Path(path)==source/".git" else [])
+                    isolated(private,"worktree","add","--detach",str(work),"HEAD")
+                    record(tool,"running",started=time.time(),attempt=attempt,
+                           message="正在自动重试 · 1/1" if attempt == 2 else "")
+                    try:
+                        agent(tool,work,spec["goal"],assigned,stop)
+                        break
+                    except ValueError as error:
+                        if attempt == 2 or not transient_failure(error):
+                            raise
+                        record(tool,"running",message=f"{error}，{RETRY_DELAY} 秒后自动重试")
+                        if stop.wait(RETRY_DELAY) or head(root)!=base:
+                            raise ValueError("已停止或基线变化")
                 changed=validate(work,before,assigned)
                 # Never trust Git configuration or the index from the worker.
                 clean=tmp/(tool+"-diff")
@@ -250,7 +265,7 @@ def develop(root, spec, stop, update):
                 patch=isolated(clean,"diff","--no-ext-diff","--binary","--",*changed).decode()
                 if not patch or len(patch.encode())>300000:
                     raise ValueError("无有效差异或补丁过大")
-                record(tool,"done",patch,seconds=round(time.monotonic()-start,1),ended=time.time())
+                record(tool,"done",patch,message="",seconds=round(time.monotonic()-start,1),ended=time.time())
             except Exception as exc:
                 reason=str(exc) if type(exc) is ValueError else "工具或工作树异常"
                 record(tool,"stopped" if stop.is_set() else "failed",message=reason,
