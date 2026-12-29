@@ -1,4 +1,4 @@
-# 团队工作台 · 6.0.0 Beta 3
+# 团队工作台 · 6.0.0 Beta 4
 
 [English](#english)
 
@@ -8,7 +8,7 @@
 
 点击对话里的交付物名称可在右侧预览，版本号显示在名称旁。离线书架示例还提供需求说明、书架设计与可交互原型。方案待评审时，项目主机上的「批准」打开原确认窗口。「追问」只在空输入框中起草给产品经理和设计师的问题。「暂缓」仅在当前页面收起该需求版本的操作，可随时恢复提醒，不暂停执行。
 
-以下功能位于 Beta 3 之后的源码分支。已发布的 Beta 3 安装盘仍使用原界面。
+Beta 4 默认打开对话工作台，工具栏可切回经典布局。
 
 ### R49 本机并行开发
 
@@ -53,17 +53,17 @@
 
 ## 从 Mac 测试版开始
 
-适用于 Apple 芯片 Mac、macOS 14 及以上。需已安装 Git、Python 3（建议 3.10 及以上）。打开 [Beta 3 安装盘](https://github.com/budlion/relaycomb/releases/tag/v6.0.0-beta.3)，将 **RelayComb Team Preview** 拖入「应用程序」。可与 RelayComb 5.9.0 共存，手动更新。
+适用于 Apple 芯片 Mac、macOS 14 及以上。需已安装 Git、Python 3（建议 3.10 及以上）。打开 [Beta 4 安装盘](https://github.com/budlion/relaycomb/releases/tag/v6.0.0-beta.4)，将 **RelayComb Team Preview** 拖入「应用程序」。可与 RelayComb 5.9.0 共存，手动更新。
 
 1. 在「项目总览」选择离线示例，或用 ⌘O 打开多个可信的 Git 根目录。离线示例使用合成数据，关闭示例或退出应用后重置。
 2. 用 ⌘K 看各项目的运行、排队和待处理数量。⌘0 回到项目总览，⌘2 打开监控，⌘1 返回。每个项目独立持有本机服务、页面与调用开关。切换时工作继续。关闭项目会停止其进程并丢弃未提交的输入，退出应用会停止全部服务。
-3. 左侧列出需求、版本和当前步骤，窄窗口用标题旁菜单。切换后返回会恢复所选节点。点击节点查看成员、配置、调用和结果。点击连线或用键盘聚焦查看交接摘要，Esc 收起。记忆中可回看最近 60 条流转。
+3. 点击标题旁菜单切换需求。经典布局左侧列出需求、版本和当前步骤。切换后返回会恢复所选节点。点击节点查看成员、配置、调用和结果。点击连线或用键盘聚焦查看交接摘要，Esc 收起。记忆中可回看最近 60 条流转。
 4. 在「超级节点」选择「添加角色」。例如输入「在发布前加一位安全审查员，负责检查依赖」。可在本机提取或授权一次模型调用。核对插入点、职责和成员后保存。最多新增 8 个顾问角色，下游需等建议就绪，其他工作继续。可一并添加到手动模式下尚未启动对应步骤的需求。
 5. 节点的成员和模板均可针对单条需求或项目默认配置。已交付或运行中的节点仅可更改默认值。每位成员的英文名可改。通过成员列表查状态，在底部常驻对话框用 @名字 或 @角色 指定对象。群组按序讨论。选择两个工具时可并行征询独立意见。审批和集成决策仍由你确认。
 6. 调用默认关闭。先确认材料允许对外分享，保存输入，再点「开启调用」并确认。更改调用开关会重启这个项目。真实项目与源码模式共用本机记录。初次升级保存原数据库，旧需求沿用原工具分配。
 7. [查看本次迭代的分工和进度](https://github.com/budlion/relaycomb/issues/11)。
 
-## Beta 3 使用与恢复
+## Beta 4 使用与恢复
 
 - 协作图、记忆、编排共用底部对话框。点击节点或成员旁的对话图标可插入对象，也可以直接输入 @ 或 ＠，用上下键选择、回车补全。切换需求时草稿按项目、需求和修订版隔离，关闭项目会清空未发送的草稿。
 - 输入「@设计师 @产品经理 请列出搜索的三个空状态」，核对成员和内容后点箭头或按 ⌘ Enter 发送讨论。单人消息和讨论由超级节点转交，回复出现在输入框上方，可点进「记忆」看全文。这一步只收集答复。
@@ -134,7 +134,7 @@
 
 ## English
 
-### Source preview after Beta 3
+### Team Beta 4
 
 Open a versioned delivery from the conversation to preview it on the right. The offline bookshelf example also links to a brief, design and interactive prototype. During plan review, the host can open the existing approval dialog or draft a follow-up to product and design in an empty composer. Snoozing folds the controls for this revision until restored or reloaded. It does not pause execution.
 
@@ -146,11 +146,11 @@ Review the latest attempt in chat, stop it or download a passing patch. The proj
 
 R47 adds a bottom activity strip to the graph. Click to expand recent events. A single floating summary appears only where it clears the graph controls. Use Shift-Command-2 to open the separately installed stable monitor and device controls when available.
 
-In R46, use `@` to mention a member or `/` to select a skill in the left conversation pane. Drag the divider to resize it. The first tab on the right always returns to the graph. The gear opens project and execution settings, appearance, roles and skills, and shortcuts.
+Use `@` to mention a member or `/` to select a skill in the left conversation pane. Drag the divider to resize it. The first tab on the right always returns to the graph. The gear opens project and execution settings, appearance, roles and skills, and shortcuts.
 
 In the offline sample, open the execution overview to try five example files. The bookshelf prototype lets you toggle offline mode, resume reading and return to the shelf. The plus button opens local files up to 16 MiB each. HTML runs without scripts or network access. Quote and review actions prepare drafts. For images and PDFs they reference the filename only. Switching tasks or revisions closes file tabs.
 
-The published Beta 3 disk image uses the previous interface. In the source preview, return to an open project from the home queue or search by project name. Switching projects keeps each host and draft alive. Choose a person in the graph to inspect their status. Mentioning them highlights their contact path to the coordinator. These dashed paths leave delivery dependencies unchanged.
+In Beta 4, return to an open project from the home queue or search by project name. Switching projects keeps each host and draft alive. Choose a person in the graph to inspect their status. Mentioning them highlights their contact path to the coordinator. These dashed paths leave delivery dependencies unchanged.
 
 The Mac preview remembers open local Git projects and your last task, tab, node and member. It stores only paths, directory identities and view identifiers in `workspace-v1.json` in the app's Application Support folder. Closing a project removes it from the list. Relaunch skips moved or replaced folders. Remote sessions, hosting, unsent drafts and call permissions expire on exit. Confirm **开启调用** once per session to enable model calls without a call-count cap. Enabling calls resumes eligible automatic steps. New local requests default to automatic pickup. Explicit pauses, failures and human approvals still require intervention. Verify uncertain processes have stopped before reconciling them. Failed work requires an explicit retry.
 
@@ -170,7 +170,7 @@ The project check inspects local prerequisites first. GitHub Actions changes req
 
 To share a project, enable calls first if needed, then use the Mac hosting menu. On a second Mac, connect from project home. Both ends need the same free local port and a trusted SSH jump host with loopback-only forwarding or the standalone TLS service described above. The relay terminates connections and may read project data and authorization headers. Share invitations privately. Invitations allow viewing and registration by default and expire after eight hours. Enabling remote execution also allows changes to current task assignments and permits unlimited model calls through the host, which may incur charges. Stop hosting to revoke access. The regular viewer and reporting service remain separate.
 
-The [standalone Mac beta](https://github.com/budlion/relaycomb/releases/tag/v6.0.0-beta.3) runs on Apple silicon with macOS 14+, Git and Python 3 (3.10+ recommended). Drag **RelayComb Team Preview** to Applications alongside RelayComb 5.9.0. It has no automatic update feed. Choose the offline sample for two simulated requests. It resets on close or exit. Use ⌘O for trusted Git roots, ⌘K for the queue, ⌘0 for Home and ⌘2 / ⌘1 for monitoring and returning. Each project has an independent host, execution switch and document. Navigation preserves work and drafts. Closing a project stops its host. Calls are off until you explicitly opt in with **开启调用**. This restarts the session. The app shares local project records with the source workbench. Quit to stop the host. Removing the app leaves those records intact.
+The [standalone Mac beta](https://github.com/budlion/relaycomb/releases/tag/v6.0.0-beta.4) runs on Apple silicon with macOS 14+, Git and Python 3 (3.10+ recommended). Drag **RelayComb Team Preview** to Applications alongside RelayComb 5.9.0. It has no automatic update feed. Choose the offline sample for two simulated requests. It resets on close or exit. Use ⌘O for trusted Git roots, ⌘K for the queue, ⌘0 for Home and ⌘2 / ⌘1 for monitoring and returning. Each project has an independent host, execution switch and document. Navigation preserves work and drafts. Closing a project stops its host. Calls are off until you explicitly opt in with **开启调用**. This restarts the session. The app shares local project records with the source workbench. Quit to stop the host. Removing the app leaves those records intact.
 
 To run from source, use macOS or Linux, Python 3.10+, Git and a modern browser. From a checkout run `./relaycomb team --project .` or pass another trusted Git root with an initial commit. On macOS, open [Team.command](../Team.command) and press Return to keep calls disabled, or type y to enable them. The interface is in Chinese. Use **编排** to try “design and QA review in parallel” or “QA then design review”. Confirming a policy affects new requests only. **新建需求** takes one goal and optional acceptance items. The default allocates new files from tree metadata. Use the picker to opt in to existing files. Untracked files cannot be overwritten. The selected committed UTF-8 files must fit within 48,000 bytes in total, with 1–10 files per lane. New paths are supported.
 
