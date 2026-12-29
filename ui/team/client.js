@@ -2252,7 +2252,7 @@ document.addEventListener('click', async (e) => {
   }
 });
 const desk = createWorkspace({ic,svg,esc,btn,tiny,titles,statuses,task,active,who,focus,flash,explain,stepNow,taskProgress,peopleFor,memberStatus,openSetup,openLibrary,localOwner,
- getData:()=>data, getTab:()=>tab, navigate: (where)=>{tab=where;render()}, quickAsk});
+ importSuggestion, getData:()=>data, getTab:()=>tab, navigate: (where)=>{tab=where;render()}, quickAsk});
 let timerForPoll,
   polling = false;
 document.addEventListener('visibilitychange', () => {

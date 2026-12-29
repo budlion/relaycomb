@@ -6,6 +6,8 @@
 
 ## 预览分支的新交互
 
+点击对话里的交付物名称可在右侧预览，版本号显示在名称旁。离线书架示例还提供需求说明、书架设计与可交互原型。方案待评审时，项目主机上的「批准」打开原确认窗口。「追问」只在空输入框中起草给产品经理和设计师的问题。「暂缓」仅在当前页面收起该需求版本的操作，可随时恢复提醒，不暂停执行。
+
 以下功能位于 Beta 3 之后的源码分支。已发布的 Beta 3 安装盘仍使用原界面。
 
 ### R49 本机并行开发
@@ -133,6 +135,8 @@
 ## English
 
 ### Source preview after Beta 3
+
+Open a versioned delivery from the conversation to preview it on the right. The offline bookshelf example also links to a brief, design and interactive prototype. During plan review, the host can open the existing approval dialog or draft a follow-up to product and design in an empty composer. Snoozing folds the controls for this revision until restored or reloaded. It does not pause execution.
 
 R49 adds local `/并行` for trusted Git projects on macOS. Confirm the commit, file list, test command and one distinct existing source per worker. All three signed-in CLIs (Claude Code, Codex and Antigravity) can read the entire filtered snapshot and share it with providers. Charges may apply. No filename filter can identify every secret. Only committed files are used (4000 files, 64 MiB). Each worker edits a private worktree. Changes are checked and applied to a separate test checkout. Only one verification runs per project. Reconfirm to reuse successful work on the same revision and commit, or issue a new request to regenerate edits. Download a patch or source ZIP and rerun the commands in verification.json from project/. No automatic merge or release. Node built-in tests require Node 26+. Go, unittest, Swift Package, Cargo and npm discovery require offline toolchains and dependencies. The ZIP is a filtered snapshot without installed dependencies.
 

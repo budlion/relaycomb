@@ -48,6 +48,7 @@ export function createWorkspace({
   openLibrary,
   localOwner,
   quickAsk,
+  importSuggestion,
 }) {
   const shell = $('.shell'),
     log = $('#conversation'),
@@ -207,12 +208,26 @@ export function createWorkspace({
     if (!legacy) overview(prefs.overview && innerWidth >= 1100);
   }
   layout();
+  // Snoozing only folds the local prompt. Never mutate the task or its scheduler.
+  const snoozed = new Set();
+  function reviewActions(t) {
+    const toggle = (label) => action('snooze', ic('clock', 14) + '<span>' + label + '</span>', label);
+    const controls = snoozed.has(scope)
+      ? toggle('恢复提醒') + '<small>方案仍待批准</small>'
+      : btn('approve', ic('check', 14) + '批准', 'desk-approve', '批准 r' + t.rev) +
+        action('followup', ic('chat', 14) + '<span>追问</span>', '追问') +
+        toggle('暂缓') +
+        '<small>' + (t.auto ? '批准后自动推进' : '批准后手动领取') + '</small>';
+    return '<div class="desk-review">' + controls + '</div>';
+  }
   function readTask(t, d) {
     const current = t || d.discussion;
     const docs = Object.entries(t?.done || {})
       .filter(([, v]) => v.text)
       .map(([k, v]) => ({
         id: JSON.stringify([scope, k, v.rev, v.run]),
+        label: titles[k] || k,
+        revision: v.rev || t.rev,
         title: (titles[k] || k) + ' · r' + (v.rev || t.rev) + '.md',
         text: v.text,
         kind: 'markdown',
@@ -223,6 +238,8 @@ export function createWorkspace({
         if (c.text)
           docs.push({
             id: JSON.stringify([scope, k, c.id]),
+            label: titles[k] + ' · ' + c.tool,
+            revision: t.rev,
             title: titles[k] + ' · ' + c.tool + ' · r' + t.rev + '.md',
             text: c.text,
             kind: 'markdown',
@@ -234,6 +251,7 @@ export function createWorkspace({
     const files = docs
       .map((v, i) => action('doc:' + i, ic('page', 15) + '<span>' + esc(v.title) + '</span>' + ic('next', 13)))
       .join('');
+    const reviewing = t && localOwner() && stepNow(t) === 'approve';
     const stage = t ? explain(t) : '团队待命';
     let html =
       '<div class="deskrow"><b>执行概览</b><small>' +
@@ -324,7 +342,7 @@ export function createWorkspace({
       runs.map((r) => [r.id, r.status]),
       d.discussion.seq,
       d.localCheck?.updated, d.localCheck?.token,
-      d.writable,
+      d.writable, reviewing, t?.auto, d.preview,
     ]);
     if (lastLog === key) return;
     const changed = log.dataset.scope !== scope;
@@ -362,7 +380,18 @@ export function createWorkspace({
           )
           .join('') +
         '</details>';
-    if (files) body += '<div class="deskfiles">' + files + '</div>';
+    if (files) {
+      body += '<div class="deskfiles">' + docs.map((doc, i) =>
+        action('doc:' + i, ic('page', 15) + '<span>' + esc(doc.label) +
+          '</span><small>r' + esc(doc.revision) + '</small>', doc.title),
+      ).join('') + '</div>';
+    }
+    if (d.preview === 'sample' && t?.id === 'T-1') {
+      body += '<div class="deskfiles" role="group" aria-label="示例文件">' +
+        action('sample:0', ic('page', 15) + '需求说明') +
+        action('sample:2', '<img alt="" src="/examples/shelf.png">书架设计') +
+        action('sample:3', ic('side', 15) + '试用原型') + '</div>';
+    }
     const answers = [];
     let prior;
     for (const m of current.messages) {
@@ -379,8 +408,11 @@ export function createWorkspace({
     }
     if (t?.done.tech && !t.candidate && localOwner() && !t.draft)
       body += btn('proposal', ic('fork') + '提出变更', 'desk-change');
-    if (t) body += action('current', ic('flow') + '<b>' + esc(stage) + '</b>' + ic('next', 15));
-    else if (d.writable) body += btn('new', ic('plus') + '新建需求');
+    if (t) {
+      const label = stage + (reviewing ? ' · r' + t.rev : '');
+      body += action('current', ic('flow') + '<b>' + esc(label) + '</b>' + ic('next', 15));
+      if (reviewing) body += reviewActions(t);
+    } else if (d.writable) body += btn('new', ic('plus') + '新建需求');
     const run = d.localCheck;
     if (run && run.task === (t?.id ?? null) && run.rev === (t?.rev ?? null)) {
       body += '<div class="mine">' + esc(run.goal) + '</div>' + evidence(run, esc);
@@ -470,7 +502,24 @@ export function createWorkspace({
     if (!button) return;
     const [op, key] = button.dataset.desk.split(':');
     pendingExample?.abort();
-    if (op === 'example') return openExample(Number(key));
+    if (op === 'example' || op === 'sample') return openExample(Number(key));
+    if (op === 'snooze' || op === 'followup') {
+      const t = task();
+      if (!t || !localOwner() || stepNow(t) !== 'approve') return;
+      if (op === 'snooze') {
+        if (!snoozed.delete(scope)) snoozed.add(scope);
+        const row = button.closest('.desk-review');
+        row.outerHTML = reviewActions(t);
+        log.querySelector('[data-desk=snooze]').focus({ preventScroll: true });
+        return;
+      }
+      if (!importSuggestion('@产品经理 @设计师 关于 r' + t.rev + '，')) {
+        return flash('请先处理当前草稿或待确认的消息。');
+      }
+      chat();
+      $('#dock textarea').focus();
+      return;
+    }
     if (op === 'local') {
       dismiss();
       shell.classList.add('show-work');

@@ -34,6 +34,44 @@ async function main() {
     await page.waitForSelector('#canvas .rc6g-port');
     await page.waitForSelector('#overview .deskrow');
     await shot('workbench');
+    const review = page.locator('.desk-review');
+    await review.waitFor({ timeout: 12000 });
+    await shot('inline-review');
+    const delivery = page.locator('.deskfiles [data-desk^="doc:"]').first();
+    assert.match(await delivery.innerText(), /r[0-9]+/);
+    await delivery.click();
+    await page.waitForSelector('.viewer-is-md');
+    await page.locator('.viewer-tab [aria-label^="关闭"]').first().click();
+    await page.click('.viewer-graph');
+    const links = page.locator('.deskfiles [data-desk^="sample:"]');
+    assert.equal(await links.count(), 3);
+    for (const width of [1440, 390, 320]) {
+      await page.setViewportSize({ width, height: 860 });
+      for (const row of [review, links.first().locator('..')]) {
+        assert.equal(await row.evaluate(el => el.scrollWidth <= el.clientWidth), true);
+        assert.equal((await row.boundingBox()).height, 28);
+      }
+    }
+    await page.setViewportSize({ width: 1440, height: 860 });
+    for (const [i, kind] of ['md', 'image', 'page'].entries()) {
+      await links.nth(i).click();
+      await page.waitForSelector('.viewer-is-' + kind);
+      await page.click('.viewer-graph');
+    }
+    await review.getByText('暂缓').click();
+    await review.getByText('恢复提醒').click();
+    await review.locator('[data-act=approve]').click();
+    assert.equal(await page.locator('dialog[open] .review-document').count(), 2);
+    await page.keyboard.press('Escape');
+    const input = page.locator('#dock textarea');
+    await input.fill('保留草稿');
+    await review.getByText('追问').click();
+    assert.equal(await input.inputValue(), '保留草稿');
+    await input.fill('');
+    await review.getByText('追问').click();
+    assert.match(await input.inputValue(), /^@产品经理 @设计师 关于 r\d+/);
+    await input.fill('');
+    await page.click('#top [data-desk=overview]');
     for (const [index, kind] of ['md', 'pdf', 'image', 'page', 'html'].entries()) {
       await page.click('[data-desk="example:' + index + '"]');
       await page.waitForSelector('.viewer-is-' + kind);
