@@ -97,6 +97,9 @@ async def mobile(folder, server):
                                 store.accept(item, "pm", 1, dict(text="## Specification" + "\n\nRead this paragraph." * 100))
                                 store.accept(item, "design", 1, dict(text="# Design"))
                                 store.log(item, "Synthetic mobile review")
+                            # Make the requirement under review distinct from the default newest one.
+                            await request(project,server.owner,body=dict(op="create",goal="另一条需求",
+                                          flow=1,request=secrets.token_hex(16)))
                             # A single machine simulates two devices. Match the synthetic
                             # HTTP origin to the guest port for the duration of the UI pass.
                             original=server.authority

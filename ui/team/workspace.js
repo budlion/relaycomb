@@ -1033,7 +1033,7 @@ export function createWorkspace({
     dismiss();
     shell.classList.add('show-work');
     if (doc.sample != null) return openExample(doc.sample);
-    viewer.open(doc);
+    return viewer.open(doc);
   }
   const documents = stage => artifacts.filter(doc => doc.stage === stage);
   return { sync, tick, documents, archived, openDocument, inspect, chat, dismiss, closeOverview: () => overview(false), preferences, theme };

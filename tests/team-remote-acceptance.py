@@ -204,6 +204,28 @@ async def verify(folder, server, transport):
         result = await request(local, token, op="delegateStatus", **receipt)
         assert result["id"] == delegated["id"] and result["state"] == "running"
         assert await request(local, token, **send) == delegated
+        await request(local, token, op="coreStart", **receipt, status=400)
+        # Exercise the actual tunnel with synthetic outputs, never a model.
+        from test_team import demo_transport
+        store = server.host.store
+        def drain():
+            while run := store.reserve():
+                store.started(run["id"], 1234)
+                text = demo_transport(run["stage"], json.loads(run["input"]))
+                assert store.finish(run["id"], text) == "returned"
+        drain()
+        t = store.get(delegated["id"])
+        await request(project, server.owner, op="approve", id=t["id"], rev=t["rev"], seq=t["seq"])
+        drain()
+        t = store.get(t["id"])
+        await request(project, server.owner, op="integrate", id=t["id"], rev=t["rev"], seq=t["seq"])
+        report = await request(local, token, op="delegateDelivery", **receipt)
+        assert report["id"] == t["id"] and report["patch"] and report["docs"]["design"]
+        assert report["check"] is None and report["stamp"]
+        subprocess.run(["git", "apply", "--check", "-"], input=report["patch"].encode(),
+                       cwd=store.root, check=True)
+        assert not subprocess.check_output(["git","status","--porcelain"], cwd=store.root)
+        print("PASS", transport.__name__, "returned design, applicable diff, no fabricated check")
         await request(project, server.owner, op="shareStop")
         await request(local, token, **send, status=403)
     print(f"PASS {transport.__name__}: delegation, reconnect, replay, revoke")

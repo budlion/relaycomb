@@ -19,7 +19,7 @@ from fs_team_control import Control, SPECIAL, remote_allowed
 
 from fs_sync import config_dir
 from fs_team_resources import snapshot, register_project, portfolio, price, set_priority, control as resource_control
-from fs_team_store import Store, clean, encode, require
+from fs_team_store import Store, clean, encode, require, report_stamp
 from fs_team_worker import Transport, ToolFailure, TOOLS, git, head, tool_message
 from fs_team_scope import catalog
 from fs_team_worker import MODEL_TIMEOUT, RETRY_DELAY, transient_failure
@@ -278,10 +278,23 @@ class Host:
         except (ValueError, OSError):
             base = ""
         with self.store.lock:
-            tools = self.store.defaults().get("pm", [])
+            defaults = self.store.defaults()
+            tools = defaults.get("pm", [])
             ready = bool(base and self.transport and tools and set(tools) <= self.store.available
                          and not self.closed.is_set())
-            return dict(dispatchBase=base, dispatchProject=self.store.dispatch_project(), dispatchReady=ready)
+            return dict(dispatchBase=base, dispatchProject=self.store.dispatch_project(), dispatchReady=ready,
+                        dispatchSplit=ready and set(defaults["ui"]) <= self.store.available,
+                        dispatchUI=", ".join(defaults["ui"]), dispatchCore=", ".join(defaults["core"]))
+
+    def dispatch_progress(self, request):
+        with self.store.lock:
+            status = self.store.dispatch_status(request)
+            if status["state"] == "running":
+                for run in self.store.live(status["id"]):
+                    if run["id"] in self.waiting:
+                        status["reason"] = self.waiting[run["id"]]
+                        break
+            return status
 
     def delegate(self, p):
         # HTTP handler holds the invitation guard through the receipt transaction.
@@ -291,18 +304,59 @@ class Host:
         require(isinstance(key, str) and len(key) == 36 and str(uuid.UUID(key)) == key,
                 "无效的委派标识")
         request = "delegate:" + key
+        if p["op"] == "delegateDelivery":
+            report = self.store.dispatch_delivery(request)
+            return dict(report, stamp=report_stamp(report))
         if p["op"] == "delegateStatus":
-            return self.store.dispatch_status(request)
+            return self.dispatch_progress(request)
         require(info["dispatchReady"], "请先在目标主机开启调用")
         command = dict(op="create", goal=clean(p.get("goal")), base=p.get("base"),
                        request=request, auto=True)
+        if p.get("split") == "ui":
+            require(info["dispatchSplit"], "目标界面开发工具不可用")
+            command.update(ownedLane="ui", partner=info["dispatchProject"])
         task = self.store.change(command, True, delegated=True)
         self.wake.set()
         return dict(id=task)
 
+    def local_lane(self, p):
+        info = self.dispatch_info(False)
+        key, project = p.get("key"), p.get("project")
+        require(info and isinstance(key, str) and str(uuid.UUID(key)) == key and
+                isinstance(project, str) and len(project) == 32 and project != info["dispatchProject"],
+                "请核对分工与目标项目")
+        request = "delegate:" + key
+        if p["op"] == "coreStatus":
+            return self.dispatch_progress(request)
+        require(info["dispatchReady"], "请在本机开启调用")
+        if p["op"] == "coreStart":
+            with self.store.lock:
+                require(set(self.store.defaults()["core"]) <= self.store.available, "本机核心工具不可用")
+            command = dict(op="create", goal=clean(p.get("goal")), base=p.get("base"),
+                           auto=True, request=request, partner=project, ownedLane="core")
+            result = dict(id=self.store.change(command, True, delegated=True))
+        else:
+            report = p.get("report")
+            require(isinstance(report, dict) and report.get("stamp") == report_stamp(
+                {k:v for k,v in report.items() if k != "stamp"}), "请重新查看交付物")
+            with self.store.tx():
+                t = self.store.combine(dict(request=request, partner=project, report=report))
+                result = dict(id=t["id"], candidate=t["candidate"])
+        self.wake.set()
+        return result
+
     def command(self, p, remote=False):
         require(isinstance(p,dict) and isinstance(p.get("op"),str))
-        if p["op"] in ("delegate", "delegateStatus"):
+        if p["op"] == "splitScope":
+            require(not remote and getattr(self, "preview", "") == "project" and self.transport,
+                    "请在本机项目开启调用")
+            request = "delegate:" + str(uuid.UUID(p["key"]))
+            base = head(self.store.root)
+            return dict(base=base, paths=self.store.split_scope(base, request, clean(p.get("goal"))))
+        if p["op"] in ("coreStart", "coreStatus", "coreCombine"):
+            require(not remote, "仅限本机确认分工")
+            return self.local_lane(p)
+        if p["op"] in ("delegate", "delegateStatus", "delegateDelivery"):
             require(remote, "委派仅适用于已授权的远程连接")
             return self.delegate(p)
         if remote:
@@ -419,11 +473,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 ):
                     return self.answer(415, {})
                 size = int(self.headers.get("Content-Length", "0"))
-                if not 0 < size <= (2 * 1024 * 1024 if draft_route else 65536):
+                if not 0 < size <= (2 * 1024 * 1024 if private_drafts else 65536):
                     return self.answer(413, {})
                 payload = json.loads(self.rfile.read(size))
                 if draft_route:
                     return self.answer(200, host.store.private_drafts(payload, write=True))
+                if size > 65536 and (not isinstance(payload, dict) or payload.get("op") != "coreCombine"):
+                    return self.answer(413, {})
                 if isinstance(payload, dict) and payload.get("op") in ("dispatchGate", "dispatchPriority", "setRate"):
                     if remote or not isinstance(host.transport, Transport):
                         return self.answer(403, {})

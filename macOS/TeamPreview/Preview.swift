@@ -159,8 +159,8 @@ private struct PortfolioTotals {
 
 private struct ProjectSummary: Decodable, Equatable {
     var portfolio: PortfolioMetrics? = nil
-    var dispatchBase, dispatchProject: String?
-    var dispatchReady: Bool?
+    var dispatchBase, dispatchProject, dispatchCore, dispatchUI: String?
+    var dispatchReady, dispatchSplit: Bool?
 
     func supportsDispatch(base: String) -> Bool {
         !base.isEmpty && dispatchBase == base && dispatchProject?.isEmpty == false && dispatchReady != nil
@@ -199,6 +199,7 @@ private struct HostedGrant: Identifiable {
 private final class SummaryReader: NSObject, URLSessionTaskDelegate {
     private let request: URLRequest
     private let client: URLSession
+    private let transfers: URLSession
     private let port: Int
 
     init(port: Int, bearer: String) {
@@ -210,6 +211,8 @@ private final class SummaryReader: NSObject, URLSessionTaskDelegate {
         config.connectionProxyDictionary = [:]
         config.timeoutIntervalForResource = 4
         client = URLSession(configuration: config)
+        config.timeoutIntervalForResource = 15
+        transfers = URLSession(configuration: config)
         var read = URLRequest(url: URL(string: "http://127.0.0.1:\(port)/summary")!)
         read.setValue("Bearer " + bearer, forHTTPHeaderField: "Authorization")
         read.setValue("no-store", forHTTPHeaderField: "Cache-Control")
@@ -238,18 +241,63 @@ private final class SummaryReader: NSObject, URLSessionTaskDelegate {
     }
 
     // POST only to this session's existing loopback tunnel. Never copy auth to the page.
-    func dispatch(_ payload: [String: String]) async -> [String: String]? {
+    private func post(_ data: Data, limit: Int = 4096, combine: Bool = false) async -> Data? {
+        guard data.count <= (combine ? 2 * 1024 * 1024 : 65536) else { return nil }
         var command = request
         let origin = "http://127.0.0.1:\(port)"
         command.url = URL(string: origin + "/command")
         command.httpMethod = "POST"
         command.setValue(origin, forHTTPHeaderField: "Origin")
         command.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        guard let encoded = try? JSONEncoder().encode(payload), encoded.count <= 65536 else { return nil }
-        command.httpBody = encoded
-        guard let (body, response) = try? await client.data(for: command, delegate: self),
-              (response as? HTTPURLResponse)?.statusCode == 200, body.count < 4096 else { return nil }
-        return Self.receipt(body, status: payload["op"] == "delegateStatus")
+        command.httpBody = data
+        guard let (body, response) = try? await transfers.data(for: command, delegate: self),
+              (response as? HTTPURLResponse)?.statusCode == 200, body.count <= limit else { return nil }
+        return body
+    }
+
+    func dispatch(_ payload: [String: String]) async -> [String: String]? {
+        guard let data = try? JSONEncoder().encode(payload), let body = await post(data) else { return nil }
+        return Self.receipt(body, status: payload["op"] == "delegateStatus" || payload["op"] == "coreStatus")
+    }
+
+    func delivery(key: String, project: String) async -> Data? {
+        guard let data = try? JSONEncoder().encode(["op": "delegateDelivery", "key": key, "project": project]) else {
+            return nil
+        }
+        return await post(data, limit: 1_500_000)
+    }
+
+    static func report(_ body: Data) -> [String: Any]? {
+        let fields: Set<String> = ["id", "base", "rev", "seq", "docs", "patch", "files", "candidate", "check",
+                                   "goalDigest", "requestDigest", "stamp"]
+        guard body.count <= 1_500_000,
+              let object = try? JSONSerialization.jsonObject(with: body) as? [String: Any],
+              Set(object.keys).isSubset(of: fields),
+              let id = object["id"] as? String, id.wholeMatch(of: #/T-[1-9][0-9]{0,15}/#) != nil,
+              let stamp = object["stamp"] as? String, !stamp.isEmpty,
+              let base = object["base"] as? String, !base.isEmpty,
+              object["rev"] is Int, object["seq"] is Int, object["docs"] is [String: String],
+              object["files"] is [String: String], object["patch"] is String else { return nil }
+        if let check = object["check"], !(check is NSNull) {
+            guard let values = check as? [String: Any],
+                  Set(values.keys).isSubset(of: ["status", "exitCode", "sourceSha256", "updated"]) else { return nil }
+        }
+        return object
+    }
+
+    func combine(key: String, project: String, report: Data) async -> [String: String]? {
+        // Preserve the host's exact JSON key ordering for the stamped, freshly fetched report.
+        guard var command = try? JSONEncoder().encode(["op": "coreCombine", "key": key, "project": project]),
+              command.popLast() == 125 else { return nil }
+        command.append(contentsOf: ",\"report\":".utf8)
+        command.append(report)
+        command.append(125)
+        struct Receipt: Decodable { let id, candidate: String }
+        guard let body = await post(command, combine: true),
+              let result = try? JSONDecoder().decode(Receipt.self, from: body),
+              result.id.wholeMatch(of: #/T-[1-9][0-9]{0,15}/#) != nil,
+              result.candidate.wholeMatch(of: #/[a-f0-9]{64}/#) != nil else { return nil }
+        return ["id": result.id, "candidate": result.candidate]
     }
 
     static func receipt(_ body: Data, status: Bool) -> [String: String]? {
@@ -281,7 +329,10 @@ private final class SummaryReader: NSObject, URLSessionTaskDelegate {
         return invite
     }
 
-    func stop() { client.invalidateAndCancel() }
+    func stop() {
+        client.invalidateAndCancel()
+        transfers.invalidateAndCancel()
+    }
 }
 
 // One opt-in LAN listener for one device. Its SSH credentials and the project's
@@ -1409,12 +1460,14 @@ final class TeamWebView: WKWebView {
                       let summary = target.summary, summary.supportsDispatch(base: base),
                       let project = summary.dispatchProject else { return nil }
                 return ["id": target.id.uuidString, "name": target.name, "base": base,
-                        "project": project, "ready": summary.dispatchReady == true]
+                        "project": project, "ready": summary.dispatchReady == true,
+                        "ui": summary.dispatchUI ?? "", "core": session.summary?.dispatchCore ?? "",
+                        "split": summary.dispatchSplit == true && session.summary?.dispatchReady == true]
             }
             return replyHandler(["hosts": hosts], nil)
         }
         guard let project = values["project"] as? String, !project.isEmpty,
-              let host = values["host"] as? String, ["open", "status", "send"].contains(op) else {
+              let host = values["host"] as? String, ["open", "status", "send", "delivery", "combine"].contains(op) else {
             return refuse("请重新选择主机")
         }
         let matches = connected.filter { $0.summary?.dispatchProject == project }
@@ -1432,29 +1485,74 @@ final class TeamWebView: WKWebView {
         guard let key = values["key"] as? String, !key.isEmpty, key.utf8.count <= 128 else {
             return refuse("缺少委派标识")
         }
+        let split = values["split"] as? Bool == true
         Task { @MainActor in
+            guard let source = session.reader else { return refuse("请先恢复本机项目") }
+            @MainActor func live() -> Bool {
+                session.reader === source && session.browser?.view === web && target.reader === endpoint &&
+                target.relay?.isConnected == true && target.summary?.dispatchProject == project
+            }
+            @MainActor func active() -> Bool {
+                live() && workspace.current === session && web.window?.isKeyWindow == true &&
+                web.window?.attachedSheet == nil
+            }
+            if op == "delivery" || op == "combine" {
+                guard let bytes = await endpoint.delivery(key: key, project: project), live(),
+                      let report = SummaryReader.report(bytes) else {
+                    return replyHandler(nil, "交付已变化或不可用，请在远程项目核对")
+                }
+                if op == "delivery" { return replyHandler(report, nil) }
+                guard let stamp = values["stamp"] as? String, stamp == report["stamp"] as? String,
+                      case .available(let remote) = await endpoint.read(),
+                      remote.dispatchProject == project, remote.dispatchSplit == true,
+                      remote.dispatchBase == report["base"] as? String, active() else {
+                    return replyHandler(nil, "交付或授权已变化，请重新查看")
+                }
+                guard let result = await source.combine(key: key, project: project, report: bytes), live() else {
+                    return replyHandler(nil, "未确认集成结果，请核对本机候选")
+                }
+                return replyHandler(result, nil)
+            }
             var payload = ["op": "delegateStatus", "key": key, "project": project]
+            var local: [String: String] = [:]
             if op == "send" {
                 guard let base = values["base"] as? String, let goal = values["goal"] as? String,
                       !goal.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-                      let source = session.reader, case .available(let fresh) = await source.read(),
-                      fresh.dispatchBase == base, session.reader === source,
-                      workspace.current === session, session.browser?.view === web,
-                      web.window?.isKeyWindow == true, web.window?.attachedSheet == nil,
-                      target.reader === endpoint, target.relay?.isConnected == true,
-                      target.summary?.supportsDispatch(base: base) == true,
-                      target.summary?.dispatchProject == project, target.summary?.dispatchReady == true else {
+                      case .available(let fresh) = await source.read(), fresh.dispatchBase == base,
+                      case .available(let remote) = await endpoint.read(), remote.dispatchProject == project,
+                      remote.supportsDispatch(base: base), remote.dispatchReady == true, active(),
+                      !split || (fresh.dispatchReady == true && remote.dispatchSplit == true) else {
                     return refuse("请核对项目版本和远程执行权限")
                 }
-                payload["op"] = "delegate"
                 payload["base"] = base
                 payload["goal"] = goal
+                if split {
+                    // After this POST no failure can be reported as notSent.
+                    payload["op"] = "coreStart"
+                    guard let id = await source.dispatch(payload)?["id"] else {
+                        return replyHandler(nil, "请先核对本机分工回执")
+                    }
+                    local["localId"] = id
+                    guard active() else {
+                        return replyHandler(["id": "", "state": "unknown", "localId": id], nil)
+                    }
+                    payload["split"] = "ui"
+                }
+                payload["op"] = "delegate"
+            } else if split {
+                let core = await source.dispatch(["op": "coreStatus", "key": key, "project": project])
+                local = ["localId": core?["id"] ?? "", "localState": core?["state"] ?? "unknown",
+                         "localReason": core?["reason"] ?? "请核对本机分工"]
             }
-            guard let result = await endpoint.dispatch(payload), target.reader === endpoint,
-                  session.browser?.view === web else {
+            guard live(), let result = await endpoint.dispatch(payload), live() else {
+                if !local.isEmpty && session.browser?.view === web {
+                    local["id"] = ""
+                    local["state"] = "unknown"
+                    return replyHandler(local, nil)
+                }
                 return replyHandler(nil, "未取得回执，请恢复连接后核对")
             }
-            replyHandler(result, nil)
+            replyHandler(result.merging(local) { _, value in value }, nil)
         }
     }
 }
@@ -3134,6 +3232,14 @@ private struct TeamWindow: View {
                 SummaryReader.receipt(Data(#"{"id":"T-1","extra":"ignore"}"#.utf8), status: false) == ["id": "T-1"] &&
                 SummaryReader.receipt(Data(#"{"id":"","state":"unknown"}"#.utf8), status: true)?["state"] == "unknown" &&
                 SummaryReader.receipt(Data(#"{"id":"","state":"done"}"#.utf8), status: true) == nil
+        }
+        await verify("split delivery schema and bounded receipt", attempts: 1) {
+            let valid = Data(#"{"id":"T-4","rev":1,"seq":3,"stamp":"s","base":"b","docs":{"pm":"plan"},"files":{"a":"test"},"patch":"change","check":null}"#.utf8)
+            guard var report = SummaryReader.report(valid), report["stamp"] as? String == "s" else { return false }
+            report["token"] = "unexpected"
+            guard let invalid = try? JSONSerialization.data(withJSONObject: report) else { return false }
+            return SummaryReader.report(invalid) == nil &&
+                SummaryReader.report(valid + Data(repeating: 32, count: 1_500_000)) == nil
         }
         await verify("offline invitation validation, loopback SSH and TLS launch options") { ProjectRelay.checkOffline() }
         await verify("offline mobile QR, approval, reconnect and session teardown", attempts: 1) {

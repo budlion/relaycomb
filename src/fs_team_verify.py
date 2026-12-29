@@ -282,11 +282,23 @@ class Checks:
                 parallel = p.get("parallel") is True
                 tree = engineering.tree(self.store.root, head(self.store.root))
                 native = parallel or any(file in tree for file in ("package.json", "go.mod", "Package.swift", "Cargo.toml")) or not any(file.endswith(".py") for file in tree)
+                additions = []
+                if p.get("candidate") and p.get("id"):
+                    task = self.store.get(p["id"])
+                    if task.get("ownedLane") and task["candidate"] == p["candidate"]:
+                        native = True
+                        additions = [name for name, old in task["before"].items() if old is None]
+                        if not all(engineering.writable(name) and engineering.NAME.fullmatch(name)
+                                   and name not in tree for name in additions):
+                            raise ValueError("候选新增文件超出可验证范围")
                 if native:
                     spec = engineering.plan(self.store.root, goal, parallel, bool(p.get("candidate")))
                 else:
                     base, files, tests = snapshot(self.store.root)
                     spec = dict(base=base, paths=list(files), tests=tests, owners={}, commands=[])
+                if additions:
+                    spec["additions"] = additions
+                    spec["paths"] += additions
                 token = secrets.token_hex(16)
                 run = dict(token=token, goal=goal, task=p.get("id"), rev=p.get("rev"),
                            candidate=p.get("candidate"), status="running", stage="准备工作树",

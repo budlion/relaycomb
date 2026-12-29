@@ -52,6 +52,11 @@ def encode(data):
     return json.dumps(data, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
 
 
+def report_stamp(value):
+    canonical = json.dumps(value, sort_keys=True, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
+    return hashlib.sha256(canonical.encode()).hexdigest()
+
+
 def fingerprint(value):
     return hashlib.sha256(encode(value).encode()).hexdigest()
 
@@ -181,7 +186,8 @@ def allowed(t):
     for x in t.get("extra", []):
         if x["id"] not in t["done"]:
             pending.setdefault(x["before"], []).append(x["id"])
-    return [node for step in steps for node in pending.get(step, [step])]
+    foreign = {"core": "ui", "ui": "core"}.get(t.get("ownedLane"))
+    return [node for step in steps for node in pending.get(step, [step]) if node != foreign]
 
 
 class Store:
@@ -635,6 +641,10 @@ class Store:
                 else:
                     t["problems"][step] = "未找到所选工具，请调整节点成员。"
 
+    def split_scope(self, base, request, goal):
+        key = "T-" + str(int(fingerprint(request)[:12], 16))
+        return plan(self.root, base, key, goal)
+
     def create(self, p):
         preset = p.get("developmentTemplate", "default")
         plugin = None if preset == "default" else plugins.resolve(self.db, preset, p.get("templateDigest"))
@@ -652,7 +662,14 @@ class Store:
             require(isinstance(p.get("picks", {}), dict))
             if p.get("picks") and any(p["picks"].values()):
                 require(p.get("base") == base, "项目提交已变化，请重新选择文件")
-            paths = plan(self.root, base, "T-" + str(n), goal, p.get("picks"), godot=godot)
+            # Both hosts derive the same file scope without accepting remote paths.
+            lane = p.get("ownedLane")
+            key = "T-" + str(n)
+            if lane:
+                require(lane in DEVELOPMENT and p["request"].startswith("delegate:"))
+                paths = self.split_scope(base, p["request"], goal)
+            else:
+                paths = plan(self.root, base, key, goal, p.get("picks"), godot=godot)
             p = dict(p, title=goal.splitlines()[0][:60], items=p.get("items") or [goal[:300]])
         require(
             all(
@@ -691,6 +708,9 @@ class Store:
             batch={},
             choices={},
         )
+        if p.get("ownedLane"):
+            require("goal" in p and p["request"].startswith("delegate:"))
+            t.update(ownedLane=p["ownedLane"], delegation=p["request"], partner=p["partner"])
         if p.get("autoOnEnable") is True:
             t["resumeAuto"] = True
         platform = None if godot else skills.infer_platform(t["goal"])
@@ -735,6 +755,8 @@ class Store:
                 state, reason = "running", "正在等待发布回执"
             elif "release" in t["done"]:
                 state, reason = "done", "已记录交付决定"
+            elif t.get("ownedLane") == "ui" and "ui" in t["done"]:
+                state, reason = "review", "界面已交付，回到本机核对合并"
             elif t.get("choices") or set(allowed(t)) & {"approve", "release", "integrate", "qa", "review"}:
                 state, reason = "review", "打开需求查看交付物"
             elif active or t["auto"]:
@@ -742,6 +764,64 @@ class Store:
             else:
                 state, reason = "blocked", "请在主机查看当前进度"
             return dict(id=t["id"], state=state, reason=reason)
+
+    def check_evidence(self, t):
+        if not t["candidate"] or not self.db.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='local_checks'").fetchone():
+            return None
+        for row in self.db.execute("SELECT data FROM local_checks ORDER BY rowid DESC"):
+            check = json.loads(row[0])
+            if all(check.get(k) == v for k, v in dict(task=t["id"], rev=t["rev"],
+                    base=t["base"], candidate=t["candidate"]).items()):
+                return {k: check[k] for k in ("status", "exitCode", "sourceSha256", "updated") if k in check}
+
+    def dispatch_delivery(self, request):
+        with self.lock:
+            status = self.dispatch_status(request)
+            require(status["id"], "尚未收到交付")
+            t = self.get(status["id"])
+            require(self.on_baseline(t["base"]) and not t["draft"], "基线或需求已变化")
+            done = t["done"]
+            docs = {k: done[k]["text"] for k in ("pm", "design", "tech") if k in done}
+            files = {}
+            patch = done.get("integrate", {}).get("patch", "")
+            if t.get("ownedLane") == "ui" and "ui" in done:
+                files = done["ui"]["files"]
+                patch = checked_diff(t["before"], files)
+            report = dict(id=t["id"], base=t["base"], rev=t["rev"], seq=t["seq"],
+                          docs=docs, patch=patch, files=files, candidate=t["candidate"],
+                          check=self.check_evidence(t), requestDigest=fingerprint(request), goalDigest=fingerprint(t["goal"]))
+            require(len(encode(report).encode()) < 1500000, "交付较大，请在远程项目查看")
+            return report
+
+    def combine(self, p):
+        # Import data only. Validate exact local paths and reconstruct the patch locally.
+        request = p["request"]
+        prior = self.dispatch_status(request)
+        require(prior["id"], "未找到本机分工")
+        t = self.get(prior["id"])
+        report = p["report"]
+        require(t.get("ownedLane") == "core" and t["delegation"] == request and
+                p["partner"] == t["partner"] and isinstance(report, dict) and
+                t["base"] == report.get("base") and self.on_baseline(t["base"]) and
+                t["rev"] == report.get("rev") == 1 and not t["draft"] and
+                report.get("requestDigest") == fingerprint(request) and
+                fingerprint(t["goal"]) == report.get("goalDigest"), "版本或分工已变化")
+        stamp = report_stamp(report)
+        if t.get("imported") == stamp and t["candidate"]:
+            return t
+        require("handoff" in t["done"] and "core" in t["done"] and "ui" not in t["done"]
+                and not self.live(t["id"], "ui"), "请先完成本机核心开发和界面交接")
+        files = report.get("files")
+        ctx = snapshot(t, "ui")
+        result = output_for("ui", encode(dict(files=files, summary="远程界面交付")), ctx)
+        require(checked_diff(t["before"], files) == report.get("patch"), "界面差异不一致")
+        t["done"]["ui"] = result
+        t["imported"] = stamp
+        self.flow(t, "ui", "integrate", "远程交付", result["text"])
+        self.edit(t, dict(op="integrate"), False)
+        self.schedule(t)
+        return t
 
     def change(self, p, execute, *, delegated=False):
         op = p.get("op")
@@ -1071,6 +1151,9 @@ class Store:
                 text=clean(p.get("text")), candidate=t["candidate"], reviewer=clean(p.get("reviewer"), 80)
             )
             if op == "pass":
+                if t.get("ownedLane"):
+                    require((self.check_evidence(t) or {}).get("status") == "passed",
+                            "请先在本机验证本次合并候选")
                 other = "qa" if step == "review" else "review"
                 require(
                     prof.name_key(done.get(other, {}).get("reviewer", "")) != prof.name_key(evidence["reviewer"]),
@@ -1090,8 +1173,14 @@ class Store:
                     candidate=t["candidate"],
                     feedback=clean(p.get("instruction")),
                 )
+                if lane == "ui" and t.get("ownedLane") == "core":
+                    # Explicit rework happens on the owner after the remote lane has settled.
+                    t["ownedLane"] = "rework"
                 invalidate(t, [lane, "integrate", "qa", "review"])
         elif op == "decision":
+            if t.get("ownedLane"):
+                require((self.check_evidence(t) or {}).get("status") == "passed",
+                        "请先在本机验证本次合并候选")
             require(
                 "release" in options
                 and p.get("candidate") == t["candidate"]
@@ -1395,6 +1484,8 @@ class Store:
                 t["ready"] = allowed(t)
                 t["templates"] = {**{k: prof.template(k) for k in prof.GUIDES}, **t.get("templates", {})}
                 t.pop("before")
+                for private in ("delegation", "partner", "imported"):
+                    t.pop(private, None)
                 t["agents"] = {**{k: [TOOLS.get(k, "claude")] for k in prof.GUIDES}, **t.get("agents", {})}
                 t["choices"] = {
                     k: [dict(id=c["id"], tool=c["tool"], text=c["text"]) for c in v]

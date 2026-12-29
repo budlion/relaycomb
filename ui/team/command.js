@@ -107,6 +107,8 @@ function confirmButtonLabel(body, calls) {
 export function createCommand({
   reduced,
   openPlugins,
+  openDispatchDoc,
+  openLocalDispatch,
   openTemplate,
   api,
   svg,
@@ -603,44 +605,138 @@ export function createCommand({
       const hash = await crypto.subtle.digest('SHA-256', bytes);
       return Array.from(new Uint8Array(hash), b => b.toString(16).padStart(2, '0')).join('');
     }
-    function showReceipt(row, report) {
+    function receiptButton(container, label, action) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'ctrl';
+      button.textContent = label;
+      button.onclick = action;
+      container.append(button);
+      return button;
+    }
+    function receiptSurface() {
       notice('');
-      const state = report?.state || 'unknown';
-      result.append(dispatchSummary({
-        host: row.name, project: data.project, task: row.id || '', state,
-        reason: report?.reason || (state === 'unknown' ? '尚未核实。请重连原主机后刷新，避免重复委派。' : ''),
-      }));
+      const content = document.createElement('div');
+      content.className = 'confirm-summary';
       const controls = document.createElement('div');
       controls.className = 'command-confirm';
-      for (const op of row.id ? ['status', 'open'] : ['status']) {
-        const button = document.createElement('button');
-        button.type = 'button';
-        button.className = 'ctrl';
-        button.textContent = op === 'open' ? '查看任务' : '刷新状态';
-        button.onclick = () => readReceipt(row, op);
-        controls.append(button);
+      result.append(content, controls);
+      return {content, controls};
+    }
+    function receiptRequest(row, op) {
+      return {op, host:row.host, project:row.project, key:row.key, task:row.id || '', split:!!row.split};
+    }
+    function updateReceipt(row, report) {
+      if ((row.id && row.id !== report?.id) ||
+          (row.localId && report?.localId && row.localId !== report.localId)) return;
+      if (report?.id) row.id = report.id;
+      if (row.split && report?.localId) row.localId = report.localId;
+      delegations.set(row.digest, JSON.stringify(row));
+      return report;
+    }
+    function showDelivery(row, report) {
+      const {content, controls} = receiptSurface();
+      receiptButton(controls, '返回进度', () => readReceipt(row, 'status'));
+      const hint = document.createElement('small');
+      hint.setAttribute('role','status');
+      content.append(hint);
+      if (!report || report.id !== row.id || !report.stamp ||
+          (report.localId && row.localId && report.localId !== row.localId)) {
+        hint.textContent = '暂时无法核对交付版本，请在远端任务查看。';
+        return;
       }
-      result.append(controls);
-      // Update the visible receipt in place. Polling never takes focus or locks the editor.
-      if (state === 'running' && row.id) {
-        const summary = result.querySelector('.dispatch-summary');
-        const visible = () => current() && controls.isConnected && summary.isConnected;
+      const verified = report.check?.status === 'passed';
+      hint.textContent = [row.name, row.id, 'r' + report.rev,
+        !report.check ? '未验证' : verified ? '验证通过' : '验证未通过'].join(' · ');
+      const docs = document.createElement('div');
+      content.append(docs);
+      function addDoc(name, title, text, kind='md') {
+        if (typeof text !== 'string' || !text.trim()) return;
+        receiptButton(docs, title, async () => {
+          if (busy || !current()) return;
+          const id = JSON.stringify([row.key, report.stamp, name]);
+          try {
+            if (await openDispatchDoc({id, title:row.id+' · '+title+' r'+report.rev, text, kind}) === false) throw Error();
+          } catch {
+            hint.textContent = '无法打开这份交付，请在远端任务查看。';
+            return;
+          }
+          if (name === 'patch' && row.split && row.localId && Object.keys(report.files || {}).length &&
+              current() && controls.isConnected && !controls.querySelector('[data-combine]')) {
+            const button = receiptButton(controls, '合并为候选', async () => {
+              if (busy || !current() || !controls.isConnected) return;
+              busy = true;
+              reflect();
+              try {
+                const reply = await broker.postMessage({op:'combine', host:row.host, project:row.project,
+                  key:row.key, stamp:report.stamp});
+                if (!current()) return;
+                if (!reply?.candidate || reply.id !== row.localId) throw Error();
+                button.remove();
+                hint.textContent = '已生成本机候选，请用 /验证 检查。';
+                openLocalDispatch(reply.id);
+              } catch {
+                button.remove();
+                hint.textContent = '未确认合并，请核对本机进度和交付版本后重新预览。';
+              } finally { busy = false; reflect(); }
+            });
+            button.dataset.combine = 'true';
+            button.title = '仅生成本机候选，仍需验证与批准';
+          }
+        });
+      }
+      for (const [key,label] of [['pm','需求说明'],['design','设计稿'],['tech','技术方案']])
+        addDoc(key,label,report.docs?.[key]);
+      addDoc('patch','查看差异',report.patch,'text');
+      if (report.check) addDoc('check','验证记录',JSON.stringify(report.check,null,2),'text');
+      if (!docs.childElementCount) hint.textContent = '还没有可查看的交付。';
+    }
+    function showReceipt(row, report) {
+      const {content, controls} = receiptSurface();
+      function summaries(info) {
+        const reason = '连接中断，请重连后刷新状态。';
+        const lines = [dispatchSummary({
+          host:row.split ? row.name+' · 界面' : row.name, project:data.project, task:row.id,
+          state:info?.state || 'unknown', reason:info?.reason || (!info ? reason : ''),
+        })];
+        if (row.split) lines.unshift(dispatchSummary({
+          host:'本机 · 核心', project:data.project, task:row.localId,
+          state:info?.localState || 'unknown', reason:info?.localReason || '请在本机核对进度。',
+        }));
+        return lines;
+      }
+      const lines = summaries(report);
+      content.append(...lines);
+      receiptButton(controls, '刷新状态', () => readReceipt(row, 'status'));
+      if (row.localId) receiptButton(controls, '本机任务', () => openLocalDispatch(row.localId));
+      if (row.id) {
+        receiptButton(controls, row.split ? '远端任务' : '查看任务', () => readReceipt(row, 'open'));
+        receiptButton(controls, '查看交付', () => readReceipt(row, 'delivery'));
+      }
+      // Refresh in place so a reviewer keeps both keyboard focus and open disclosures.
+      const running = info => info?.state === 'running' || info?.localState === 'running';
+      if (running(report)) {
+        const visible = () => current() && controls.isConnected;
         async function check() {
           if (!visible()) return;
           if (!document.hidden && !busy) {
             let latest;
+            const ids = [row.id,row.localId];
             try {
-              latest = await broker.postMessage({op:'status', host:row.host, project:row.project, key:row.key});
-            } catch { /* An ambiguous response must never trigger another send. */ }
+              const reply = await broker.postMessage(receiptRequest(row,'status'));
+              if (!visible()) return;
+              latest = updateReceipt(row,reply);
+            } catch { /* Keep the original key. A read is never a request to start again. */ }
             if (!visible()) return;
-            if (latest?.id !== row.id) latest = {state:'unknown',reason:'连接中断，请重连后刷新状态。'};
-            const fresh = dispatchSummary({...latest, host:row.name, project:data.project, task:row.id});
-            for (const tag of ['strong','p']) {
-              const element = summary.querySelector(tag);
-              const value = fresh.querySelector(tag).textContent;
-              if (element.textContent !== value) element.textContent = value;
-            }
-            if (latest.state !== 'running') return;
+            if (ids[0] !== row.id || ids[1] !== row.localId) return showReceipt(row, latest);
+            summaries(latest).forEach((fresh, index) => {
+              for (const tag of ['strong','p']) {
+                const element = lines[index].querySelector(tag);
+                const value = fresh.querySelector(tag).textContent;
+                if (element.textContent !== value) element.textContent = value;
+              }
+            });
+            if (!running(latest)) return;
           }
           setTimeout(check, 5000);
         }
@@ -652,16 +748,14 @@ export function createCommand({
       busy = true;
       reflect();
       try {
-        const reply = await broker.postMessage({op, host: row.host, project: row.project, key: row.key, task: row.id || ''});
+        const reply = await broker.postMessage(receiptRequest(row,op));
         if (!current() || op === 'open') return;
-        if (row.id && row.id !== reply?.id) return showReceipt(row);
-        if (reply?.id && !row.id) {
-          row.id = reply.id;
-          delegations.set(row.digest, JSON.stringify(row));
-        }
-        showReceipt(row, reply);
+        if (op === 'delivery') return showDelivery(row,reply);
+        showReceipt(row, updateReceipt(row,reply));
       } catch {
-        if (current()) showReceipt(row);
+        if (!current()) return;
+        if (op === 'delivery') showDelivery(row);
+        else showReceipt(row);
       } finally { busy = false; reflect(); }
     }
     async function previewDelegation(text) {
@@ -698,17 +792,47 @@ export function createCommand({
         if (!current() || text !== input.value.trim()) return;
         const ready = hosts.filter(h => h.ready);
         if (!ready.length) return notice('请连接相同 Git 版本的项目，并在目标主机授权执行、开启调用。', true);
-        const body = {op:'delegate', goal, digest, target: ready[0]};
+        const key = crypto.randomUUID();
+        const scope = data.execute && api && ready.some(h => h.split)
+          ? await api({op:'splitScope', key, goal}).catch(() => null) : null;
+        if (!current() || text !== input.value.trim()) return;
+        const body = {op:'delegate', goal, digest, key, target: ready[0]};
         confirm(body, goal, true, '委派到已连接的主机');
         const selector = document.createElement('select');
         selector.setAttribute('aria-label','执行主机与版本');
         ready.forEach((h, i) => selector.add(new Option(h.name + ' · ' + h.base.slice(0, 8), String(i))));
-        selector.onchange = () => { body.target = ready[selector.selectedIndex]; };
+
         const label = document.createElement('label');
         label.className = 'lane-choice';
         label.append('执行主机', selector);
         result.querySelector('.confirm-summary h4').after(label);
-        result.querySelector('.command-impact span').textContent = '发送上述需求，在所选主机创建任务并调用工具，可能产生费用。';
+        const option = document.createElement('label');
+        const split = document.createElement('input');
+        split.type = 'checkbox';
+        option.className = 'check';
+        option.append(split, '本机核心 · 远端界面');
+        label.after(option);
+        const scopeNote = document.createElement('small');
+        scopeNote.style.overflowWrap = 'anywhere';
+        option.after(scopeNote);
+        function configureSplit() {
+          body.target = ready[selector.selectedIndex];
+          option.hidden = !data.execute || body.target.split !== true || (api && scope?.base !== body.target.base);
+          if (option.hidden) split.checked = false;
+          body.split = split.checked;
+          scopeNote.hidden = !body.split;
+          if (body.split && scope) {
+            scopeNote.style.whiteSpace = 'pre-line';
+            scopeNote.textContent = '本机 · '+body.target.core+' · '+scope.paths.core.join(', ')+'\n'+
+              body.target.name+' · '+body.target.ui+' · '+scope.paths.ui.join(', ');
+          }
+          result.querySelector('.command-impact span').textContent = body.split
+            ? '两端分别规划、审批和调用工具，均可能产生费用。合并前请核对差异。'
+            : '发送上述需求，在所选主机创建任务并调用工具，可能产生费用。';
+        }
+        selector.onchange = configureSplit;
+        split.onchange = configureSplit;
+        configureSplit();
       } catch {
         if (current()) notice('暂时无法核对主机，请检查连接后重试。', true);
       } finally {
@@ -717,10 +841,10 @@ export function createCommand({
         if (restored && current()) await readReceipt(restored, 'status');
       }
     }
-    async function sendDelegation({target, goal, digest}) {
+    async function sendDelegation({target, goal, digest, split, key}) {
       if (delegations.has(digest)) return readReceipt(JSON.parse(delegations.get(digest)), 'status');
-      const row = {digest, source:data.dispatchProject, key:crypto.randomUUID(),
-        host: target.id, project:target.project, name:target.name};
+      const row = {digest, source:data.dispatchProject, key,
+        host: target.id, project:target.project, name:target.name, split};
       busy = true;
       notice('正在委派…');
       reflect();
@@ -732,16 +856,15 @@ export function createCommand({
           return;
         }
         const reply = await broker.postMessage({op:'send', host:row.host, project:row.project,
-          key:row.key, base:target.base, goal});
+          key:row.key, base:target.base, goal, split});
         if (reply?.notSent) {
           delegations.delete(digest);
           if (current()) notice('本次未发送，请核对项目版本与主机执行权限后重新预览。', true);
           return;
         }
-        if (!reply?.id) throw Error('missing receipt');
-        row.id = reply.id;
-        delegations.set(digest, JSON.stringify(row));
+        updateReceipt(row,reply);
         if (!current()) return;
+        if (!row.id) return showReceipt(row,reply);
         clear();
         busy = false;
         await readReceipt(row, 'status');
@@ -779,14 +902,19 @@ export function createCommand({
         if (getData().remote || getData().preview === 'sample' || !getData().execute)
           return notice('请在本机 Git 项目开启调用后验证。', true);
         const parallel = text.startsWith('/并行');
-        const goal = text.slice(3).trim();
+        const candidate = !parallel && getTask()?.ownedLane && getTask().candidate;
+        const goal = text.slice(3).trim() || (candidate ? '验证合并候选 ' + candidate.slice(0, 10) : '');
         if (!goal) return notice('在指令后描述要修改和测试的内容。', true);
         busy = true;
         reflect();
         try {
-          const plan = await api({ op: 'planCheck', goal, parallel, ...identity(getTask()) });
+          const plan = await api({ op: 'planCheck', goal, parallel, ...identity(getTask()), ...(candidate ? {candidate} : {}) });
           if (!current() || !sameTask() || text !== input.value.trim()) return;
           const body = { op: 'startCheck', token: plan.token };
+          if (candidate) {
+            confirm(body, goal + '\n仅在隔离副本测试，不调用模型。\n' + plan.commands.map(x=>x.join(' ')).join(' · '), false, '验证合并候选');
+            return;
+          }
           confirm(body, goal + '\n' + describePlan(plan, true), true, '核对本地验证范围');
           if (plan.native && plan.choices?.length) {
             body.owners = plan.owners;

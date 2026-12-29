@@ -398,6 +398,11 @@ const openPlugins = workflowPlugins({ api, refresh, openBox, modal, esc, ic, fla
 const reduced = () => document.documentElement.classList.contains('quiet') ||
   matchMedia('(prefers-reduced-motion: reduce)').matches;
 const { openCommand, syncCommand, importSuggestion } = createCommand({
+  openDispatchDoc: doc => desk.openDocument(doc),
+  openLocalDispatch: async key => {
+    await window.relayCombReadPending();
+    if (!data?.remote && !modal.open && !busy && data.tasks.some(t => t.id === key)) switchTask(key);
+  },
   reduced,
   openPlugins,
   openTemplate,
@@ -2021,7 +2026,10 @@ async function refresh(force = false) {
       if (unresolved()) flash('上次请求未收到回执，请先查看任务状态。没有自动重发。', true);
       else if (count) flash('已恢复设备草稿，未自动发送。附件请重新选择。');
       const view = JSON.parse(mobileView.get('current') || 'null');
-      if (view && next.tasks.some(t => t.id === view.id && t.rev === view.revision)) deviceView = view;
+      // A host may advance the requirement while the mobile tunnel is down.
+      // Keep its identity, but never carry a stale node or reviewer into the new revision.
+      const resumed = view && next.tasks.find(t => t.id === view.id);
+      if (resumed) deviceView = resumed.rev === view.revision ? view : {id: resumed.id};
     } catch {
       flash('设备草稿读取失败，本次输入只保留在当前窗口。', true);
     }

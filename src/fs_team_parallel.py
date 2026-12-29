@@ -308,6 +308,12 @@ def develop(root, spec, stop, update):
             isolated(check,"apply","-",data=patch.encode())
         except ValueError:
             raise ValueError("集成冲突，未交付") from None
+        # Only explicit, server-derived split candidate additions may extend this manifest.
+        if spec.get("inputPatch") and not owners:
+            for name in spec.get("additions", []):
+                if name in before or not writable(name) or not NAME.fullmatch(name) or name not in spec["paths"]:
+                    raise ValueError("新增文件未获分配")
+                before[name] = None
         validate(check,before,flat if owners else [n for n in before if Path(n).suffix in SOURCE
                                                  and not TEST.search(n) and Path(n).name not in PROTECTED])
         update(stage="独立复测",patch=patch,sha256=hashlib.sha256(patch.encode()).hexdigest())
