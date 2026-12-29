@@ -147,11 +147,14 @@ public final class TeamActivity extends ComponentActivity {
         bar.addView(status,new LinearLayout.LayoutParams(0,-2,1));
         action = button("断开", () -> {
             if (ticket == null) return;
-            new android.app.AlertDialog.Builder(this).setTitle("断开工作台？")
-                    .setMessage("Mac 上的任务继续运行。移除连接会清除设备草稿，下次需重新扫码。")
+            TeamInvite active = ticket;
+            android.app.AlertDialog.Builder dialog = new android.app.AlertDialog.Builder(this)
+                    .setTitle("断开工作台？")
+                    .setMessage("仅断开会保留已保存的连接和草稿。Mac 上的任务继续运行。")
                     .setNegativeButton("取消",null)
-                    .setNeutralButton("移除连接",(d,w) -> {vault.forget(); picker(null);})
-                    .setPositiveButton("断开",(d,w) -> picker(null)).show();
+                    .setPositiveButton("断开",(d,w) -> picker(null));
+            if (active.code == null) dialog.setNeutralButton("移除连接…",(d,w) -> confirmForget(active));
+            dialog.show();
         });
         bar.addView(action);
         root.addView(bar);
@@ -182,6 +185,15 @@ public final class TeamActivity extends ComponentActivity {
         if (old != null) new Thread(old::close, "TeamDisconnect").start();
     }
 
+    private void confirmForget(TeamInvite saved) {
+        new android.app.AlertDialog.Builder(this)
+                .setTitle(saved == null ? "移除无法读取的连接？" : "移除 " + saved.host + " 的连接？")
+                .setMessage("此设备上的草稿和评审位置将被清除，下次需要重新扫码。Mac 上的任务继续运行。")
+                .setNegativeButton("取消", null)
+                .setPositiveButton("移除并清除草稿", (d,w) ->
+                        picker(vault.forget(saved) ? null : "未能移除连接，请检查设备存储并重试。")).show();
+    }
+
     private void picker(String error) {
         clear();
         status.setText("团队工作台");
@@ -209,7 +221,14 @@ public final class TeamActivity extends ComponentActivity {
         TeamInvite saved = vault.load();
         if (saved != null) {
             form.addView(button("重新连接 · " + saved.host, () -> start(saved)),-1,-2);
-            form.addView(button("移除已保存的连接", () -> { vault.forget(); picker(null); }),-1,-2);
+            form.addView(button("移除已保存的连接…", () -> confirmForget(saved)),-1,-2);
+        } else if (vault.hasPairing()) {
+            form.addView(label("暂时无法读取已有连接。请解锁设备后重试。",15));
+            form.addView(button("重试", () -> picker(null)),-1,-2);
+            form.addView(button("移除无法读取的连接…", () -> confirmForget(null)),-1,-2);
+            scroll.addView(form);
+            content.addView(scroll, new FrameLayout.LayoutParams(-1, -1, Gravity.CENTER_HORIZONTAL));
+            return;
         }
         Button scan = button("扫描工作台二维码", () -> {
             if (checkSelfPermission(Manifest.permission.CAMERA)== PackageManager.PERMISSION_GRANTED) scan();
@@ -241,11 +260,15 @@ public final class TeamActivity extends ComponentActivity {
     private void pair(String raw) {
         TeamInvite invite = TeamInvite.parse(raw,true);
         if (invite == null) { picker("请使用 Mac 工作台上的移动设备邀请。"); return; }
+        TeamInvite saved = vault.load();
+        if (saved == null && vault.hasPairing()) { picker(null); return; }
+        String impact = saved == null ? "" : "\n\n新连接保存成功后，将移除 " + saved.host
+                + " 的旧连接并清除其本机草稿和评审位置。Mac 任务继续运行。";
         new android.app.AlertDialog.Builder(this).setTitle("连接 " + invite.host + "？")
-                .setMessage("请只连接可信的 Mac。主机指纹 " + invite.pin.substring(0,12) + "…")
+                .setMessage("请只连接可信的 Mac。主机指纹 " + invite.pin.substring(0,12) + "…" + impact)
                 .setNegativeButton("取消",(d,w) -> picker(null))
                 .setOnCancelListener(d -> picker(null))
-                .setPositiveButton("连接",(d,w) -> start(invite)).show();
+                .setPositiveButton(saved == null ? "连接" : "替换连接",(d,w) -> start(invite)).show();
     }
 
     private void start(TeamInvite next) {
@@ -260,8 +283,8 @@ public final class TeamActivity extends ComponentActivity {
         if (!foreground || busy || ticket == null) return;
         main.removeCallbacks(refresh);
         if (expired.get()) {
-            vault.forget();
-            picker("Mac 已撤销本次授权。请重新扫码。");
+            picker(vault.forget(ticket) ? "Mac 已撤销本次授权。请重新扫码。"
+                    : "Mac 已撤销授权，但本机连接未能移除，请手动移除。");
             return;
         }
         if (tunnel != null && tunnel.connected()) {
@@ -284,7 +307,8 @@ public final class TeamActivity extends ComponentActivity {
                 main.post(() -> {
                     if (serial != generation) return;
                     if (next.code != null && !vault.save(next)) {
-                        Toast.makeText(this,"本机无法保存连接，下次需扫码",Toast.LENGTH_LONG).show();
+                        picker("新连接保存失败，未打开工作台。原有连接与草稿已保留，请检查设备存储后重新扫码。");
+                        return;
                     }
                     ticket = TeamInvite.parse(next.saved(), false);
                     busy = false;

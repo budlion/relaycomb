@@ -770,14 +770,15 @@ body.modern {
 }
 
 @media (max-width: 420px) {
-  .shell:not(.workbench) #top .title { flex: 1 1 100%; }
-  .shell:not(.workbench) #top .title > div {
-    display: flex; align-items: baseline; gap: 8px; min-width: 0; flex: 1;
-  }
-  .shell:not(.workbench) #top .title small { flex: none; white-space: nowrap; margin-left: auto; }
-  .shell:not(.workbench) #top .tools { flex: 1; justify-content: space-between; }
+  .shell:not(.workbench) #top { padding: 6px 0; }
+  .shell:not(.workbench) #top .toolbar { gap: 4px; }
+  .shell:not(.workbench) #top .title { flex: 1 1 0; }
+  .shell:not(.workbench) #top .title small { display: none; }
+  .shell:not(.workbench) #top .title h1 { font-size: var(--type-control); }
+  .shell:not(.workbench) #top .tools { flex: none; gap: 2px; }
+  .shell:not(.workbench) #top .tools .icon { width: 28px; height: 30px; }
+  .shell:not(.workbench) #top .tools [data-act=theme] { display: none; }
   .shell:not(.workbench) #top .switch { flex: 1 1 100%; }
-  .shell:not(.workbench) #top { padding-block: 8px; row-gap: 4px; }
   .workbench #top .desk-title { gap: 4px; padding-inline: 0; }
   .thread:has(> h2:first-child) { padding-inline: 2px; }
   .workbench #top .desk-title > svg:last-child { display: none; }
@@ -834,4 +835,12 @@ body.modern {
   :root[data-team-fold="horizontal"] .workbench #overview {
     max-height: calc(var(--team-fold-y) - 62px);
   }
+}
+
+/* Native window actions remain available through the Mac menu and toolbar. */
+:root.team-unified .shell #top { display: none; }
+:root.team-unified .shell { grid-template-rows: 0 minmax(0, 1fr) auto; }
+:root.team-unified .workbench #overview {
+  top: calc(var(--chrome-inset) + 8px);
+  max-height: calc(100% - var(--chrome-inset) - 16px - var(--shelf-height, 90px));
 }

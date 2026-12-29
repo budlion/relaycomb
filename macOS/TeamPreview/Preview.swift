@@ -1230,7 +1230,12 @@ private final class SummaryReader: NSObject, URLSessionTaskDelegate {
         }
         let workspace = TeamWorkspace(snapshot: file)
         let first = Session(project: one), second = Session(project: two)
-        workspace.sessions = [first, Session(project: nil), Session(project: nil, remoteName: "test"), second]
+        let remote = Session(project: nil, remoteName: "test")
+        workspace.sessions = [first, Session(project: nil), remote, second]
+        workspace.show(remote)
+        workspace.show(nil)
+        guard workspace.current == nil, workspace.lastVisited == remote.id,
+              workspace.sessions.contains(where: { $0 === remote }) else { return false }
         guard let focus = TeamViewState.message(["id": "T-7", "tab": "history", "selected": "design",
                                                  "person": "design.agy"]),
               TeamViewState.message(["id": "T-7", "tab": "graph", "selected": "../", "person": ""]) == nil,
@@ -1703,6 +1708,7 @@ struct Workbench: NSViewRepresentable {
             }
             config.userContentController.addUserScript(WKUserScript(source: """
                 document.documentElement.classList.add('native-team');
+                window.teamUnifiedToolbar = true;
                 document.documentElement.style.setProperty('--team-inset','\(Int(TeamWebView.barHeight))px');
                 """, injectionTime: .atDocumentStart, forMainFrameOnly: true))
             view = TeamWebView(frame: .zero, configuration: config)
@@ -1795,6 +1801,8 @@ private struct CallCard: View {
     @State private var tools = Session.tools(on: Session.launchPath)
     @State private var loading = true
     @State private var changed = false
+    @State private var showingJobs = false
+    @State private var showingLimits = false
 
     private var accent: Color { stopping ? .red : Color(red: 0, green: 0.48, blue: 0.42) }
     private var label: String {
@@ -1825,8 +1833,74 @@ private struct CallCard: View {
         }
         draftWarning = false
         changed = submit
+        if submit { showingJobs = true }
         tools = found
         plan = latest
+    }
+
+    private var summary: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            if changed { Text("任务或工具有变化，请重新核对。").foregroundStyle(.orange) }
+            if draftWarning {
+                Text("草稿尚未保存，当前窗口已保留。请检查连接或关闭弹窗后再试。").foregroundStyle(.orange)
+            }
+            if session.hosting {
+                Label("切换将断开远程托管，恢复时需重新邀请。", systemImage: "network")
+            }
+            if !stopping {
+                if tools.isEmpty {
+                    HStack {
+                        Label("请安装并登录 Claude Code、Codex 或 Antigravity。", systemImage: "exclamationmark.triangle")
+                        Button("重新检测") { Task { await refresh() } }.disabled(loading)
+                    }
+                } else {
+                    Label(tools.joined(separator: "、") + " 可接收需求、交接材料、选定文件和代码差异。", systemImage: "checkmark.shield")
+                }
+                Label("调用可能产生费用，资源繁忙时自动排队。", systemImage: "creditcard")
+            }
+            Group {
+                if let plan {
+                    if plan.jobs.isEmpty {
+                        Text(stopping ? "没有正在执行的任务" : "暂无待领取需求")
+                    } else {
+                        DisclosureGroup(isExpanded: $showingJobs) {
+                            ForEach(plan.jobs) { job in
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text("\(job.id) · r\(job.rev)　\(job.title)")
+                                    Text(job.roles + " · " + job.providers)
+                                        .font(TeamType.detail).foregroundStyle(.secondary)
+                                }.frame(maxWidth: .infinity, alignment: .leading).padding(.top, 6)
+                            }
+                        } label: {
+                            Text(stopping ? "将停止 \(plan.count) 项需求" : "待领取 · \(plan.count) 项需求")
+                                .font(TeamType.body.weight(.semibold))
+                        }
+                    }
+                } else if loading {
+                    HStack {
+                        ProgressView().controlSize(.small)
+                        Text("正在核对项目任务…")
+                    }
+                } else {
+                    HStack {
+                        Text("暂时无法读取项目任务").foregroundStyle(.secondary)
+                        Spacer()
+                        Button("重试") { Task { await refresh() } }
+                    }
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading).padding(10)
+            .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 12))
+            if !stopping {
+                DisclosureGroup("排队规则", isExpanded: $showingLimits) {
+                    Text("所有项目共享 3 个并发席位，每种工具同时 1 个，每分钟最多启动 12 次。")
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }.font(TeamType.detail).foregroundStyle(.secondary)
+            }
+            if !draftWarning {
+                Text("自动保存本机文字草稿，重启后不会自动发送。").font(TeamType.detail).foregroundStyle(.secondary)
+            }
+        }.font(TeamType.body).fixedSize(horizontal: false, vertical: true)
     }
 
     var body: some View {
@@ -1842,60 +1916,12 @@ private struct CallCard: View {
                     Text(stopping ? "停止模型调用？" : "开启模型调用？").font(TeamType.heading)
                 }
             }
-            HStack(spacing: 8) {
-                if let plan {
-                    if plan.jobs.isEmpty {
-                        Text(stopping ? "没有正在执行的任务" : "暂无待领取需求")
-                    } else {
-                        VStack(alignment: .leading, spacing: 5) {
-                            Text(stopping ? "将停止 \(plan.count) 项需求" : "待领取 · \(plan.count) 项需求")
-                                .font(TeamType.body.weight(.semibold))
-                            ScrollView {
-                                LazyVStack(alignment: .leading, spacing: 5) {
-                                    ForEach(plan.jobs) { job in
-                                        VStack(alignment: .leading, spacing: 2) {
-                                            Text("\(job.id) · r\(job.rev)　\(job.title)")
-                                            Text(job.roles + " · " + job.providers)
-                                                .font(TeamType.detail).foregroundStyle(.secondary)
-                                        }.fixedSize(horizontal: false, vertical: true)
-                                    }
-                                }
-                            }.frame(height: plan.count > 1 ? 100 : 55)
-                        }
-                    }
-                } else if loading {
-                    ProgressView().controlSize(.small)
-                    Text("正在核对项目任务…")
-                } else {
-                    Text("暂时无法读取项目任务").foregroundStyle(.secondary)
-                    Spacer()
-                    Button("重试") { Task { await refresh() } }
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading).padding(12)
-            .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 13))
-            Group {
-                if !stopping {
-                    if tools.isEmpty {
-                        HStack {
-                            Label("请安装并登录 Claude Code、Codex 或 Antigravity。", systemImage: "exclamationmark.triangle")
-                            Button("重新检测") { Task { await refresh() } }
-                        }
-                    } else {
-                        Label(tools.joined(separator: "、") + " 可接收需求、交接材料、选定文件和代码差异。", systemImage: "checkmark.shield")
-                    }
-                    Label("所有项目共享 3 个并发席位，每种工具同时 1 个，每分钟最多启动 12 次。忙时自动排队，调用可能产生费用。", systemImage: "creditcard")
-                }
-                if draftWarning {
-                    Text("草稿尚未保存，当前窗口已保留。请检查连接或关闭弹窗后再试。").foregroundStyle(.orange)
-                } else {
-                    Label("切换前将保存本机文字草稿，重启后不会自动发送。", systemImage: "arrow.clockwise")
-                }
-                if session.hosting {
-                    Label("远程托管将断开，恢复时需重新邀请。", systemImage: "network")
-                }
-                if changed { Text("任务或工具有变化，请重新核对。").foregroundStyle(.orange) }
-            }.font(TeamType.body).foregroundStyle(.primary).fixedSize(horizontal: false, vertical: true)
+            // Keep the task list, warnings and limits in one bounded scroller.
+            // Both actions stay visible even when the plan contains long titles.
+            ViewThatFits(in: .vertical) {
+                summary
+                ScrollView { summary.padding(.trailing, 8) }
+            }.frame(maxHeight: 320)
             HStack(spacing: 8) {
                 Spacer()
                 Button("取消", action: cancel).keyboardShortcut(.cancelAction)
@@ -1935,6 +1961,11 @@ private struct RelaySheet: View {
     private var valid: Bool {
         !checkingSample && !busy && consent && kind.accepts(target) &&
             (project != nil || RelayInvite(entered) != nil)
+    }
+
+    private func copy(_ invitation: RelayInvite) {
+        copied = project?.copyInvitation(invitation) == true
+        failure = copied ? "" : "复制失败。请检查托管状态和到期时间。"
     }
 
     private func addInvite(_ session: Session) {
@@ -2051,17 +2082,17 @@ private struct RelaySheet: View {
                 }
                 if !failure.isEmpty { Text(failure).foregroundStyle(.orange) }
                 Text("请通过安全渠道把邀请交给受信任的控制端，并单独告知中转地址。关闭此面板后无法再次查看邀请。中继断开时会自动重试，停止托管后邀请失效。")
-                Text("本机剪贴板中的本次复制将于两分钟后清除。")
+                Text(copied ? "已复制邀请，两分钟后将从本机剪贴板清除。" : "复制后两分钟，邀请将从本机剪贴板清除。")
                     .foregroundStyle(.secondary).font(TeamType.detail)
                 HStack {
                     Spacer()
-                    Button(copied ? "再次复制邀请" : "复制邀请") {
-                        copied = project?.copyInvitation(granted) == true
-                        failure = copied ? "" : "复制失败。请检查托管状态和到期时间。"
+                    if copied {
+                        Button("再次复制邀请") { copy(granted) }
+                        Button("完成") { dismiss() }.buttonStyle(.borderedProminent).tint(.teal)
+                    } else {
+                        Button("关闭") { confirmWithoutCopy = true }
+                        Button("复制邀请") { copy(granted) }.buttonStyle(.borderedProminent).tint(.teal)
                     }
-                    Button("完成") {
-                        if copied { dismiss() } else { confirmWithoutCopy = true }
-                    }.buttonStyle(.borderedProminent).tint(.teal)
                 }
             } else if adding, let project {
                 Text("生成新邀请").font(.headline)
@@ -2639,7 +2670,8 @@ private struct ProjectHome: View {
     private var returnActions: some View {
         HStack(spacing: 12) {
             if let last = workspace.sessions.first(where: { $0.id == workspace.lastVisited }) {
-                Button("继续上次工作", systemImage: "arrow.uturn.forward") { workspace.show(last) }
+                Button("继续 · " + last.name, systemImage: "arrow.uturn.forward") { workspace.show(last) }
+                    .lineLimit(1).truncationMode(.middle)
                     .buttonStyle(.borderedProminent).tint(.teal)
                     .help("返回「\(last.name)」")
             }
@@ -2849,6 +2881,8 @@ private struct TeamSurface: View {
     @ObservedObject var session: Session
     let showMonitor: () -> Void
     @State private var fullScreen = false
+    @State private var requirement = ""
+    @State private var callSheet = false
     @State private var sharing = false
     @State private var mobileSheet = false
     @State private var reconnecting = false
@@ -2864,7 +2898,7 @@ private struct TeamSurface: View {
         if session.remote {
             if !session.error.isEmpty { return "远程连接已断开" }
             if session.unavailable { return "主机暂时无法访问，正在重试…" }
-            return "RelayComb Team · 远程连接"
+            return requirement.isEmpty ? "远程连接" : requirement
         }
         if !session.recoveringLinks.isEmpty { return "中继正在重新连接…" }
         if session.hasMobile {
@@ -2872,21 +2906,57 @@ private struct TeamSurface: View {
             return session.mobilePhase.paired ? "移动设备已连接" : "正在连接移动设备…"
         }
         if session.hosting { return "RelayComb Team · 远程托管中" }
-        if session.sample { return "RelayComb Team · 关闭后重置" }
+        if session.sample { return requirement.isEmpty ? "关闭后重置" : requirement + " · 关闭后重置" }
         if session.browser == nil { return session.error.isEmpty ? "正在连接本机服务…" : "本机服务未启动" }
         if session.unavailable { return "本机服务暂不可用，正在重试…" }
-        return "RelayComb Team · 本机项目"
+        return requirement.isEmpty ? "本机项目" : requirement
     }
 
     @ViewBuilder private var navigationButtons: some View {
         Button("项目总览", systemImage: "house") { workspace.show(nil) }
             .labelStyle(.iconOnly).keyboardShortcut(TeamCommand.home.key).help("项目总览 (⌘0)")
-        if !checkingSample {
-            TeamModePicker(monitoring: false, switchMode: showMonitor)
+        if session.browser != nil {
+            Button("选择需求", systemImage: "list.bullet") { command("tasks") }
+                .labelStyle(.iconOnly).help("选择需求 · " + requirement)
         }
     }
 
+    private func command(_ name: String) {
+        guard let view = session.browser?.view, workspace.current === session else { return }
+        view.callAsyncJavaScript("window.teamToolbar?.(name)", arguments: ["name": name],
+                                 in: nil, in: .page, completionHandler: nil)
+    }
+
     @ViewBuilder private var projectButtons: some View {
+        if let browser = session.browser {
+            if session.project != nil && !session.remote && !checkingSample {
+                let stopping = session.callsEnabled
+                Button {
+                    Task { @MainActor in
+                        let clear = try? await browser.view.evaluateJavaScript("!document.querySelector('dialog[open]')") as? Bool
+                        guard clear == true, workspace.current === session, session.browser === browser,
+                              stopping == session.callsEnabled else { return }
+                        callSheet = true
+                    }
+                } label: {
+                    Label(stopping ? "停止调用" : "开启调用", systemImage: stopping ? "stop.circle.fill" : "play.circle.fill")
+                        .symbolRenderingMode(.hierarchical)
+                        .foregroundStyle(stopping ? Color.red : Color.teal)
+                }
+                .labelStyle(.titleAndIcon)
+                .help(stopping ? "调用已开启，查看停止选项" : "查看待领取需求并开启模型调用")
+                .popover(isPresented: $callSheet) {
+                    CallCard(session: session, stopping: stopping, cancel: { callSheet = false }) {
+                        guard callSheet, workspace.current === session, session.browser === browser,
+                              session.callsEnabled == stopping else { return }
+                        callSheet = false
+                        session.open(enableCalls: !stopping)
+                    }
+                }
+            }
+            Button("执行概览", systemImage: "list.bullet.rectangle") { command("overview") }
+                .labelStyle(.iconOnly).help("当前需求、成员与交付物")
+        }
         QueueButton(workspace: workspace)
         if session.remote {
             Button("断开", systemImage: "network.slash") { disconnecting = true }
@@ -2931,8 +3001,26 @@ private struct TeamSurface: View {
                 Text("所有控制端将断开，当前邀请失效。本机任务继续执行。如需新邀请，请在「远程」中重新授权。")
             }
         }
-        Button("打开项目…", systemImage: "folder") { workspace.choose() }
-            .labelStyle(.titleAndIcon).keyboardShortcut(TeamCommand.open.key)
+        Menu {
+            Button("打开项目…", systemImage: "folder") { workspace.choose() }
+                .keyboardShortcut(TeamCommand.open.key)
+            if session.browser != nil {
+                Button("新建需求…", systemImage: "plus") { command("new") }
+                Button("随手问", systemImage: "sparkles") { command("ask-panel") }
+                Divider()
+                Button("对话布局") { command("chat") }
+                Button("经典布局") { command("classic") }
+                Button("协作图") { command("graph") }
+                Button("需求记忆") { command("history") }
+                Button("流程编排") { command("recipe") }
+                Button("工作台设置…", systemImage: "gearshape") { command("preferences") }
+            }
+            Divider()
+            Button("切换到监控", systemImage: "waveform.path.ecg", action: showMonitor)
+                .keyboardShortcut(TeamCommand.monitor.key)
+        } label: {
+            Label("更多", systemImage: "ellipsis.circle")
+        }.labelStyle(.iconOnly).help("项目、布局与设置")
     }
 
     private var material: some View {
@@ -2978,6 +3066,9 @@ private struct TeamSurface: View {
         ZStack {
             if let browser = session.browser {
                 Workbench(browser: browser, fullScreen: $fullScreen)
+                    .onReceive(browser.view.publisher(for: \.title).removeDuplicates()) { title in
+                        requirement = title == "RelayComb · 团队工作台" ? "" : String((title ?? "").prefix(120))
+                    }
                     .id(ObjectIdentifier(browser))
                     .ignoresSafeArea(.container, edges: .top)
             } else if !session.error.isEmpty {
@@ -2986,7 +3077,7 @@ private struct TeamSurface: View {
                 } description: { Text(session.error) } actions: {
                     if session.remote {
                         Button("重新连接…") { reconnecting = true }
-                        Button("回到项目总览") { workspace.close(session) }
+                        Button("回到项目总览") { workspace.show(nil) }
                     } else {
                         Button("以关闭调用模式重新打开") { session.open() }
                     }
@@ -3271,6 +3362,20 @@ private struct TeamWindow: View {
             exit(1)
         }
         let view = browser.view
+        await verify("single toolbar routes to requirements without replacing a modal", attempts: 1) {
+            (try? await view.evaluateJavaScript("""
+                (() => {
+                    window.teamToolbar('tasks');
+                    const sheet = document.querySelector('#modal[open]');
+                    window.teamToolbar('preferences');
+                    const ok = sheet && document.activeElement.id === 'modalTitle' &&
+                        document.querySelectorAll('dialog[open]').length === 1 &&
+                        document.querySelector('#top').offsetHeight === 0;
+                    sheet?.querySelector('[data-act=close]').click();
+                    return !!ok;
+                })()
+                """)) as? Bool == true
+        }
         #if TEAM_REVIEW_QA
         await verify("same-name documents remain isolated between revisions in WKWebView", attempts: 1) {
             await ReviewAcceptance.versions(view)
@@ -3406,11 +3511,12 @@ private struct TeamWindow: View {
                 let metrics = try? await view.evaluateJavaScript("""
                     (() => {
                         const bg = getComputedStyle(document.body).backgroundColor;
-                        const y = document.querySelector('#top').getBoundingClientRect().top;
+                        const y = document.querySelector('#conversation').getBoundingClientRect().top;
+                        const oneBar = document.querySelector('#top').offsetHeight === 0 && typeof window.teamToolbar === 'function';
                         const inset = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--team-inset'));
                         return {
                             ok: document.documentElement.classList.contains('native-team') &&
-                                inset === \(top) && y >= \(top) - 1 &&
+                                oneBar && inset === \(top) && Math.abs(y - \(top)) <= 1 &&
                                 bg === 'rgba(0, 0, 0, 0)',
                             details: [innerWidth, innerHeight, inset, y, bg].join(' / ')
                         };

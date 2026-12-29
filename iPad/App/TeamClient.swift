@@ -30,6 +30,10 @@ private struct PairedMac: Codable {
               mac.endpoint.valid, TeamEndpoint.validToken(mac.device) else { return nil }
         return mac
     }
+    static var isEmpty: Bool {
+        SecItemCopyMatching(query as CFDictionary, nil) == errSecItemNotFound
+    }
+
     func save() -> Bool {
         guard let data = try? JSONEncoder().encode(self) else { return false }
         let changes: [String: Any] = [kSecValueData as String: data,
@@ -39,9 +43,10 @@ private struct PairedMac: Codable {
         return SecItemAdd(Self.query.merging(changes) { _, new in new } as CFDictionary, nil) == errSecSuccess
     }
     @MainActor static func forget() -> Bool {
-        TeamJournalBridge.clear()
-        let result = SecItemDelete(query as CFDictionary)
-        return result == errSecSuccess || result == errSecItemNotFound
+        TeamPairingChange.commit({
+            let result = SecItemDelete(query as CFDictionary)
+            return result == errSecSuccess || result == errSecItemNotFound
+        }, clearJournal: TeamJournalBridge.clear)
     }
 }
 
@@ -111,7 +116,16 @@ private final class TeamJournalBridge: NSObject, WKScriptMessageHandlerWithReply
 
 @MainActor
 private final class TeamClient: ObservableObject {
-    @Published var saved = PairedMac.load()
+    @Published private(set) var saved: PairedMac?
+    @Published private(set) var unreadable = false
+
+    init() { refreshPairing() }
+
+    func refreshPairing() {
+        saved = PairedMac.load()
+        unreadable = saved == nil && !PairedMac.isEmpty
+        warning = ""
+    }
     @Published var web: WKWebView?
     @Published var status = ""
     @Published var warning = ""
@@ -126,6 +140,11 @@ private final class TeamClient: ObservableObject {
     private var foreground = true
 
     func pair(_ raw: String) {
+        guard saved != nil || PairedMac.isEmpty else {
+            unreadable = true
+            warning = "暂时无法读取已有连接。请解锁设备并重新打开工作台。"
+            return
+        }
         guard let (endpoint, code) = TeamEndpoint.invitation(raw),
               let mac = try? PairedMac.fresh(endpoint) else {
             warning = "邀请无效，请扫描 Mac 工作台的移动设备二维码。"
@@ -169,7 +188,12 @@ private final class TeamClient: ObservableObject {
 
     func forget() {
         disconnect()
-        if PairedMac.forget() { saved = nil }
+        if unreadable, PairedMac.load() != nil {
+            refreshPairing()
+            warning = "已恢复读取连接。如需移除，请重新确认。"
+            return
+        }
+        if PairedMac.forget() { saved = nil; unreadable = false }
         else { warning = "未能移除连接，请解锁设备后重试。" }
     }
 
@@ -179,7 +203,7 @@ private final class TeamClient: ObservableObject {
         let link = TeamTunnel(endpoint)
         tunnel = link
         busy = true
-        session = Task {
+        session = Task { [self] in
             var invitation = code
             var retry = 0
             while !Task.isCancelled {
@@ -194,9 +218,12 @@ private final class TeamClient: ObservableObject {
                     guard !Task.isCancelled else { return }
                     if invitation != nil {
                         invitation = nil
-                        TeamJournalBridge.clear()
-                        if mac.save() { saved = mac }
-                        else { warning = "未能保存配对，下次需要重新扫码。" }
+                        guard TeamPairingChange.commit(mac.save, clearJournal: TeamJournalBridge.clear) else {
+                            warning = "新连接保存失败，未打开工作台。原有连接与草稿已保留，请解锁设备后重新扫码。"
+                            break
+                        }
+                        saved = mac
+                        unreadable = false
                     }
                     if web == nil || bearer != token {
                         let rules = try await OriginRules.make(for: endpoint.origin)
@@ -317,6 +344,9 @@ struct TeamWorkspaceScreen: View {
     @State private var scanning = false
     @State private var forgetting = false
     @State private var input = ""
+    @State private var scannedCode: String?
+    @State private var pendingCode: String?
+    @State private var replacing = false
     @State private var started = false
 
     var body: some View {
@@ -353,6 +383,11 @@ struct TeamWorkspaceScreen: View {
                                 }
                                 Button("忘记此连接", role: .destructive) { forgetting = true }
                             }
+                        } else if client.unreadable {
+                            Section("暂时无法读取已有连接") {
+                                Button("解锁后重试") { client.refreshPairing() }
+                                Button("移除无法读取的连接", role: .destructive) { forgetting = true }
+                            }
                         }
                         Section {
                             if DataScannerViewController.isSupported && DataScannerViewController.isAvailable {
@@ -373,7 +408,7 @@ struct TeamWorkspaceScreen: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("返回") { client.disconnect(); dismiss() }
+                    Button(client.web == nil ? "返回" : "断开并返回") { client.disconnect(); dismiss() }
                 }
                 if client.web != nil {
                     ToolbarItem(placement: .primaryAction) {
@@ -384,17 +419,35 @@ struct TeamWorkspaceScreen: View {
                     }
                 }
             }
-            .sheet(isPresented: $scanning) {
+            .sheet(isPresented: $scanning, onDismiss: {
+                if let code = scannedCode {
+                    scannedCode = nil
+                    requestPair(code)
+                }
+            }) {
                 NavigationStack {
                     InvitationScanner { code in
+                        if code == nil { client.warning = "相机不可用，请粘贴移动端邀请。" }
+                        scannedCode = code
                         scanning = false
-                        client.pair(code ?? "")
                     }.navigationTitle("扫描工作台邀请")
                         .toolbar { Button("取消") { scanning = false } }
                 }
             }
-            .confirmationDialog("移除此设备的连接凭据和草稿？主机任务不受影响。", isPresented: $forgetting) {
-                Button("忘记连接", role: .destructive) { client.forget() }
+            .alert("替换已保存的连接？", isPresented: $replacing) {
+                Button("取消", role: .cancel) { pendingCode = nil }
+                Button("替换连接", role: .destructive) {
+                    if let code = pendingCode { client.pair(code) }
+                    pendingCode = nil
+                }
+            } message: {
+                Text("连接到 \(pendingCode.flatMap { TeamEndpoint.invitation($0)?.0.host } ?? "新主机") 并保存成功后，将移除 \(client.saved?.endpoint.host ?? "原主机") 的旧连接并清除本机草稿和评审位置。Mac 上的任务继续运行。")
+            }
+            .alert("移除 \(client.saved?.endpoint.host ?? "主机") 的连接？", isPresented: $forgetting) {
+                Button("取消", role: .cancel) {}
+                Button("移除并清除草稿", role: .destructive) { client.forget() }
+            } message: {
+                Text("此设备上的草稿和评审位置将被清除，下次需要重新扫码。Mac 上的任务继续运行。")
             }
             .onChange(of: phase) { _, value in client.setActive(value == .active) }
             .overlay { if phase != .active { Color(uiColor: .systemBackground).ignoresSafeArea() } }
@@ -405,5 +458,14 @@ struct TeamWorkspaceScreen: View {
             .onDisappear { client.disconnect() }
         }.privacySensitive()
     }
-    private func submit() { client.pair(input); input = "" }
+    private func submit() { requestPair(input); input = "" }
+
+    private func requestPair(_ raw: String) {
+        if client.saved != nil, TeamEndpoint.invitation(raw) != nil {
+            pendingCode = raw
+            replacing = true
+        } else {
+            client.pair(raw)
+        }
+    }
 }

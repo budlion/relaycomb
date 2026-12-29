@@ -42,6 +42,52 @@ async function main() {
     for (const s of ['风险与待核对项','读写冲突','中断后恢复进度','批准修订方案','已采纳交付物','尚未组装'])
       assert.ok(content.includes(s), s);
     assert.equal(await page.locator('#viewer img').count(),0);
+    // Synthetic GitHub plan only. No dispatch or status lookup reaches a provider.
+    const host = await browser.newPage();
+    host.setDefaultTimeout(12000);
+    host.on('pageerror', e => errors.push(e.message));
+    const commands = [];
+    const plan = { repo:'example/demo', workflow:'ship.yml', version:'v2', sha:'a'.repeat(40) };
+    let receipt;
+    await host.route('**/state', async route => {
+      const response = await route.fetch({headers:{...route.request().headers(),'if-none-match':''}});
+      if (response.status() !== 200) return route.fulfill({response});
+      const data = await response.json();
+      const template = {kind:'git', target:'ship.yml', name:'Git CI/CD'};
+      for (const t of data.tasks) {
+        t.ready = [];
+        t.templates.release = template;
+        t.candidate = 'abc';
+        t.done.integrate = {patch:'example'};
+        t.done.release = {text:'已确认', handoff:{template}, receipt};
+        if (receipt) t.seq++;
+      }
+      await route.fulfill({response,json:{...data,runs:[],execute:false,writable:true,preview:'project'}});
+    });
+    await host.route('**/command', async route => {
+      const q = route.request().postDataJSON();
+      if (q.op === 'initialize') return route.continue();
+      commands.push(q.op);
+      if (q.op === 'releasePlan') return route.fulfill({json:{token:'plan',plan}});
+      if (q.op !== 'releaseStart') return route.abort();
+      receipt = {...plan,state:'unknown'};
+      return route.fulfill({json:receipt});
+    });
+    await host.goto(url);
+    await host.click('#canvas [data-stage="release"]');
+    await host.click('#lens [data-act=releasePlan]');
+    await host.fill('#modal [name=version]', plan.version);
+    await host.click('#modal [data-act=confirm]');
+    await host.waitForSelector('#modalTitle:focus');
+    const sheet = host.locator('#modal');
+    assert.match(await sheet.innerText(), /example[/]demo · ship[.]yml · v2/);
+    assert.equal(await sheet.locator('[data-act=confirm]').innerText(), '触发 GitHub 发布');
+    await host.keyboard.press('Enter');
+    assert.deepEqual(commands,['releasePlan']);
+    await sheet.locator('[data-act=confirm]').click();
+    await host.locator('#lens [data-act=releaseStatus]').filter({hasText:'关联原运行编号'}).waitFor();
+    assert.equal(await host.locator('#lens [data-act=releasePlan]').count(), 0);
+    assert.deepEqual(commands,['releasePlan','releaseStart']);
     assert.deepEqual(errors,[]);
     console.log('PASS approved Team report accessible from conversation, Markdown viewer and missing evidence');
   } finally {

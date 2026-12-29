@@ -52,6 +52,15 @@ struct TeamEndpoint: Codable, Equatable {
     }
 }
 
+/// Failed Keychain changes leave the previous grant and its draft intact.
+enum TeamPairingChange {
+    static func commit(_ update: () -> Bool, clearJournal: () -> Void) -> Bool {
+        guard update() else { return false }
+        clearJournal()
+        return true
+    }
+}
+
 /// Local-only encrypted snapshot, bound to this device's grant and SSH host.
 /// The directory is excluded from backups. File protection also gates reads while locked.
 struct TeamJournalFile {
@@ -77,7 +86,12 @@ struct TeamJournalFile {
         var values = URLResourceValues()
         values.isExcludedFromBackup = true
         try location.setResourceValues(values)
+        #if os(macOS)
+        // Host-only CLI tests cannot apply the iOS Data Protection class.
+        try sealed.write(to: file, options: .atomic)
+        #else
         try sealed.write(to: file, options: [.atomic, .completeFileProtection])
+        #endif
     }
 
     func read() throws -> String? {

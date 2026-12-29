@@ -1231,13 +1231,14 @@ export function createCommand({
       else if (command === 'preview' || engine) preview(engine);
     };
     // Only stage text. Never interrupt a draft, composition or unconfirmed command.
+    const canImportSuggestion = () => current() && !busy && !pending && !composing && !input.value && !getData().remote;
     function importSuggestion(text) {
-      if (!current() || busy || pending || composing || input.value || getData().remote) return false;
+      if (!canImportSuggestion()) return false;
       input.value = text;
       edit();
       return true;
     }
-    mounted = { signature, key, input, update, insert, listen, importSuggestion };
+    mounted = { signature, key, input, update, insert, listen, importSuggestion, canImportSuggestion };
     update();
     resize();
     if (cursor != null) {
@@ -1252,7 +1253,8 @@ export function createCommand({
     if (k && !mounted.input.readOnly) mounted.insert(getData().people[k] || titles[k], false);
     else mounted.input.focus();
   }
-  return { openCommand, syncCommand, importSuggestion: (text) => mounted?.importSuggestion(text) };
+  return { openCommand, syncCommand, canImportSuggestion: () => mounted?.canImportSuggestion(),
+    importSuggestion: (text) => mounted?.importSuggestion(text) };
 }
 
 

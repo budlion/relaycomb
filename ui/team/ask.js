@@ -6,7 +6,7 @@ const shortcut = '[data-act="ask-panel"]';
 
 
 // Separate, memory-only conversations. No command/API capability is passed to the query adapter.
-export function createAsk({ reduced, onOpen, root, context, modal, ic, esc, openBox, localOwner, importSuggestion }) {
+export function createAsk({ reduced, onOpen, root, context, modal, ic, esc, openBox, localOwner, importSuggestion, canImportSuggestion }) {
   const find = (s) => root.querySelector(s);
   const sessions = new Map();
   const saved = draftMap('ask');
@@ -72,7 +72,8 @@ export function createAsk({ reduced, onOpen, root, context, modal, ic, esc, open
   function position() {
     if (!visible()) return;
     const top = document.querySelector('#top').getBoundingClientRect();
-    root.style.setProperty('--ask-top', Math.max(8, top.bottom - 5) + 'px');
+    const insetTop = parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--team-inset")) || 0;
+    root.style.setProperty("--ask-top", Math.max(insetTop + 8, top.bottom - 5) + "px");
     const anchor = lens.getBoundingClientRect();
     const inset = innerWidth >= 1201 && anchor.width ? innerWidth - anchor.right : 8;
     root.style.right = Math.max(8, Math.min(inset, innerWidth - root.offsetWidth - 8)) + 'px';
@@ -284,13 +285,27 @@ export function createAsk({ reduced, onOpen, root, context, modal, ic, esc, open
         else modal.close();
       };
   }
+  function saveNote(v) {
+    if (!current.notes.includes(v)) current.notes.push(v);
+    save();
+    render();
+    find('.askSaved').focus({ preventScroll: true });
+  }
   function handoff(v) {
     if (!v.can || !localOwner()) return;
     const session = current,
       text = summary(v);
+    if (!canImportSuggestion()) {
+      return openBox('保留主对话草稿', '<p>主对话已有输入或正在处理指令。可先把这条回答存入随手问草稿。</p>' +
+        '<div class="info">' + lines(text) + '</div>', '存为草稿', () => {
+          if (session !== current || key(context()) !== scope) throw Error('当前需求已切换，请重新核对。');
+          modal.close();
+          saveNote(v);
+        });
+    }
     openBox(
       '交给超级节点',
-      `<div class="info">${lines(text)}</div><p>仅填入当前需求的主对话草稿，不会发送或执行。已有输入会保留。</p>`,
+      `<div class="info">${lines(text)}</div><p>仅填入当前需求的主对话草稿，不会发送或执行。</p>`,
       '确认填入',
       () => {
         if (!localOwner() || session !== current || key(context()) !== scope)
@@ -328,12 +343,7 @@ export function createAsk({ reduced, onOpen, root, context, modal, ic, esc, open
     if (op === 'more') reveal(b, find('.moreAsk'));
     if (op === 'prompt') ask(prompts[index]);
     if (op === 'actions') actions(b, v, index);
-    if (op === 'save') {
-      if (!current.notes.includes(v)) current.notes.push(v);
-      save();
-      render();
-      find('.askSaved').focus({ preventScroll: true });
-    }
+    if (op === 'save') saveNote(v);
     if (op === 'drafts') drafts();
     if (op === 'handoff') {
       dismiss(true);

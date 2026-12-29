@@ -2,6 +2,12 @@ package app.relaycomb.android;
 
 import static org.junit.Assert.*;
 
+import android.content.SharedPreferences;
+import java.lang.reflect.Proxy;
+import java.util.HashMap;
+import java.util.Map;
+import java.util.concurrent.atomic.AtomicBoolean;
+
 import com.jcraft.jsch.HostKeyRepository;
 import java.security.MessageDigest;
 import org.junit.Test;
@@ -10,6 +16,32 @@ public class TeamInviteTest {
     private static final String PIN = TeamInvite.encode(new byte[32]);
     private static final String CODE = "C" + PIN.substring(1);
     private static final String QR = "relaycomb-mobile:1:192.168.20.50:2122:9001:" + PIN + ":" + CODE;
+
+    @Test public void failedReplacementAndRemovalKeepOldPairingAndDraft() {
+        Map<String,String> old = Map.of("data","saved","iv","iv1","journal","draft");
+        Map<String,String> current = new HashMap<>(old);
+        AtomicBoolean fail = new AtomicBoolean(true);
+        // Simulate a disk failure after SharedPreferences has changed its cache.
+        ClassLoader loader = getClass().getClassLoader();
+        var editor = Proxy.newProxyInstance(loader, new Class<?>[]{SharedPreferences.Editor.class},
+                (self, method, args) -> {
+                    if (method.getName().equals("commit")) return !fail.getAndSet(false);
+                    if (method.getName().equals("remove") || args[1] == null) current.remove(args[0]);
+                    else current.put((String) args[0], (String) args[1]);
+                    return self;
+                });
+        var store = (SharedPreferences) Proxy.newProxyInstance(loader,new Class<?>[]{SharedPreferences.class},
+                (self, method, args) -> method.getName().equals("edit") ? editor : current.get(args[0]));
+        assertFalse(TeamVault.replace(store, "iv2", "new"));
+        assertEquals(old, current);
+        fail.set(true);
+        assertFalse(TeamVault.replace(store, null, null));
+        assertEquals(old, current);
+        assertTrue(TeamVault.replace(store, "iv2", "new"));
+        assertEquals(Map.of("data","new","iv","iv2"), current);
+        assertTrue(TeamVault.replace(store, null, null));
+        assertTrue(current.isEmpty());
+    }
 
     @Test public void storesOnlyResumeCredentials() {
         TeamInvite invite = TeamInvite.parse(QR, true);

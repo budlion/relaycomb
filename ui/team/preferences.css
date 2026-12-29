@@ -465,15 +465,26 @@
     border-right: 0;
     border-bottom: 1px solid var(--cp-line);
   }
+  .cp-dialog .cp-header {
+    position: absolute;
+    top: 6px;
+    right: 10px;
+    border: 0;
+    padding: 0;
+  }
+  .cp-dialog .cp-header-project { display: none; }
   .cp-dialog .cp-nav {
-    flex-direction: row;
-    overflow-x: auto;
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0,1fr)) auto;
     gap: 4px;
   }
   .cp-dialog .cp-tab {
     width: auto;
     flex: none;
-    padding: 6px 10px;
+    padding: 6px 4px;
+    justify-content: center;
+    text-align: center;
+    white-space: nowrap;
   }
   .cp-dialog .cp-body {
     padding: var(--panel-gap);
@@ -490,3 +501,8 @@
 
 /* Keep keyboard focus inside the scrolling strip. */
 .cp-dialog .cp-tab:focus-visible { outline-offset: -2px; }
+
+.cp-dialog:has(#cp-tab-project[aria-selected=true]) .cp-header-project { visibility: hidden; }
+@media (max-width: 370px) {
+  .cp-dialog .cp-nav { grid-template-columns: repeat(2,minmax(0,1fr)); }
+}

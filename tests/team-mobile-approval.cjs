@@ -43,6 +43,11 @@ async function main() {
     await page.goto(url);
     const act = async op => {
       await page.click('#conversation [data-act='+op+']');
+      await page.waitForSelector('#modalTitle:focus');
+      const count = posted.length;
+      await page.keyboard.press('Enter');
+      assert.ok(await page.locator('#modalTitle:focus').isVisible());
+      assert.equal(posted.length, count);
       await page.click('#modal [data-act=confirm]');
       await page.waitForSelector('#modal',{state:'hidden'});
     };

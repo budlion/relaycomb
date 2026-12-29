@@ -99,6 +99,7 @@ Object.assign(paths, {
   plus: 'M5 12h14M12 5v14',
   back: 'm15 5-7 7 7 7',
   menu: 'M4 6h16M4 12h16M4 18h12',
+  folder: 'M3 6a2 2 0 0 1 2-2h5l2 3h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2ZM3 10h18',
   fork: 'M6 3v12a5 5 0 1 0 5 5V12a5 5 0 0 1 5-5h5m-4-4 4 4-4 4',
 });
 const $ = (s) => document.querySelector(s);
@@ -238,7 +239,7 @@ new ResizeObserver(([entry]) => {
   const width = entry.contentRect.width;
   if (!width || !data || tab !== 'graph' || !$('#canvas .rc6g-port')) return;
   // A width change must not replace the focused disclosure between keydown and keyup.
-  if (!!$('#canvas .rc6g-compact') !== (width < 680)) render({ resizeOnly: true });
+  if (!!$('#canvas .rc6g-compact') !== (width < 680) || !!$('#canvas .rc6g-narrow') !== (width < 380)) render({ resizeOnly: true });
 }).observe($('#canvas'));
 const task = () => data.tasks.find((t) => t.id === id);
 const modeName = (m) => (m === 'parallel' ? '并行复核' : '质量通过后设计复核');
@@ -397,7 +398,7 @@ const openPlugins = workflowPlugins({ api, refresh, openBox, modal, esc, ic, fla
 // CSS follows both settings. Use the same policy for imperative animation.
 const reduced = () => document.documentElement.classList.contains('quiet') ||
   matchMedia('(prefers-reduced-motion: reduce)').matches;
-const { openCommand, syncCommand, importSuggestion } = createCommand({
+const { openCommand, syncCommand, importSuggestion, canImportSuggestion } = createCommand({
   openDispatchDoc: doc => desk.openDocument(doc),
   openLocalDispatch: async key => {
     await window.relayCombReadPending();
@@ -436,7 +437,7 @@ const quickAsk = createAsk({
   onOpen: () => desk.closeOverview(),
   reduced,
   root: $('#team-ask'),
-  modal, ic, esc, openBox, localOwner, importSuggestion,
+  modal, ic, esc, openBox, localOwner, importSuggestion, canImportSuggestion,
   context: () => {
     const activeTask = taskSafe();
     return {
@@ -1869,7 +1870,7 @@ function render({ resizeOnly = false } = {}) {
       ? ['design', 'approve', 'handoff', 'ui', ...(t.draft.impact?.compatible ? [] : ['tech', 'core'])]
       : [];
     const first = !graph.firstChild || lastScreen !== id;
-    const key = JSON.stringify([id, states, k, affected, graph.clientWidth < 680]);
+    const key = JSON.stringify([id, states, k, affected, graph.clientWidth < 680, graph.clientWidth < 380]);
     if (graphKey !== key) {
       drawGraph(graph, states, k, affected, focus, (key) => focus(key.split('.')[0], null, key));
       desk.tick();
@@ -2166,7 +2167,7 @@ function updateReviewGuard() {
   if (alert.textContent !== message) alert.textContent = message;
   confirm.disabled = !revisit;
   confirm.dataset.act = revisit ? 'reviewLatest' : 'confirm';
-  confirm.textContent = revisit ? '查看 r' + current.rev : '确认';
+  confirm.textContent = revisit ? '查看 r' + current.rev : '批准 r' + openReview.rev;
 }
 function openBox(title, body, yes, fn) {
   openReview = null;
@@ -2194,14 +2195,17 @@ function openBox(title, body, yes, fn) {
     for (const [field, id] of journalFields) if (drafts.get(id) === field.value) drafts.delete(id);
   };
   modal.querySelectorAll('.review-document').forEach(mountDocument);
-  // A read-only sheet starts on its title. Tab still reaches Close first.
-  const initial = modal.querySelector('[autofocus], input:not([type=checkbox]), textarea, select, [data-act=confirm]')
-    || modal.querySelector('#modalTitle');
+  // Opening a decision with Enter must never also approve it on key repeat.
+  const titleElement = modal.querySelector('#modalTitle');
+  const initial = modal.querySelector(':is(input, textarea, select)[autofocus]:enabled')
+    || modal.querySelector('input:enabled:not([type=checkbox],[type=hidden]), textarea:enabled, select:enabled')
+    || titleElement;
   if (!modal.open) {
     initial.autofocus = true;
     modal.showModal();
   }
   initial.focus({ preventScroll: true });
+  if (document.activeElement !== initial) titleElement.focus({ preventScroll: true });
 }
 function saveDraft() {
   if (!modal.open) return;
@@ -2414,7 +2418,7 @@ function dialogFor(op, k) {
     ],
     approve: [
       '批准 r' + t.rev + '？',
-      '确认需求与交互稿。' + approvalHint(t,data) + '。',
+      '仅批准本版需求与交互稿，不含发布。' + approvalHint(t,data) + '。',
     ],
     defer: ['搁置本次变更？', '保留原有工作和提案历史。'],
     integrate: ['组装候选？', '生成补丁供审查，项目文件保持原状。'],
@@ -2445,7 +2449,7 @@ function dialogFor(op, k) {
       (op === 'auto' || op === 'run'
         ? detail('已限定的文件', Object.values(t.paths).flat().join('\n'), true)
         : ''),
-    '确认',
+    op === 'approve' ? '批准 r' + t.rev : '确认',
     () =>
       send(
         op,
@@ -2569,7 +2573,7 @@ document.addEventListener('click', async (e) => {
         (revoking ? '该设备将不能再批准本次方案。' : approving ?
           '仅批准当前版本，不含发布。自动执行的任务将继续，可能产生模型费用。' :
           '仅此版本，5 分钟内有效一次。批准后自动任务可继续调用模型。发布仍需在主机确认。') + '</p>',
-        revoking ? '撤销授权' : approving ? '确认批准' : '限时授权', async () => {
+        revoking ? '撤销授权' : approving ? '批准 r' + t.rev : '限时授权', async () => {
           await api(body);
           modal.close();
           await refresh(true);

@@ -37,7 +37,7 @@ const TOOLS = new Map([
 // The dependency map, its labels and the roster use one coordinate system.
 // Space below each stage belongs to the people assigned to it, including idle
 // advisors on human gates. Extra stages grow the canvas, not the node size.
-function layout(st, compact) {
+function layout(st, compact, narrow) {
   const mid = CANVAS_W / 2,
     left = compact ? 284 : 236,
     right = CANVAS_W - left;
@@ -52,8 +52,8 @@ function layout(st, compact) {
   const releaseY = qaY + (atRelease ? 192 : 152);
   const positions = {
     lead: [mid, 66],
-    impact: [compact ? 250 : 175, 66],
-    art: [compact ? 510 : 585, 66],
+    impact: [narrow ? mid - 100 : compact ? 250 : 175, 66],
+    art: [narrow ? mid + 100 : compact ? 510 : 585, 66],
     pm: [left, 252],
     design: [right, 252],
     approve: [mid, 402],
@@ -599,7 +599,8 @@ function contacts(doc, svg, stages, compact, selected) {
   for (const stage of stages) {
     if (stage.id === 'lead') continue;
     const side = stage.x > mid ? 1 : -1;
-    const edge = stage.kind === 'slot' ? (compact ? 52 : 76) : 46;
+    const advisor = stage.id === 'impact' || stage.id === 'art';
+    const edge = advisor && Math.abs(stage.x - mid) === 100 ? 38 : stage.kind === 'slot' ? (compact ? 52 : 76) : 46;
     const outside = stage.id.startsWith('role_') || stage.y === 66;
     const end = stage.x + (outside ? -side : side) * edge;
     const y = stage.y === 66 ? 66 : stage.y - 12;
@@ -744,7 +745,8 @@ export function drawGraph(host, states, selected, impacted, select, onMember) {
   const hostId = getHostId(host);
 
   const compact = host.clientWidth < 680;
-  const { stages, links, gutter, height } = layout(st, compact);
+  const narrow = host.clientWidth < 380;
+  const { stages, links, gutter, height } = layout(st, compact, narrow);
   const names = new Map(stages.map((stage) => [stage.id, stage.title]));
   const flows = messages(host, st, names);
   const prevPort = host.querySelector('.rc6g-port');
@@ -785,6 +787,7 @@ export function drawGraph(host, states, selected, impacted, select, onMember) {
   canvas.style.width = CANVAS_W + gutter * 2 + 'px';
   canvas.style.setProperty('--rail-offset', gutter + 'px');
   root.classList.toggle('rc6g-compact', compact);
+  root.classList.toggle('rc6g-narrow', narrow);
 
   const wireSvg = svgEl(doc, 'svg', {
     class: 'rc6g-wires',
@@ -869,7 +872,7 @@ export function drawGraph(host, states, selected, impacted, select, onMember) {
         chip.dataset.focusKey = chip.dataset.act;
         chip.title = stage.title + ' · 重试失败的任务';
         chip.setAttribute('aria-label', chip.title);
-        locate(chip, { x:stage.x + (slot ? (compact ? 40 : 63) : 34), y:stage.y - (slot ? 29 : 39) });
+        locate(chip, { x:stage.x + (narrow && stage.y === 66 ? 0 : slot ? (compact ? 40 : 63) : 34), y:stage.y - (slot ? 29 : 39) });
         canvas.appendChild(chip);
       }
       if (changed) button.classList.add('rc6g-updated');

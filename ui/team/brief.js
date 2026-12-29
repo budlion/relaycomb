@@ -35,7 +35,7 @@ export function brief({ plugins = [], api, submit, openBox, esc, ic, flow, remot
             ? '<p>远程需求默认新建文件。若要选择已有源码，请在主机创建。</p>'
             : section(
                 'scope',
-                'fork',
+                'folder',
                 '选择已有文件',
                 '默认新建',
                 `<p>只读取你选中的源码，每个开发节点最多选 10 个文件。未选择的节点会自动新建文件。</p>

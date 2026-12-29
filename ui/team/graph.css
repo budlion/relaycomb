@@ -1009,3 +1009,11 @@ html.team-occluded *, html.team-occluded *::before, html.team-occluded *::after,
   background: light-dark(#fff4df, #412e17);
   border-color: currentColor;
 }
+
+/* Keep both advisory roles inside a 320px phone without scaling the graph. */
+.rc6g-narrow .rc6g-slot:is(.rc6g-pos-impact,.rc6g-pos-art) {
+  width: 76px;
+  padding-inline: 5px;
+  gap: 3px;
+}
+.rc6g-narrow .rc6g-advisors .rc6g-person:only-child { max-width: 78px; }

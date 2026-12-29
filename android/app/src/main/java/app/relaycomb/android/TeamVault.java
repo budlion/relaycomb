@@ -35,18 +35,36 @@ final class TeamVault {
         return generator.generateKey();
     }
 
-    synchronized void forget() { preferences.edit().clear().apply(); }
+    synchronized boolean hasPairing() { return preferences.contains("data"); }
+
+    // SharedPreferences updates its memory cache even when the disk write fails.
+    // Roll that cache back too, including the encrypted journal for the prior grant.
+    static boolean replace(SharedPreferences store, String iv, String data) {
+        String oldIv = store.getString("iv", null);
+        String oldData = store.getString("data", null);
+        String oldJournal = store.getString("journal", null);
+        if (store.edit().putString("iv", iv).putString("data", data).remove("journal").commit()) return true;
+        store.edit().putString("iv", oldIv).putString("data", oldData)
+                .putString("journal", oldJournal).commit();
+        return false;
+    }
+
+    synchronized boolean forget(TeamInvite expected) {
+        TeamInvite saved = load();
+        if (expected == null) {
+            // Only reset an unreadable record if it is still unreadable at confirmation.
+            if (saved != null || !hasPairing()) return false;
+        } else if (saved == null || !saved.saved().equals(expected.saved())) return false;
+        return replace(preferences, null, null);
+    }
 
     synchronized boolean save(TeamInvite invite) {
         try {
             Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
             cipher.init(Cipher.ENCRYPT_MODE, key());
             byte[] bytes = cipher.doFinal(invite.saved().getBytes(StandardCharsets.US_ASCII));
-            preferences.edit().clear().putString("iv", TeamInvite.encode(cipher.getIV()))
-                    .putString("data", TeamInvite.encode(bytes)).apply();
-            return true;
+            return replace(preferences, TeamInvite.encode(cipher.getIV()), TeamInvite.encode(bytes));
         } catch (Exception unavailable) {
-            forget();
             return false;
         }
     }
@@ -62,7 +80,6 @@ final class TeamVault {
             return TeamInvite.parse(new String(cipher.doFinal(decoder.decode(encoded)),
                     StandardCharsets.US_ASCII), false);
         } catch (Exception unavailable) {
-            forget();
             return null;
         }
     }

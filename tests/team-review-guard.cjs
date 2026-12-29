@@ -38,6 +38,10 @@ async function main() {
     await page.locator('.desk-review [data-act=approve]').click().catch(e => { throw Error(errors.join(", ") || e.message); });
     const modal = page.locator('#modal[open]');
     await modal.waitFor();
+    assert.ok(await modal.locator('#modalTitle:focus').isVisible());
+    await page.keyboard.press('Enter');
+    assert.equal(posts.length, 0);
+    assert.match(await modal.locator('[data-act=confirm]').innerText(), /^批准 r[0-9]+$/);
     staged = structuredClone(model);
     const modalText = await modal.innerText();
     const nextStep = await page.locator('.desk-review > small').textContent();
@@ -48,6 +52,8 @@ async function main() {
     ticket.done.pm.text = '新版说明';
     await modal.locator('[data-act=reviewLatest]').click();
     assert.match(await modal.innerText(), /新版说明/);
+    assert.equal(await modal.locator('[data-act=confirm]').innerText(), '批准 r' + ticket.rev);
+    assert.ok(await modal.locator('#modalTitle:focus').isVisible());
     await modal.locator('[data-act=confirm]').dispatchEvent('click', {detail:2});
     assert.equal(await modal.locator('[data-act=confirm]').isEnabled(), true);
     assert.equal(posts.length, 0);

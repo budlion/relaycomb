@@ -30,7 +30,10 @@ class TestMerge(unittest.TestCase):
         fixture.git(self.local.root, "commit", "-m", "accept both lanes only")
         self.remote = fixture.Team()
         self.remote.root = self.local.root.parent / "peer"
-        shutil.copytree(self.local.root, self.remote.root)
+        # Git may remove this transient lock between scandir and copy.
+        objects = self.local.root / ".git" / "objects"
+        shutil.copytree(self.local.root, self.remote.root,
+                        ignore=lambda path, _: {"maintenance.lock"} if os.fspath(path) == str(objects) else set())
         self.remote.store = fs_team.Store(self.remote.root, self.remote.root.parent / "peer-db")
         self.addCleanup(self.remote.store.db.close)
         self.key = str(uuid.uuid4())

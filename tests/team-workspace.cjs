@@ -159,6 +159,8 @@ async function main() {
     await input.fill('');
     await page.click('#top [data-desk=overview]');
     for (const [index, kind] of ['md', 'pdf', 'image', 'page', 'html'].entries()) {
+      const examples = page.locator('#overview details[data-group=examples]:not([open]) summary');
+      if (await examples.isVisible()) await examples.click();
       await page.click('[data-desk="example:' + index + '"]');
       await page.waitForSelector('.viewer-is-' + kind);
       if (kind === 'page') {
@@ -356,6 +358,40 @@ async function main() {
     await app.click('#cp-tab-shortcuts');
     assert.equal(await app.locator('#cp-panel-shortcuts h4').count(),3);
     await app.close();
+
+    // A native host must replace the second toolbar without losing its commands.
+    const host = await browser.newPage({viewport:{width:820,height:700}});
+    host.on('pageerror', e => errors.push(e.message));
+    host.setDefaultTimeout(5000);
+    await host.addInitScript(() => {
+      window.teamUnifiedToolbar = true;
+      document.addEventListener("DOMContentLoaded", () => document.documentElement.classList.add("native-team"));
+    });
+    await host.goto(url);
+    await host.waitForSelector('.team-unified .thread');
+    const command = name => host.evaluate(name => window.teamToolbar(name), name);
+    for (const width of [820, 1300]) {
+      await host.setViewportSize({width,height:700});
+      assert.equal(await host.locator('#top').isVisible(), false);
+      assert.equal((await host.locator('#conversation').boundingBox()).y, 52);
+      await command('tasks');
+      await host.waitForSelector('#modalTitle:focus');
+      await command('preferences');
+      assert.equal(await host.locator('dialog[open]').count(), 1);
+      await host.keyboard.press('Escape');
+      await command('preferences');
+      await host.waitForSelector('.cp-dialog[open]');
+      await host.keyboard.press('Escape');
+      await command('classic');
+      await host.waitForSelector('.shell:not(.workbench)');
+      await command('graph');
+      await command('chat');
+      await host.waitForSelector('.workbench');
+    }
+    await command('new');
+    await host.waitForSelector('dialog[open] textarea');
+    await host.keyboard.press('Escape');
+    await host.close();
 
     // Simulate the local WK bridge, with no permission to start a model.
     assert.equal(await page.locator('[data-desk=requestCalls]').count(), 0);

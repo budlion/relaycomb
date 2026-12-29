@@ -25,13 +25,14 @@ export function releasePanel(t, { note, ctl, owner }) {
         (status[r.stages[key]] || '待核验')).join(' · '));
     }
     body += note(summary);
+    if (r.state === 'unknown') body += note('请求可能已送达。请关联原运行编号，不要重复发布。', 'amber');
     if (r.delayed) body += note('暂时无法核验。正在重连，不会重新触发工作流。');
   }
   if (!owner || !['git', 'local'].includes(handoff.template.kind)) return body;
   if (!r || r.state === 'failed')
     body += ctl('releasePlan', git ? '核对 GitHub 发布' : '生成候选交付包', 'send');
   else if (r.state === 'packed') body += ctl('releaseBundle', '下载交付包', 'down');
-  else if (r.state !== 'published') body += ctl('releaseStatus', '核验发布回执', 'check');
+  else if (r.state !== 'published') body += ctl('releaseStatus', r.run ? '核验发布回执' : '关联原运行编号', 'check');
   return body;
 }
 
@@ -68,10 +69,11 @@ export async function releaseAction(op, t, { api, refresh, openBox, modal, field
     '仅包含核准文件、补丁和交接单，不编译应用，不上传。'), '核对范围', async () => {
     const {token, plan} = await send('releasePlan', {version:value('version'), workflow:value('workflow')});
     if (!modal.open || !modal.querySelector('[name=version]')) return;
-    const description = [t.title, plan.repo, plan.workflow, plan.version, plan.sha || plan.candidate].filter(Boolean);
+    const destination = git ? [plan.repo, plan.workflow, plan.version].join(' · ') : t.id + '-' + plan.version + '.zip';
+    const description = note(destination) + note(t.title + ' · ' + (git ? '提交 ' + plan.sha : '候选 ' + plan.candidate));
     openBox(git ? '执行发布工作流？' : '生成交付包？',
-      note(description.join(' · ')) + (git ? note('将以当前 GitHub 账号触发该工作流，可能产生费用并公开发布。将自动读取进度和回执，重启后继续核验。','amber') : ''),
-      git ? '确认执行' : '生成', async () => {
+      description + (git ? note('将以当前 GitHub 账号触发该工作流，可能产生费用并公开发布。将自动读取进度和回执，重启后继续核验。','amber') : note('仅生成本地 ZIP，不编译、不上传。')),
+      git ? '触发 GitHub 发布' : '生成 ZIP', async () => {
         const result = await send('releaseStart', {token, confirm:true});
         modal.close();
         await refresh(true);

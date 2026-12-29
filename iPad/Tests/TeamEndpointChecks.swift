@@ -47,7 +47,11 @@ import Foundation
         precondition((try? journal.write(String(repeating: "文", count: 90000))) == nil)
         let retained = try journal.read()
         precondition(retained?.count == 256 * 1024)
-        TeamJournalFile.clear(root: temp)
+        let clear = { TeamJournalFile.clear(root: temp) }
+        precondition(!TeamPairingChange.commit({ false }, clearJournal: clear))
+        let afterFailure = try journal.read()
+        precondition(afterFailure == retained)
+        precondition(TeamPairingChange.commit({ true }, clearJournal: clear))
         let cleared = try journal.read()
         precondition(cleared == nil)
         print("Encrypted draft restore, device/project isolation, UTF-8 bound and removal passed")

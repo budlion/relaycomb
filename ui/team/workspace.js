@@ -445,8 +445,7 @@ export function createWorkspace({
     const stage = t ? explain(t) : '团队待命';
     let html =
       '<div class="deskrow"><b>执行概览</b><small>' +
-      running.length +
-      ' 位运行中' + (waiting.length ? ' · ' + waiting.length + ' 排队' : '') + '</small>' +
+      (running.length ? running.length + ' 位运行中' : '') + (waiting.length ? (running.length ? ' · ' : '') + waiting.length + ' 排队' : '') + '</small>' +
       action('overview', ic('close'), '收起执行概览') +
       '</div>';
     html +=
@@ -454,7 +453,7 @@ export function createWorkspace({
       (t
         ? action('current', ic('branch') + '<span>' + esc(t.title) + '</span><small>' + esc(t.id) + '</small>')
         : '<small>暂无需求</small>');
-    if (running.length < 2 || t?.ready.some(k => t.problems[k])) html += '<p>' + esc(stage) + '</p>';
+    if ((!reviewing && running.length < 2) || t?.ready.some(k => t.problems[k])) html += '<p>' + esc(stage) + '</p>';
     if (!t && localOwner() && d.preview === 'project') {
       const missing = Object.entries(d.defaults || {}).filter(([,keys]) =>
         Array.isArray(keys) && keys.length && !keys.some(k => d.available.includes(k)));
@@ -499,7 +498,7 @@ export function createWorkspace({
       : heading('本轮交付') + files;
     if (d.preview === 'sample') {
       html +=
-        '<details data-group="examples" open><summary>示例文件</summary>' +
+        '<details data-group="examples"><summary>示例文件 · 仅供体验</summary>' +
         examples
           .map(([, title, format, kind], index) =>
             action(
@@ -731,6 +730,30 @@ export function createWorkspace({
     ($('#top .layout-switch [aria-pressed=true]') || $('#dock textarea'))?.focus({ preventScroll: true });
   }
   window.teamLayout = setLayout;
+  // The host owns navigation only when it also supplies the toolbar.
+  const unified = window.teamUnifiedToolbar === true;
+  document.documentElement.classList.toggle('team-unified', unified);
+  window.teamToolbar = command => {
+    if (!unified || document.querySelector('dialog[open]')) return;
+    if (command === 'classic' || command === 'chat') return setLayout(command === 'classic');
+    if (command === 'overview') {
+      const show = legacy || panel.hidden;
+      if (legacy) setLayout(false);
+      if (shell.classList.contains('show-work') || shell.classList.contains('solo')) chat();
+      return overview(show);
+    }
+    if (['graph','history','recipe'].includes(command)) {
+      if (!legacy) {
+        dismiss();
+        viewer.graph();
+        shell.classList.add('show-work');
+      }
+      return navigate(command);
+    }
+    if (['new','tasks','preferences','ask-panel'].includes(command)) {
+      $('#top [data-act="' + command + '"]')?.click();
+    }
+  };
   function layoutSwitch() {
     if (document.documentElement.classList.contains('native-team')) return '';
     const segment = (classic, label) =>
@@ -745,7 +768,8 @@ export function createWorkspace({
   $('#dock').before(gate);
   function callControls(d) {
     const native = d.preview === 'project' && localOwner() && window.webkit?.messageHandlers?.teamCalls;
-    gate.hidden = !native || legacy || d.execute;
+    gate.hidden = unified || !native || legacy || d.execute;
+    if (unified) return '';
     if (!native) return '';
     if (d.execute)
       return '<div class="call-live"><span role="status">调用已开启</span>' +
@@ -764,6 +788,10 @@ export function createWorkspace({
   function sync(t, mode) {
     access = mode;
     const d = getData(), controls = callControls(d);
+    if (unified) {
+      const label = [t?.title || '选择需求', d.remote ? mode : ''].filter(Boolean).join(' · ');
+      if (document.title !== label) document.title = label;
+    }
     const scopeOf = item => JSON.stringify([d.project, item?.id, item?.rev]);
     const next = scopeOf(t);
     const previous = scope;
@@ -797,7 +825,7 @@ export function createWorkspace({
       : pending ? titles[pending] + '需核对'
       : primary ? (waitingForResource(primary) ? '排队中' : '执行中') : '';
     const target = awaitingReview ? 'current' : pending ? 'attention:' + pending : primary ? 'run:' + primary.id : '';
-    const attention = priority ? '<span class="dispatch-attention">' +
+    const attention = priority && !awaitingReview ? '<span class="dispatch-attention">' +
       action(target, esc(priority), '定位' + priority) + '</span>' : '';
     const header =
       btn(
