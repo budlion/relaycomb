@@ -10,6 +10,13 @@ export function brief({ api, submit, openBox, esc, ic, flow, remote = false, exe
   openBox(
     '新建需求',
     `<div class="brief">
+      <label class="brief-template">开发模板
+        <select name="developmentTemplate">
+          <option value="default">项目默认</option>
+          <option value="godot">Godot 游戏开发</option>
+        </select>
+      </label>
+      <small class="brief-preset-note" hidden>仅用于本次需求 · 14 个节点 · 默认新建 GDScript · 本地交接</small>
       <label>想让团队完成什么？
         <textarea name="goal" autofocus required maxlength="3000" rows="3"
           placeholder="例如，为任务看板加上搜索，支持按角色筛选"></textarea>
@@ -58,7 +65,7 @@ export function brief({ api, submit, openBox, esc, ic, flow, remote = false, exe
       }
       const picks = { core: [], ui: [] };
       for (const [file, lane] of selected) picks[lane].push(file);
-      return submit({ op: 'create', goal, items, ...(execute ? { auto: true } : remote ? {} : { autoOnEnable: true }), ...(selected.size ? { picks, base } : {}), flow });
+      return submit({ op: 'create', goal, items, ...(preset.value === 'godot' ? { developmentTemplate: 'godot' } : {}), ...(execute ? { auto: true } : remote ? {} : { autoOnEnable: true }), ...(selected.size ? { picks, base } : {}), flow });
     },
   );
 
@@ -66,6 +73,13 @@ export function brief({ api, submit, openBox, esc, ic, flow, remote = false, exe
   const root = modal.querySelector('.brief');
   const find = (s) => root.querySelector(s);
   const target = find('[name=goal]');
+  const preset = find('[name=developmentTemplate]');
+  const placeholder = target.placeholder;
+  preset.addEventListener('change', () => {
+    const game = preset.value === 'godot';
+    find('.brief-preset-note').hidden = !game;
+    target.placeholder = game ? '例如，修复风车后叶片旋转，读档后保留修复状态' : placeholder;
+  });
   const acceptance = find('.brief-criteria');
   const input = find('[name=items]');
   const criteria = () =>

@@ -446,7 +446,8 @@ export function createWorkspace({
       scope = next;
     }
     const title =
-      (t ? '<span class="project-name">' + esc(d.project) + '　/　</span>' : '') + esc(t?.title || d.project);
+      (t ? '<span class="project-name">' + esc(d.project) + '　/　</span>' : '') +
+      (t?.developmentTemplate === 'godot' ? 'Godot · ' : '') + esc(t?.title || d.project);
     $('#top').innerHTML =
       btn(
         'tasks',
