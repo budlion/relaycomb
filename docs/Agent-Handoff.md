@@ -87,3 +87,12 @@ Base 9e7b917. Scope is the local Team workbench. Keep the existing graph, owner 
 | RC-10 | Mac check-sample verifies native shortcut injection, team-workspace checks three shortcut groups |
 
 Offline scope excludes provider accounts, public GitHub dispatch, physical two-Mac networking, VoiceOver and extended performance measurement.
+
+## R50 · parallel members, release pipeline and restart continuity
+
+Base b451b31. Local implementation and isolated verification only. No external publishing, account use or installation.
+
+- A1. Standard members share the three CLI adapters. Repair partial migrations and retired rosters. Check three simultaneous processes on a JavaScript Git fixture, separate working directories and candidate selection in test_team_agents. Human review gates remain explicit.
+- A2. Codex connected the existing decision and confirmation views to workflow execution. Read the original run after restart. Require matching tag, SHA, workflow, build, test, publish and release evidence. Refuse ambiguous branches and duplicate versions. test_team_release exercises the API contract offline. team-release-workflow.rb executes the shipped shell steps with a temporary Node project and a stub publisher. team-workspace checks approval, cancellation, progress and missing proof.
+- A3. Claude Code proposed durable checkpoints and idempotency keys. Antigravity highlighted stale workers and optimistic locking. Codex kept the SQLite journal and fenced late results with a new run ID. An expired lease alone cannot prove the external CLI stopped. Require operator confirmation and validate the process group and baseline before resubmitting only the interrupted member. Test by interrupting one member after another returns. Restore document references rather than copying local attachments. Auto-reconnect only within existing grants. Test with team-recovery, test_team_lifecycle, test_team_tunnel and the Mac offline harness.
+- Limits. No live provider billing, real GitHub dispatch, personal Keychain writes or physical two-Mac test. A controller may reconnect after restart while the host remains available. Host restart ends authorization. Review offsets exclude embedded PDF internals and iframe form state.

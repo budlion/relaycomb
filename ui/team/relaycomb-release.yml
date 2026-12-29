@@ -1,0 +1,47 @@
+# Save as .github/workflows/relaycomb-release.yml on the default branch before starting a task.
+# Commit scripts/release-build.sh (writes dist/) and scripts/release-test.sh (exits nonzero on failure).
+name: RelayComb Release
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: relaycomb-release-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  verify:
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build
+        run: |
+          bash -e -o pipefail scripts/release-build.sh
+          test -n "$(find dist -type f -print -quit)"
+      - name: Test
+        run: bash -e -o pipefail scripts/release-test.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: verified
+          path: dist/
+          if-no-files-found: error
+  publish-release:
+    needs: verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: verified
+          path: dist/
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tar -czf release.tar.gz -C dist .
+          gh release create "$GITHUB_REF_NAME" release.tar.gz --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes

@@ -2,6 +2,8 @@
 import base64
 import io
 import unittest
+import time
+from datetime import datetime, timezone
 import zipfile
 from unittest.mock import patch
 
@@ -30,6 +32,7 @@ class Release(unittest.TestCase):
         self.posts = 0
         self.outcome = "success"
         self.remote = "wrong"
+        self.published = datetime.now(timezone.utc).isoformat()
 
     def call(self, op, **args):
         t = self.team.t()
@@ -53,15 +56,37 @@ class Release(unittest.TestCase):
             if self.outcome == "lost":
                 raise github._Problem("timeout")
             return dict(workflow_run_id=16)
-        if "/commits/" in path:
-            return dict(sha=self.remote)
+        if "/git/ref/heads/" in path:
+            if self.outcome == "collision":
+                return dict(ref="refs/heads/v1")
+            raise github._Problem("missing", "missing")
+        if "/git/ref/tags/" in path:
+            return dict(ref="refs/tags/v1", object=dict(type="commit", sha=self.remote))
         if "/workflows/" in path:
             return dict(id=7, state="active", path=".github/workflows/ship.yml")
+        if "/jobs?" in path:
+            steps = []
+            for name in ("build", "test", "publish"):
+                step = dict(name=name.title(), conclusion="success")
+                steps.append(step)
+                if name == self.outcome:
+                    step.update(status="in_progress", conclusion=None)
+                    break
+                if name == "test" and self.outcome == "skipped":
+                    step.update(conclusion="skipped")
+            return dict(jobs=[dict(name="CI", steps=steps)])
         if "/runs/" in path:
+            if self.outcome == "offline":
+                raise github._Problem("offline")
+            self.visible = self.outcome == "success"
             return dict(id=16, head_sha=self.sha, head_branch="v1", workflow_id=7, event="workflow_dispatch",
-                        status="completed", conclusion=self.outcome)
+                        created_at=datetime.now(timezone.utc).isoformat(),
+                        status="in_progress" if self.outcome in ("build", "test") else "completed",
+                        conclusion="failure" if self.outcome == "failure" else "success")
         self.assertIn("/releases/tags/v1", path)
-        return dict(id=6, tag_name="v1", draft=False, published_at="2026-01-01T00:00:00Z")
+        if self.outcome != "already" and not getattr(self, "visible", False):
+            raise github._Problem("missing", "missing")
+        return dict(id=6, tag_name="v1", draft=False, published_at=self.published)
 
     def start(self):
         token = self.call("releasePlan", version="v1")["token"]
@@ -108,6 +133,70 @@ class Release(unittest.TestCase):
             self.outcome = "success"
             self.assertEqual(self.start()["state"], "waiting")
             self.assertEqual(self.posts, 2)
+
+    def test_automatic_recovery_without_redispatch(self):
+        self.tag()
+        self.remote = self.sha
+        with patch.object(github, "_api", self.api):
+            self.start()
+            self.assertEqual(self.team.store.summary()["running"], 1)
+            self.executor = Releases(self.team.store)
+            self.executor.interval = .02
+            self.outcome = "offline"
+            self.executor.watch()
+            try:
+                def wait_for(key, expected):
+                    for _ in range(250):
+                        with self.team.store.lock:
+                            receipt = self.team.t()["done"]["release"]["receipt"]
+                        if receipt.get(key) == expected:
+                            return
+                        time.sleep(.02)
+                    self.fail(str(receipt))
+                wait_for("delayed", True)
+                self.outcome = "build"
+                wait_for("stages", dict(build="in_progress"))
+                self.outcome = "test"
+                wait_for("stages", dict(build="success", test="in_progress"))
+                self.outcome = "publishing"
+                wait_for("state", "checking")
+                self.outcome = "success"
+                wait_for("state", "published")
+                self.assertEqual(self.team.store.summary()["running"], 0)
+                self.assertEqual(self.posts, 1)
+            finally:
+                self.executor.close()
+
+    def test_missing_tests_never_mark_published(self):
+        self.tag()
+        self.remote = self.sha
+        with patch.object(github, "_api", self.api):
+            self.start()
+            before = self.team.store.summary()["waiting"]
+            self.outcome = "skipped"
+            self.assertEqual(self.call("releaseStatus")["state"], "unverified")
+            self.assertEqual(self.team.store.summary()["waiting"], before + 1)
+            with self.assertRaises(ValueError):
+                self.start()
+
+    def test_ambiguous_ref_and_existing_release_block_dispatch(self):
+        self.tag()
+        self.remote = self.sha
+        with patch.object(github, "_api", self.api):
+            for outcome in ("collision", "already"):
+                self.outcome = outcome
+                with self.assertRaisesRegex(ValueError, "分支|已有发布"):
+                    self.start()
+            self.assertEqual(self.posts, 0)
+
+    def test_stale_receipt_rejected(self):
+        self.tag()
+        self.remote = self.sha
+        with patch.object(github, "_api", self.api):
+            self.start()
+            self.published = "2000-01-01T00:00:00Z"
+            with self.assertRaisesRegex(ValueError, "早于"):
+                self.call("releaseStatus")
 
     def test_cli_dispatch_rejected(self):
         with patch.object(github.shutil, "which", return_value="/mock/gh"), patch.object(github.subprocess, "run") as run:

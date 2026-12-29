@@ -1,4 +1,6 @@
 import SwiftUI
+import Security
+import LocalAuthentication
 
 enum RelayKind: String, CaseIterable {
     case ssh = "SSH"
@@ -55,6 +57,7 @@ enum RelayFailure: String, Error {
     let hosting: Bool
     var onDisconnect: (() -> Void)?
     private var connected = false
+    var isConnected: Bool { connected && master?.isRunning == true }
     private var master: Process?
     private var forwarder: Process?
     private var controlDir: URL?
@@ -119,6 +122,7 @@ enum RelayFailure: String, Error {
             throw RelayFailure.invite
         }
         defer { if !connected { stop() } }
+        ready = false
         let process = Process()
         if kind == .ssh {
             let dir = URL(fileURLWithPath: "/private/tmp/rc-\(UUID().uuidString)", isDirectory: true)
@@ -147,7 +151,7 @@ enum RelayFailure: String, Error {
             try pipe.fileHandleForWriting.write(contentsOf: Data((invite.token + "\n").utf8))
             DispatchQueue.global(qos: .utility).async { [weak self] in
                 let ok = output.fileHandleForReading.readData(ofLength: 6) == Data("READY\n".utf8)
-                DispatchQueue.main.async { [weak self] in self?.ready = ok }
+                DispatchQueue.main.async { [weak self] in if self?.master === process { self?.ready = ok } }
             }
             try await waitUntil(.tls) { ready }
         }
@@ -195,5 +199,67 @@ enum RelayFailure: String, Error {
                 ["-ISB", "helper", hosting ? "host" : "join", "relay.example.org:443", "45678"] else { return false }
         }
         return true
+    }
+}
+
+// Connection metadata and the bearer stay together in the local login keychain.
+// Only the opaque UUID is written to workspace-v1.json. Never restore hosting.
+
+struct RelayBookmark: Codable {
+    let route: String
+    let target: String
+    let value: String
+    let deadline: Date
+    static let lifetime: TimeInterval = 8 * 3600
+    static let delays = [1, 2, 4, 8, 16, 30]
+
+    init(_ kind: RelayKind, target: String, invite: RelayInvite, now: Date = Date()) {
+        route = kind.rawValue
+        self.target = target
+        value = invite.value
+        deadline = now.addingTimeInterval(Self.lifetime)
+    }
+
+    func valid(at now: Date = Date()) -> (RelayKind, RelayInvite)? {
+        guard now < deadline, deadline.timeIntervalSince(now) <= Self.lifetime,
+              let kind = RelayKind(rawValue: route), kind.accepts(target),
+              let invite = RelayInvite(value) else { return nil }
+        return (kind, invite)
+    }
+
+    private static func query(_ id: UUID) -> [String: Any] {
+        [kSecClass as String: kSecClassGenericPassword,
+         kSecAttrSynchronizable as String: false,
+         kSecAttrService as String: (Bundle.main.bundleIdentifier ?? "RelayCombTeam") + ".remote.v1",
+         kSecAttrAccount as String: id.uuidString]
+    }
+
+    func save() -> UUID? {
+        guard valid() != nil, let data = try? JSONEncoder().encode(self) else { return nil }
+        let id = UUID()
+        var item = Self.query(id)
+        item[kSecValueData as String] = data
+        item[kSecAttrLabel as String] = "RelayComb Team · 远程项目"
+        return SecItemAdd(item as CFDictionary, nil) == errSecSuccess ? id : nil
+    }
+
+    static func read(_ id: UUID) -> Self? {
+        var item = query(id)
+        item[kSecReturnData as String] = true
+        let context = LAContext()
+        context.interactionNotAllowed = true
+        item[kSecUseAuthenticationContext as String] = context
+        var raw: CFTypeRef?
+        guard SecItemCopyMatching(item as CFDictionary, &raw) == errSecSuccess,
+              let data = raw as? Data else { return nil }
+        guard let value = try? JSONDecoder().decode(Self.self, from: data), value.valid() != nil else {
+            forget(id)
+            return nil
+        }
+        return value
+    }
+
+    static func forget(_ id: UUID) {
+        SecItemDelete(query(id) as CFDictionary)
     }
 }

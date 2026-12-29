@@ -42,9 +42,14 @@ def config(db):
     if row:
         settings = json.loads(row[0])
         # Upgrade existing profiles without changing assignments, names or queued work.
-        if "lead.codex" not in settings["people"]:
-            for role in settings["templates"]:
-                settings["people"].setdefault(role + ".codex", _staff(settings)[0])
+        # A retired role can still be active in a historical task. Partial upgrades
+        # must repair that roster even when the lead already has a Codex member.
+        roles = [*settings["templates"], *(row["id"] for row in settings.get("retired", []))]
+        missing = [f"{role}.{tool}" for role in roles for tool in TOOLS_AVAILABLE
+                   if f"{role}.{tool}" not in settings["people"]]
+        if missing:
+            for member in missing:
+                settings["people"][member] = _staff(settings)[0]
             save(db, settings)
         return settings
     names = secrets.SystemRandom().sample(PEOPLE, len(GUIDES) * len(TOOLS_AVAILABLE))

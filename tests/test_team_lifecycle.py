@@ -143,6 +143,47 @@ class AdvisorLifecycle(unittest.TestCase):
         self.assertEqual(self.store.call_plan(False)["count"], 0)
         self.assertIsNone(self.store.reserve())
 
+    def test_partial_upgrade_retains_retired_role_for_inflight_codex_assignment(self):
+        old = self.add("设计评估师")
+        task = self.create()
+        self.command("retireRole", step=old)
+        with self.store.tx():
+            profile = json.loads(self.store.db.execute("SELECT data FROM team_profile").fetchone()[0])
+            del profile["people"][old + ".codex"]
+            self.store.db.execute("UPDATE team_profile SET data=?", (json.dumps(profile),))
+        self.store.db.close()
+        self.open_store()
+        self.command("assign", task, step=old, tools=["codex"])
+        self.assertEqual(self.store.view()["people"][old + ".codex"], self.complete(task, old)["worker"])
+        self.assertNotIn(old, self.store.view()["defaults"])
+
+    def test_graceful_exit_holds_only_unfinished_member_until_confirmation(self):
+        started = threading.Event()
+
+        class Wait:
+            def call(self, tool, stage, context, run, register, stop):
+                register(42)
+                started.set()
+                stop.wait(5)
+                raise RuntimeError("shutdown")
+
+        host = Host(self.store, Wait())
+        host.start()
+        try:
+            task = self.command("create", goal="支持搜索", flow=1, auto=True)
+            host.wake.set()
+            self.assertTrue(started.wait(3))
+        finally:
+            host.close()
+        self.store.recover(execute=True)
+        self.assertIsNone(self.store.reserve())
+        run = self.store.view()["runs"][0]
+        self.assertEqual("unknown", run["status"])
+        self.assertTrue(run["canResume"])
+        with self.assertRaises(ValueError):
+            host.command(dict(op="resumeInterrupted", run=run["id"], confirmed=True), remote=True)
+        self.assertNotIn("pm", self.store.get(task)["done"])
+
     def test_retirement_keeps_existing_task_identity_history_and_pending_work(self):
         old = self.add("Apple 设计师")
         self.command("agents", step=old, tools=["agy"])

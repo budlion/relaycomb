@@ -348,6 +348,7 @@ async function main() {
     if (process.env.O) await local.screenshot({path:process.env.O+'/stop.png'});
     await stop.click();
     assert.equal(await local.evaluate(() => window.requests[0].action), 'stopCalls');
+    let interrupted = false;
     await local.unroute('**/state');
     await local.route('**/state', async route => {
       const response = await route.fetch();
@@ -362,7 +363,7 @@ async function main() {
         data.available = [...new Set(Object.values(t.agents).flat())];
         t.messages = [{id:'peer',peer:'tech',role:'design',speaker:'Reed',rev:t.rev,member,
           question:'进度如何展示？',answer:'**显示章节**'}];
-        data.runs.push({id:t.id+'tech',stage:'tech',tool,status:'running',task:t.id,rev:t.rev,
+        data.runs.push({id:t.id+'tech',stage:'tech',tool,status:interrupted?'unknown':'running',canResume:interrupted,task:t.id,rev:t.rev,
           started:Math.floor(Date.now()/1000)-78});
       }
       await route.fulfill({response,json:{...data,execute:true,writable:true,preview:'project'}});
@@ -403,16 +404,26 @@ async function main() {
     await local.click('#lens .delivery > summary');
     await local.click('#lens [data-act="outputs:pm"]');
     await local.locator('.viewer-is-text pre').filter({hasText:'version'}).waitFor();
+    interrupted = true;
+    await local.reload();
+    await local.click('#canvas [data-stage="tech"]');
+    await local.click('#lens [data-act^="resumeInterrupted:"]');
+    assert.match(await local.innerText('#modal'), /已完成的成员不会重跑/);
+    await local.keyboard.press('Escape');
     await local.unroute('**/state');
     const operations = [];
-    let receipt;
+    let receipt, approved = false;
     await local.route('**/state', async route => {
       const response = await route.fetch();
       if (response.status() !== 200) return route.fulfill({response});
       const data = await response.json();
       for (const t of data.tasks) {
-        t.ready = [];
-        t.done.release = { text:'已确认', handoff:{template:{kind:'local'}}, receipt };
+        t.ready = approved ? [] : ['release'];
+        t.templates.release = {kind:'local', name:'本地打包', target:''};
+        t.candidate = 'abc';
+        t.done.integrate = {patch:'example'};
+        if (approved) t.seq++;
+        if (approved) t.done.release = { text:'已确认', handoff:{template:{kind:receipt?.run?'git':'local'}}, receipt };
         if (receipt) t.seq++;
       }
       await route.fulfill({response,json:{...data,runs:[],execute:false,writable:true,preview:'project'}});
@@ -420,6 +431,11 @@ async function main() {
     await local.route('**/command', async route => {
       const q = route.request().postDataJSON();
       if (q.op === 'initialize') return route.continue();
+      if (q.op === 'decision') {
+        assert.equal(q.candidate,'abc');
+        approved = true;
+        return route.fulfill({json:{id:q.id}});
+      }
       operations.push(q.op);
       if (q.op === 'releasePlan') return route.fulfill({json:{token:'plan',plan:{version:q.version,candidate:'abc'}}});
       if (q.op === 'releaseBundle') return route.fulfill({json:{zip:'UEsFBgAAAAAAAAAAAAAAAAAAAAAAAA=='}});
@@ -431,6 +447,12 @@ async function main() {
     });
     await local.reload();
     await local.click('#canvas [data-stage="release"]');
+    await local.click('#lens [data-act=decision]');
+    await local.fill('#modal [name=text]','已验收，准备本地交付包');
+    await local.click('#modal [data-act=confirm]');
+    await local.waitForSelector('#modal [name=version]');
+    assert.deepEqual(operations,[]);
+    await local.keyboard.press('Escape');
     await local.click('#lens [data-act=releasePlan]');
     await local.fill('#modal [name=version]', 'v1');
     await local.click('#modal [data-act=confirm]');
@@ -442,6 +464,15 @@ async function main() {
     const download = local.waitForEvent('download');
     await local.click('#lens [data-act=releaseBundle]');
     assert.match((await download).suggestedFilename(), /-v1[.]zip$/);
+    receipt = {state:'waiting', version:'v1', run:42, stages:{build:'success',test:'in_progress'}};
+    await local.reload();
+    await local.click('#canvas [data-stage="release"]');
+    await local.locator('#lens').filter({hasText:'自动化测试 执行中'}).waitFor();
+    assert.match(await local.innerText('#canvas'),/自动化测试中/);
+    if (process.env.O) await local.screenshot({path:process.env.O+'/release.png'});
+    receipt = {...receipt, state:'unverified'};
+    await local.reload();
+    await local.waitForFunction(() => window.relayCombPending?.()?.reason.includes('待核对流水线'));
     await local.close();
     assert.deepEqual(errors, []);
     console.log(

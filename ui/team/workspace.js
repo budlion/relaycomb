@@ -1,3 +1,4 @@
+import { draftMap, hasJournal, beforeDraftFlush } from './drafts.js';
 import { laneEvidence } from './lanes.js';
 import { createViewer } from './viewer.js';
 import { openPreferences } from './preferences.js';
@@ -42,6 +43,7 @@ export function createWorkspace({
   peopleFor,
   memberStatus,
   getData,
+  loadArchive,
   getTab,
   navigate,
   openSetup,
@@ -174,7 +176,42 @@ export function createWorkspace({
           .join('')
       : '';
   }
+  const review = draftMap('review');
+  function rememberReview(key, state) {
+    if (!hasJournal()) return;
+    if (!state.refs.length) return review.delete(key);
+    // Bound journal growth and retain the active tab even when the user has many files open.
+    const refs = state.refs.slice(-24);
+    if (state.active && !refs.some(ref => ref.id === state.active))
+      refs[0] = state.refs.find(ref => ref.id === state.active);
+    const value = JSON.stringify({...state, refs});
+    if (review.get(key) === value) return;
+    review.delete(key);
+    review.set(key, value);
+    while (review.size > 8) review.delete(review.keys().next().value);
+  }
+  function restoreDocument(t, ref) {
+    const doc = artifacts.find(doc => doc.id === ref.id && doc.revision === ref.revision);
+    if (doc) return doc;
+    // History lives in the event store. Resolve only event numbers owned by this task.
+    let parts;
+    try { parts = JSON.parse(ref.id); } catch { return; }
+    if (!Array.isArray(parts) || parts.length !== 7 || !t) return;
+    const [,key,stage,suffix,revision,,part] = parts;
+    if (suffix || revision !== ref.revision) return;
+    const archivedEvent = t.events.find(event => event.hasDocuments && event.rev === revision &&
+      (key ? String(event.seq) === key : revision !== t.rev));
+    if (!archivedEvent) return;
+    const requested = scope;
+    const seq = String(archivedEvent.seq);
+    return async () => {
+      const record = await loadArchive(seq);
+      if (requested !== scope || record.task !== t.id || record.rev !== revision) return;
+      return archived(record,seq).filter(doc => doc.stage === stage)[part];
+    };
+  }
   const viewer = createViewer({
+    onCheckpoint:rememberReview,
     onFiles: localFiles,
     onOpen: () => {
       $('#workbar [data-desk=history]')?.setAttribute('aria-pressed', 'false');
@@ -187,6 +224,7 @@ export function createWorkspace({
     onGraph: graph,
     onQuote: quote,
   });
+  beforeDraftFlush(viewer.checkpoint);
   const action = (id, body, title = '') =>
     `<button type="button" data-desk="${id}" ${title ? 'aria-label="' + esc(title) + '" title="' + esc(title) + '"' : ''}>${body}</button>`;
   $('#workbar').insertAdjacentHTML(
@@ -368,8 +406,9 @@ export function createWorkspace({
           .join('') + '</details>';
     }
     html += '<section class="local-files"></section>';
-    const rest = d.tasks.filter(x => x !== t && !x.done.release &&
-      (x.draft || x.ready.some(k => x.problems[k] || x.choices?.[k]?.length ||
+    const rest = d.tasks.filter(x => x !== t && (x.done.release
+      ? ['unknown','failed','unverified'].includes(x.done.release.receipt?.state)
+      : x.draft || x.ready.some(k => x.problems[k] || x.choices?.[k]?.length ||
         ['approve','release','integrate','qa','review'].includes(k))));
     if (rest.length)
       html +=
@@ -567,17 +606,21 @@ export function createWorkspace({
     const d = getData(), controls = callControls(d);
     const scopeOf = item => JSON.stringify([d.project, item?.id, item?.rev]);
     const next = scopeOf(t);
-    if (scope !== next) {
-      if (scope) {
-        pendingExample?.abort();
-        dismiss();
-        viewer.switchScope(scope, next, new Set(d.tasks.map(scopeOf)));
-      } else viewer.switchScope(next, next, new Set(d.tasks.map(scopeOf)));
-      scope = next;
-    }
-    if (lastTask !== t) {
+    const previous = scope;
+    scope = next;
+    if (lastTask !== t || previous !== next) {
       artifacts = collectDocuments(t,d);
       lastTask = t;
+    }
+    if (previous !== next) {
+      if (previous) {
+        pendingExample?.abort();
+        dismiss();
+      }
+      let saved;
+      try { saved = JSON.parse(review.get(JSON.stringify([d.project,t?.id])) || 'null'); } catch {}
+      viewer.switchScope(previous || next, next, new Set(d.tasks.map(scopeOf)), saved,
+        ref => restoreDocument(t,ref));
     }
     if (legacy) {
       $('#top .tools').insertAdjacentHTML('beforeend', controls + layoutSwitch());

@@ -272,9 +272,9 @@ function roundedRoute(points) {
   return d + ' L' + path.at(-1).join(' ');
 }
 
-const URGENT_RE = /需核对|待核实|需返工|返工|失败|驳回|阻断|阻塞|异常|冲突|待你|待确认|待签收|等回执|待决定/;
+const URGENT_RE = /待核对|需核对|待核实|需返工|返工|失败|驳回|阻断|阻塞|异常|冲突|待你|待确认|待签收|等回执|待决定/;
 const ACTIVE_RE =
-  /进行中|开发中|执行中|处理中|评审中|复核中|验收中|测试中|运行中|监听中|工作中|已就绪|可集成/;
+  /构建中|发布中|回执重连中|等待发布回执|等待外部执行|进行中|开发中|执行中|处理中|评审中|复核中|验收中|测试中|运行中|监听中|工作中|已就绪|可集成/;
 const DONE_RE =
   /已通过|已批准|已完成|已交付|已确认|已签收|已发布|已合并|已集成|已定义|已归档|方案|Codex|通过|完成/;
 const LATER_RE =
@@ -838,7 +838,7 @@ export function drawGraph(host, states, selected, impacted, select, onMember) {
     function markProgress(button) {
       button.dataset.status = statusText;
       const info = st.nodeActions?.[stage.id];
-      const live = info?.started || ['执行中','并行中'].includes(statusText);
+      const live = info?.started || ['执行中','并行中','构建中','自动化测试中','发布中'].includes(statusText);
       if (live) {
         button.classList.add('rc6g-running');
         if (info?.started) button.dataset.since = String(info.started);
@@ -1046,7 +1046,7 @@ function messages(host, st, names) {
     const items = (st.flows || []).filter(f => f && names.has(f.from) && names.has(f.to) && f.text);
     const bar = el(doc, 'details', 'rc6g-activity');
     const toggle = el(doc, 'summary');
-    const count = Object.keys(tones).filter(k => /执行中|进行中|运行中|处理中|开发中|评审中|复核中|测试中|验收中/.test(st[k])).length;
+    const count = Object.keys(tones).filter(k => /构建中|发布中|执行中|进行中|运行中|处理中|开发中|评审中|复核中|测试中|验收中/.test(st[k])).length;
     const urgent = Object.values(tones).filter(t => t === 'urgent').length;
     const label = [count && count + ' 运行中', urgent && urgent + ' 待处理'].filter(Boolean).join(' · ');
     const state = el(doc, 'b', urgent ? 'attention' : '', label || '动态');

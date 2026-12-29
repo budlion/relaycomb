@@ -30,6 +30,7 @@ from fs_team_profiles import workflows
 UI = Path(__file__).resolve().parents[1] / "ui" / "team"
 ASSETS = {
     "/release.js": ("release.js", "text/javascript"),
+    "/relaycomb-release.yml": ("relaycomb-release.yml", "text/plain"),
     # Synthetic examples only. HTML is text until rendered in a sandboxed frame.
     "/examples/requirement.md": ("examples/requirement.md", "text/plain"),
     "/examples/review.pdf": ("examples/review.pdf", "application/pdf"),
@@ -89,11 +90,14 @@ class Host:
 
     def start(self):
         self.store.recover(execute=bool(self.transport))
+        if getattr(self, "preview", "") == "project":
+            self.releases.watch()
         if self.transport:
             self.thread.start()
 
     def close(self):
         self.closed.set()
+        self.releases.close()
         self.checks.close()
         if self.control.worker:
             self.control.worker.join()
@@ -136,6 +140,8 @@ class Host:
                 self.store.finish(key, error="Git 基线变化，未调用工具。请恢复原提交或建立新需求。")
                 return
             if stop.is_set():
+                if self.closed.is_set() and self.store.interrupt(key):
+                    return
                 self.store.finish(key, error="已停止")
                 return
             def progress(label):
@@ -148,7 +154,7 @@ class Host:
 
             ctx = json.loads(run["input"])
             stage = run["stage"]
-            if stage in TOOLS or stage.startswith("role_"):
+            if (stage in TOOLS or stage.startswith("role_")) and "peer_reply" not in ctx:
                 with self.store.lock:
                     t = self.store.get(run["task"])
                     ctx["peer_roles"] = [k for k in TOOLS if k != stage and k not in ("art", "impact")]
@@ -199,6 +205,8 @@ class Host:
                         raise ToolFailure("本轮已补问一次，仍需更多信息，请补充任务要求后重试。")
             self.store.finish(key, text, session)
         except Exception as err:
+            if self.closed.is_set() and self.store.interrupt(key):
+                return
             self.store.finish(key, error=tool_message(run["tool"], err))
         finally:
             with self.store.lock:
@@ -404,6 +412,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self.answer(404, {})
         except (ValueError, TypeError, KeyError, RecursionError) as exc:
             self.answer(400, {"error": str(exc)[:200] if type(exc) is ValueError else "无效请求"})
+        except (BrokenPipeError, ConnectionResetError):
+            # A closing WebView can abandon an in-flight response.
+            return
         except (OSError, RuntimeError):
             self.answer(500, {"error": "无法完成本地操作"})
 

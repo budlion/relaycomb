@@ -2,6 +2,8 @@
 import base64
 import hashlib
 import io
+import json
+from datetime import datetime
 import re
 import secrets
 import threading
@@ -33,8 +35,16 @@ def _bundle(task, version):
 def _check_tag(root, plan):
     repo, version = plan["repo"], plan["version"]
     require(github.local_repo(root) == repo, "项目远端已更改")
-    ref = github._api(f"repos/{repo}/commits/{quote('refs/tags/' + version, safe='')}")
-    require(ref.get("sha") == plan["sha"], "远程版本标签与本地核准提交不一致")
+    ref = github._api(f"repos/{repo}/git/ref/tags/{version}")
+    require(ref.get("ref") == "refs/tags/" + version, "远程版本标签不符")
+    obj = ref.get("object")
+    if isinstance(obj, dict) and obj.get("type") == "tag":
+        # Annotated tags point to a tag object rather than directly to the commit.
+        oid = obj.get("sha")
+        require(isinstance(oid, str) and re.fullmatch("[0-9a-f]{40}", oid))
+        obj = github._api(f"repos/{repo}/git/tags/{oid}").get("object")
+    require(isinstance(obj, dict) and obj.get("type") == "commit" and obj.get("sha") == plan["sha"],
+            "远程版本标签与本地核准提交不一致")
 
 
 def _target(root, task, p):
@@ -67,6 +77,19 @@ def _target(root, task, p):
             and source(root, sha, list(changes)) == changes, "版本标签内容与核准候选不一致")
     plan.update(repo=repo, sha=sha, workflow=workflow)
     _check_tag(root, plan)
+    # Dispatch accepts both branch and tag names. Never run an ambiguous ref,
+    # or dispatch again if a previous run published before a later step failed.
+    for path, message in (
+        (f"git/ref/heads/{version}", "同名远端分支会与标签冲突，请使用独立版本标签"),
+        (f"releases/tags/{version}", "该版本已有发布记录，请先核对，勿重复发布"),
+    ):
+        try:
+            github._api(f"repos/{repo}/{path}")
+        except github._Problem as exc:
+            if exc.status != "missing":
+                raise
+        else:
+            raise ValueError(message)
     info = github._api(f"repos/{repo}/actions/workflows/{quote(workflow)}")
     require(info.get("state") == "active" and info.get("path") == ".github/workflows/" + workflow,
             "发布工作流未启用或路径不符")
@@ -74,11 +97,94 @@ def _target(root, task, p):
     return plan
 
 
+def _timestamp(value):
+    try:
+        stamp = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+        require(stamp.tzinfo is not None)
+        return stamp.timestamp()
+    except (ValueError, OverflowError):
+        raise ValueError("回执时间无效") from None
+
+
+def _progress(data):
+    # Accept named jobs or named steps. Never infer test success from overall CI success.
+    jobs = data.get("jobs")
+    require(isinstance(jobs, list), "无法读取 CI 阶段")
+    stages = {}
+    names = {"build": "build", "test": "test", "publish": "publish",
+             "构建": "build", "测试": "test", "发布": "publish"}
+    require(data.get("total_count", len(jobs)) == len(jobs), "工作流任务过多，无法完整核验")
+    for job in jobs:
+        require(isinstance(job, dict) and isinstance(job.get("steps", []), list))
+        for item in [job, *job.get("steps", [])]:
+            require(isinstance(item, dict))
+            stage = names.get(str(item.get("name")).strip().lower())
+            if not stage:
+                continue
+            state = item.get("conclusion") or item.get("status")
+            if stage not in stages or stages[stage] == "success":
+                stages[stage] = state if state in ("success", "queued", "in_progress", "skipped") else "failure"
+    return stages
+
+
 class Releases:
     def __init__(self, store):
         self.store = store
         self.lock = threading.Lock()
         self.pending = None
+
+        self.changed = threading.Event()
+        self.stop = threading.Event()
+        self.worker = None
+        self.interval = 20
+
+    def watch(self):
+        self.worker = threading.Thread(target=self._watch, daemon=True)
+        self.worker.start()
+
+    def close(self):
+        self.stop.set()
+        self.changed.set()
+        if self.worker:
+            self.worker.join()
+
+    def _watch(self):
+        # A restart resumes only receipt reads explicitly approved at dispatch.
+        # A lost POST must be reconciled by run ID, never automatically replayed.
+        seen = None
+        records = []
+        due = {}
+        while not self.stop.is_set():
+            self.changed.clear()
+            with self.store.lock:
+                if seen != self.store.version:
+                    seen = self.store.version
+                    records = []
+                    for row in self.store.db.execute("SELECT data FROM tasks"):
+                        t = json.loads(row[0])
+                        r = t.get("done", {}).get("release", {}).get("receipt")
+                        if r and r.get("watch") and r.get("run") and r["state"] in ("waiting", "checking"):
+                            records.append(r)
+                    due = {r["attempt"]: due.get(r["attempt"], (0, 0)) for r in records}
+            for r in records:
+                if self.stop.is_set():
+                    return
+                key = r["attempt"]
+                when, errors = due[key]
+                if when > time.monotonic():
+                    continue
+                try:
+                    self._status(r, None)
+                    errors = 0
+                except (ValueError, github._Problem, OSError):
+                    errors = min(errors + 1, 5)
+                    if not self.stop.is_set() and not r.get("delayed"):
+                        try:
+                            self._save(dict(r, delayed=True), "回执核验中断，将自动重试", r)
+                        except ValueError:
+                            pass  # A simultaneous manual refresh won the comparison.
+                due[key] = (time.monotonic() + self.interval * 2**errors, errors)
+            self.changed.wait(min(self.interval, 5))
 
     def _read(self, p):
         t = self.store.get(p["id"])
@@ -96,6 +202,7 @@ class Releases:
             record["updated"] = int(time.time())
             release["receipt"] = record
             self.store.log(t, message + " · " + record["version"], record)
+        self.changed.set()
         return record
 
     def command(self, p):
@@ -118,7 +225,7 @@ class Releases:
             require(hashlib.sha256(data).hexdigest() == old["digest"])
             return dict(zip=base64.b64encode(data).decode())
         if op == "releaseStatus":
-            require(old and old["channel"] == "git" and old["state"] in ("waiting", "unknown", "checking"))
+            require(old and old["channel"] == "git" and old["state"] in ("waiting", "unknown", "checking", "unverified"))
             return self._status(old, p.get("run"))
         require(not old or old["state"] == "failed", "已有发布记录，请先核验回执")
         if op == "releasePlan":
@@ -137,7 +244,7 @@ class Releases:
             data = _bundle(t, plan["version"])
             record.update(state="packed", digest=hashlib.sha256(data).hexdigest())
             return self._save(record, "候选交付包已生成", old)
-        record.update(state="unknown")
+        record.update(state="unknown", watch=True)
         self._save(record, "提交工作流，等待回执", old)
         path = f"repos/{plan['repo']}/actions/workflows/{plan['workflowId']}/dispatches"
         try:
@@ -155,18 +262,33 @@ class Releases:
         run = old.get("run") or supplied
         require(type(run) is int and run > 0, "请从 GitHub Actions 填写运行编号")
         _check_tag(self.store.root, old)
+        require(not self.stop.is_set())
         path = "repos/" + old["repo"]
         info = github._api(f"{path}/actions/runs/{run}")
         require(info.get("id") == run and info.get("workflow_id") == old["workflowId"]
                 and info.get("head_sha") == old["sha"] and info.get("event") == "workflow_dispatch"
                 and info.get("head_branch") == old["version"], "工作流回执与项目、版本或候选不符")
-        record = dict(old, run=run, state="waiting")
+        if not old.get("run"):
+            require(_timestamp(info.get("created_at")) >= old["started"] - 5, "该运行早于发布确认")
+        record = dict(old, run=run, state="waiting", watch=True)
+        record.pop("delayed", None)
+        record.pop("reason", None)
+        require(not self.stop.is_set())
+        stages = _progress(github._api(f"{path}/actions/runs/{run}/jobs?per_page=100"))
+        record["stages"] = stages
         message = "等待外部执行"
+        for step, label in (("build", "构建"), ("test", "自动化测试"), ("publish", "发布")):
+            if stages.get(step) == "in_progress":
+                message = label + "中"
         if info.get("status") == "completed":
             if info.get("conclusion") != "success":
                 record.update(state="failed", reason=str(info.get("conclusion"))[:40])
                 message = "工作流失败"
+            elif not all(stages.get(k) == "success" for k in ("build", "test", "publish")):
+                message = "缺少构建、测试或发布成功的记录，请核对工作流"
+                record.update(state="unverified", reason=message)
             else:
+                require(not self.stop.is_set())
                 record.update(state="checking")
                 message = "工作流完成，等待发布回执"
                 try:
@@ -177,6 +299,7 @@ class Releases:
                 else:
                     require(release.get("tag_name") == old["version"])
                     if release.get("draft") is False and release.get("published_at"):
+                        require(_timestamp(release["published_at"]) >= old["started"] - 5, "发布记录早于本次确认")
                         record.update(state="published", releaseId=github._identifier(release),
                                       publishedAt=release["published_at"])
                         message = "已发布"

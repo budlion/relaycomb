@@ -1,7 +1,16 @@
 // A handoff is a decision. Only a host-verified receipt can change its state.
 const labels = { packed: '已打包', waiting: '等待外部执行', checking: '等待发布回执',
-  unknown: '需核对运行编号', failed: '发布失败', published: '已发布' };
-export const releaseLabel = t => labels[t?.done.release?.receipt?.state] || '决定已记录';
+  unverified: '待核对流水线', unknown: '需核对运行编号', failed: '发布失败', published: '已发布' };
+const stages = {build:'构建', test:'自动化测试', publish:'发布'};
+export function releaseLabel(t) {
+  const r = t?.done.release?.receipt;
+  if (r?.delayed) return '回执重连中';
+  if (r?.state === 'waiting') {
+    const active = Object.keys(stages).find(k => r.stages?.[k] === 'in_progress');
+    if (active) return stages[active] + '中';
+  }
+  return labels[r?.state] || '决定已记录';
+}
 
 export function releasePanel(t, { note, ctl, owner }) {
   const { receipt: r, handoff } = t.done.release;
@@ -10,7 +19,13 @@ export function releasePanel(t, { note, ctl, owner }) {
   if (r) {
     const summary = [r.version, r.repo || '本地交付包', r.workflow, r.run && '#' + r.run,
       r.publishedAt, r.reason, r.digest && 'SHA-256 ' + r.digest].filter(Boolean).join(' · ');
+    if (r.stages) {
+      const status = {success:'通过',failure:'失败',skipped:'跳过',in_progress:'执行中',queued:'等待'};
+      body += note(Object.entries(stages).map(([key,title]) => title + ' ' +
+        (status[r.stages[key]] || '待核验')).join(' · '));
+    }
     body += note(summary);
+    if (r.delayed) body += note('暂时无法核验。正在重连，不会重新触发工作流。');
   }
   if (!owner || !['git', 'local'].includes(handoff.template.kind)) return body;
   if (!r || r.state === 'failed')
@@ -49,13 +64,13 @@ export async function releaseAction(op, t, { api, refresh, openBox, modal, field
   const form = field('version',git ? '已推送的版本标签' : '交付包版本',receipt?.version || '',true) +
     (git && !target.target ? field('workflow','发布工作流文件名（仅有一个时可留空）','',true) : '');
   openBox(git ? '核对 GitHub 发布' : '本地打包', form + note(git ?
-    '只读取 GitHub 配置。标签提交必须与核准补丁完全匹配，工作流需支持 workflow_dispatch。' :
+    '只读取 GitHub 配置。标签提交必须与核准补丁完全匹配，工作流需支持 workflow_dispatch，构建、测试和发布的任务或步骤分别命名为 Build、Test、Publish。' :
     '仅包含核准文件、补丁和交接单，不编译应用，不上传。'), '核对范围', async () => {
     const {token, plan} = await send('releasePlan', {version:value('version'), workflow:value('workflow')});
     if (!modal.open || !modal.querySelector('[name=version]')) return;
     const description = [t.title, plan.repo, plan.workflow, plan.version, plan.sha || plan.candidate].filter(Boolean);
     openBox(git ? '执行发布工作流？' : '生成交付包？',
-      note(description.join(' · ')) + (git ? note('将以当前 GitHub 账号触发该工作流，可能产生费用并公开发布。请核对仓库、版本和工作流。','amber') : ''),
+      note(description.join(' · ')) + (git ? note('将以当前 GitHub 账号触发该工作流，可能产生费用并公开发布。将自动读取进度和回执，重启后继续核验。','amber') : ''),
       git ? '确认执行' : '生成', async () => {
         const result = await send('releaseStart', {token, confirm:true});
         modal.close();

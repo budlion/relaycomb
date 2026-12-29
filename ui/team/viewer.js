@@ -94,8 +94,26 @@ function staticHTML(text) {
   return '<!doctype html>' + doc.documentElement.outerHTML;
 }
 
-export function createViewer({ tabs, view, onGraph, onQuote, onFiles, onOpen } = {}) {
-  // Per-WebView only. Never serialize local files or their blob URLs.
+export function createViewer({ tabs, view, onGraph, onQuote, onFiles, onOpen, onCheckpoint } = {}) {
+  // Content and object URLs never leave this WebView. Only tab references are journaled.
+  let scopeKey, scrollTimer, restoring = false, reselect;
+  function checkpoint() {
+    clearTimeout(scrollTimer);
+    if (!onCheckpoint || !scopeKey || restoring) return;
+    if (body?.clientHeight && !displayed.missing)
+      displayed.positions[body.dataset.mode] = [body.scrollLeft, body.scrollTop];
+    const refs = Array.from(items.values(), t => ({
+      id: t.id, revision:t.revision, positions:t.positions, source:t.source, narrow:t.narrow,
+      local:t.local, fingerprint:t.fingerprint,
+    }));
+    onCheckpoint(scopeKey, {active, revision:currentRevision, refs});
+  }
+  view.addEventListener('scroll', e => {
+    if (e.target !== body) return;
+    clearTimeout(scrollTimer);
+    scrollTimer = setTimeout(checkpoint, 200);
+  }, true);
+
   const parked = new Map();
   let items = new Map();
   let active = null, currentRevision;
@@ -170,7 +188,7 @@ export function createViewer({ tabs, view, onGraph, onQuote, onFiles, onOpen } =
       body.hidden = true;
       body.inert = true;
     } else {
-      if (body.clientHeight) displayed.positions[body.dataset.mode] = [body.scrollLeft, body.scrollTop];
+      if (body.clientHeight && !displayed.missing) displayed.positions[body.dataset.mode] = [body.scrollLeft, body.scrollTop];
       body.remove();
     }
     body = displayed = null;
@@ -197,6 +215,29 @@ export function createViewer({ tabs, view, onGraph, onQuote, onFiles, onOpen } =
   }
 
   function content(tab, mode) {
+    if (tab.load) {
+      const serial = generation;
+      const loading = message('正在读取历史交付…');
+      // Fetch only the visible archive, never every attachment on app launch.
+      const resolve = tab.load;
+      resolve().catch(() => null).then(result => {
+        if (serial !== generation || displayed !== tab || !loading.isConnected) return;
+        tab.load = null;
+        if (result) {
+          open({...result, id:tab.id}, {source:tab.source, narrow:tab.narrow, positions:tab.positions});
+        } else render();
+      });
+      return loading;
+    }
+    if (tab.missing) {
+      const box = message(tab.local ? '重新选择原文件，继续上次评审。' : '交付记录已变化，请从需求记忆查看原版本。');
+      if (tab.local) {
+        const retry = button('viewer-act', '重新选择');
+        retry.onclick = () => pick(tab.id);
+        box.append(retry);
+      }
+      return box;
+    }
     if (mode === 'text') return el('pre', 'viewer-source', tab.text);
     if (mode === 'md') {
       const section = el('details', 'viewer-md');
@@ -246,6 +287,7 @@ export function createViewer({ tabs, view, onGraph, onQuote, onFiles, onOpen } =
     parkBody();
     const tab = active == null ? null : items.get(active);
     view.hidden = !tab;
+    checkpoint();
     onFiles?.();
     if (tab) onOpen?.();
     graphTab.classList.toggle('viewer-on', !tab);
@@ -261,7 +303,8 @@ export function createViewer({ tabs, view, onGraph, onQuote, onFiles, onOpen } =
       return;
     }
     const switchable = tab.kind === 'md' || tab.kind === 'html' || tab.kind === 'page';
-    const mode = switchable && tab.source ? 'text' : tab.kind;
+    const mode = tab.missing ? 'missing' : switchable && tab.source ? 'text' : tab.kind;
+    review.hidden = quote.hidden = !!tab.missing;
     device.hidden = !['html', 'page'].includes(mode);
     device.textContent = tab.narrow ? '全宽' : '窄屏';
     displayed = tab;
@@ -275,7 +318,7 @@ export function createViewer({ tabs, view, onGraph, onQuote, onFiles, onOpen } =
     body.style.width = '100%';
     heading.textContent = tab.title;
     heading.title = tab.title;
-    toggle.hidden = !switchable;
+    toggle.hidden = !switchable || !!tab.missing;
     toggle.textContent = tab.source ? '预览' : '原文';
     toggle.setAttribute('aria-pressed', String(Boolean(tab.source)));
     body.className = 'viewer-body viewer-is-' + mode;
@@ -295,6 +338,7 @@ export function createViewer({ tabs, view, onGraph, onQuote, onFiles, onOpen } =
     release(tab);
     tab.node.remove();
     items.delete(id);
+    if (active !== id) checkpoint();
     onFiles?.();
     if (!items.size) {
       active = null;
@@ -337,7 +381,7 @@ export function createViewer({ tabs, view, onGraph, onQuote, onFiles, onOpen } =
     tab.shut.setAttribute('aria-label', '关闭 ' + tab.title);
   }
 
-  function open({ id, title, text, kind, file, revision = currentRevision } = {}) {
+  function open({ id, title, text, kind, file, revision = currentRevision, missing, fingerprint } = {}, ref) {
     if (id == null) return false;
     const name = String(title || (isBlob(file) && file.name) || '未命名');
     const source = typeof text === 'string' ? text : '';
@@ -351,7 +395,7 @@ export function createViewer({ tabs, view, onGraph, onQuote, onFiles, onOpen } =
     else {
       const node = el('div', 'viewer-tab');
       const label = button('viewer-tab-label', '');
-      if (file && !String(id).startsWith('example:')) label.dataset.local = 'true';
+      if (String(id).startsWith('local:')) label.dataset.local = 'true';
       label.setAttribute('role', 'tab');
       const shut = button('viewer-tab-close', '×');
       node.append(label, shut);
@@ -370,6 +414,17 @@ export function createViewer({ tabs, view, onGraph, onQuote, onFiles, onOpen } =
       items.set(id, tab);
       strip.append(node);
     }
+    tab.local = String(id).startsWith('local:') ? name : undefined;
+    tab.missing = missing;
+    tab.load = null;
+    tab.fingerprint = fingerprint;
+    if (ref) {
+      tab.source = !!ref.source;
+      tab.narrow = !!ref.narrow;
+      for (const [mode, pos] of Object.entries(ref.positions || {}))
+        if (Object.hasOwn(ALIASES, mode) && Array.isArray(pos) && pos.length === 2 && pos.every(Number.isFinite))
+          tab.positions[mode] = pos;
+    }
     tab.originalTitle = name;
     tab.revision = revision;
     tab.text = source;
@@ -377,8 +432,10 @@ export function createViewer({ tabs, view, onGraph, onQuote, onFiles, onOpen } =
     tab.url = resolved === 'image' || resolved === 'pdf' ? blobURL(resolved, file) : '';
     tab.shut.title = '关闭';
     labelRevision(tab);
-    active = id;
-    render();
+    if (!restoring) {
+      active = id;
+      render();
+    }
     return true;
   }
 
@@ -394,14 +451,17 @@ export function createViewer({ tabs, view, onGraph, onQuote, onFiles, onOpen } =
     render();
   }
 
-  function switchScope(previous, next, valid) {
+  function switchScope(previous, next, valid, journal, resolve) {
+    checkpoint();
     generation++;
+    reselect = null;
     parkBody();
     strip.replaceChildren();
     // Group by project and task, keeping each tab's original revision visible.
     const group = key => JSON.stringify(JSON.parse(key).slice(0, 2));
     if (items.size) parked.set(group(previous), { items, active, revision: JSON.parse(previous)[2] });
-    const saved = parked.get(group(next));
+    scopeKey = group(next);
+    const saved = parked.get(scopeKey);
     parked.delete(group(next));
     currentRevision = JSON.parse(next)[2];
     const live = new Set([...valid].map(group));
@@ -417,11 +477,30 @@ export function createViewer({ tabs, view, onGraph, onQuote, onFiles, onOpen } =
       labelRevision(tab);
       strip.append(tab.node);
     }
+    if (!saved && journal && Array.isArray(journal.refs)) {
+      restoring = true;
+      try {
+        for (const ref of journal.refs.slice(0, 24)) {
+          if (typeof ref?.id !== 'string' || ref.id.length > 2048) continue;
+          if (ref.id.startsWith('local:') && typeof ref.local === 'string') {
+            open({id:ref.id, revision:ref.revision, title:ref.local, fingerprint:ref.fingerprint, missing:true}, ref);
+            continue;
+          }
+          const doc = resolve(ref);
+          if (typeof doc === 'function') {
+            open({id:ref.id, revision:ref.revision, title:'历史交付', missing:true},ref);
+            items.get(ref.id).load = doc;
+          } else if (doc) open(doc,ref);
+        }
+        if (journal.revision === currentRevision && items.has(journal.active)) active = journal.active;
+      } finally { restoring = false; }
+    }
     note('');
     render();
   }
 
-  function pick() {
+  function pick(id) {
+    reselect = typeof id === 'string' ? id : null;
     input.value = '';
     input.click();
   }
@@ -440,6 +519,8 @@ export function createViewer({ tabs, view, onGraph, onQuote, onFiles, onOpen } =
   input.addEventListener('change', async () => {
     const scope = generation;
     const files = Array.from(input.files || []);
+    const original = items.get(reselect);
+    reselect = null;
     input.value = '';
     for (const file of files) {
       const kind = KINDS[ext(file.name)];
@@ -454,11 +535,26 @@ export function createViewer({ tabs, view, onGraph, onQuote, onFiles, onOpen } =
       try {
         // Read now instead of lazily depending on a later disk grant for PDF/image tabs.
         const binary = kind === 'image' || kind === 'pdf';
-        const local = binary ? new File([await file.arrayBuffer()], file.name, {type:file.type}) : file;
+        const bytes = binary && await file.arrayBuffer();
+        const local = binary ? new File([bytes], file.name, {type:file.type}) : file;
         const text = binary ? '' : await file.text();
         if (scope !== generation) return;
-        seq += 1;
-        open({ id: 'local:' + seq + ':' + file.name, title: file.name, text, kind, file: local });
+        const fingerprint = crypto.subtle && Array.from(new Uint8Array(
+          await crypto.subtle.digest('SHA-256', bytes || new TextEncoder().encode(text))
+        )).map(v => v.toString(16).padStart(2,'0')).join('');
+        if (scope !== generation) return;
+        if (original && file === files[0]) {
+          if (!fingerprint || file.name !== original.local || fingerprint !== original.fingerprint || items.get(original.id) !== original) {
+            note('文件名或内容已变化，请用 + 另开标签。');
+            continue;
+          }
+          open({id:original.id, title:file.name, revision:original.revision, text, kind, file:local, fingerprint},
+            {source:original.source, narrow:original.narrow, positions:original.positions});
+        } else {
+          let id;
+          do { id = 'local:' + ++seq + ':' + file.name; } while (items.has(id));
+          open({ id, title:file.name, text, kind, file:local, fingerprint });
+        }
       } catch {
         if (scope !== generation) return;
         note('无法读取 ' + file.name + '，请重新选择。');
@@ -497,6 +593,7 @@ export function createViewer({ tabs, view, onGraph, onQuote, onFiles, onOpen } =
     activate,
     graph,
     switchScope,
+    checkpoint,
     pick,
     get current() {
       return active;

@@ -601,10 +601,10 @@ function nodeSummary(t, k, inline) {
         (canWork() ? ctl('meet', '召集讨论', 'chat', 'text') : '') +
         '</div>'
       : '') +
-    (k === 'release'
+    (k === 'release' && !t?.done.release?.receipt
       ? note(
           (spec.target ? spec.target + ' · ' : '') +
-          (t?.done.release?.receipt ? releaseLabel(t) : t?.done.release ? '决定已记录，尚未执行分发。'
+          (t?.done.release ? '决定已记录，尚未执行分发。'
             : '两项复核通过后，确认并导出发布交接单。分发需单独授权。'),
         )
       : '') +
@@ -747,6 +747,7 @@ function configure(t, k, isTemplate, workflows = [], suggested) {
             s.target,
           ) +
           '</select></label>' +
+          '<div class="workflow-example"><button type="button" data-act="workflowExample">下载构建、测试与发布工作流</button></div>' +
           '<label class="target">交接目标（可选）<input name="target" maxlength="160" value="' +
           esc(s.kind === 'git' ? '' : s.target) +
           '"></label>'
@@ -755,7 +756,7 @@ function configure(t, k, isTemplate, workflows = [], suggested) {
       field('instructions', '职责与交付要求', s.instructions) +
       note(
         release
-          ? '从当前提交中选择工作流。模板仅生成交接内容，不会发起推送或运行脚本。'
+          ? '选择已提交的工作流。发布前需确认仓库和标签。示例使用项目内的 scripts/release-build.sh 和 scripts/release-test.sh。'
           : '在节点执行或代问时使用。模板不会改变工具权限。',
       );
     bindSkillPicker(box);
@@ -764,7 +765,7 @@ function configure(t, k, isTemplate, workflows = [], suggested) {
     if (release) {
       function update() {
         const kind = input('kind').value;
-        box.querySelector('.workflow').hidden = kind !== 'git';
+        box.querySelector('.workflow').hidden = box.querySelector('.workflow-example').hidden = kind !== 'git';
         box.querySelector('.target').hidden = kind === 'git';
       }
       input('kind').onchange = () => {
@@ -995,7 +996,12 @@ function ticketState(t) {
     const live = runs.some((r) => r.status === 'running');
     return status(titles[k] + ' · ' + state(t, k), live ? 'wave' : 'queue', live ? 'live' : 'quiet');
   }
-  if (!ready.length) return status(releaseLabel(t), 'check');
+  if (!ready.length) {
+    const receipt = t.done.release?.receipt;
+    if (['failed', 'unknown', 'unverified'].includes(receipt?.state)) return status(releaseLabel(t),'warn','wait');
+    if (['waiting', 'checking'].includes(receipt?.state)) return status(releaseLabel(t),'wave','live');
+    return status(releaseLabel(t), 'check');
+  }
   if (ready.length > 1) return status(ready.length + ' 个阶段可领取', 'flow');
   const k = ready[0];
   return status(titles[k] + ' · ' + state(t, k), 'play');
@@ -1010,7 +1016,8 @@ function pendingTicket(t) {
   const problem = t.ready.find(k => t.problems[k]);
   const choice = t.ready.find(k => t.choices?.[k]?.length);
   const decision = t.ready.find(k => human[k]);
-  if (!t.draft && !paused && !problem && !choice && !decision &&
+  const needsReceipt = ['failed','unknown','unverified'].includes(t.done.release?.receipt?.state);
+  if (!needsReceipt && !t.draft && !paused && !problem && !choice && !decision &&
     (t.done.release || !t.ready.length || active(t).some(r => r.stage !== 'chat'))) return null;
   const stage = t.draft ? 'change' : paused?.stage || problem || choice || decision || stepNow(t);
   const reason = t.draft ? '修订待处理' : paused ? statuses[paused.status] :
@@ -1261,7 +1268,9 @@ function runInfo(r) {
 }
 function runLine(r) {
   const can = canWork() && pending(r) && (!data.remote || r.status !== 'unknown') && r.status !== 'stopping';
-  const control = r.status === 'paused' ? ctl('resume:' + r.id, '继续', '', '', !data.execute) : '';
+  const control = r.status === 'paused' ? ctl('resume:' + r.id, '继续', '', '', !data.execute) :
+    r.status === 'unknown' && r.canResume && localOwner() && data.execute
+      ? ctl('resumeInterrupted:' + r.id, '核实并续跑') : '';
   const op = r.status === 'unknown' ? ctl('reconcile:' + r.id, '核实') : ctl('stop:' + r.id, '停止');
   return row(
     (who(r.stage + '.' + r.tool) || titles[r.stage]) + ' · ' + statuses[r.status],
@@ -1386,8 +1395,7 @@ function inspect(t, k) {
     if (k === 'integrate') body += main('integrate', '组装候选补丁', 'nodes');
     if (k === 'release')
       body +=
-        note('两项复核已记录。此处只保存决定，不执行分发。') +
-        main('decision', '记录我的决定', 'checkCircle');
+        main('decision', '审核发布决定', 'checkCircle');
   }
   if (t.candidate && ['integrate', 'qa', 'review', 'release'].includes(k)) {
     body +=
@@ -1760,7 +1768,7 @@ function render({ resizeOnly = false } = {}) {
         note('调整复核顺序只影响新需求。') +
         group(...data.tasks.map((a) => row(a.id + ' · ' + a.title, modeName(a.mode), badge('v' + a.flow))))
       : inspect(t, k) +
-        (t && !data.execute && !disabledRetry(t, k)
+        (t && k !== 'release' && !data.execute && !disabledRetry(t, k)
           ? note(
               data.remote
                 ? '当前可登记和查看需求。如需执行，请主机开启调用并重新授权邀请。'
@@ -1926,6 +1934,11 @@ const check = (name, s, checked = false) =>
 let returnFocus;
 modal.addEventListener('close', () => {
   if (modal.open || document.querySelector('dialog[open]')) return;
+  // A queued close event must not take focus from a newly edited field.
+  if (document.activeElement !== document.body && document.activeElement !== returnFocus) {
+    returnFocus = null;
+    return;
+  }
   if (returnFocus?.isConnected && returnFocus.getClientRects().length) returnFocus.focus({preventScroll:true});
   else if (document.activeElement === document.body) $('#dock textarea')?.focus({preventScroll:true});
   returnFocus = null;
@@ -1969,8 +1982,8 @@ modal.addEventListener('cancel', saveDraft);
 function dialogFor(op, k) {
   const t = task(),
     flow = data.policy.version;
-  const identity = t ? { id: t.id, rev: t.rev, seq: t.seq, candidate: t.candidate } : {};
-  const send = (op, extra = {}) => submit({ op, ...identity, ...extra });
+  const snapshot = t ? { ...identity(t), candidate: t.candidate } : {};
+  const send = (op, extra = {}) => submit({ op, ...snapshot, ...extra });
   const value = (name) => modal.querySelector('[name="' + name + '"]').value.trim();
   const checked = (name) => modal.querySelector('[name="' + name + '"]')?.checked === true;
   const items = () => lines(value('items'));
@@ -2131,10 +2144,11 @@ function dialogFor(op, k) {
         }),
     );
   }
-  if (op === 'decision')
+  if (op === 'decision') {
+    const next = localOwner() && data.preview === 'project' && ['git','local'].includes(t.templates.release.kind);
     return openBox(
       '记录候选决定',
-      note('候选 c' + t.round + ' · ' + t.candidate.slice(0, 12) + '　保存决定后仅导出交接单。') +
+      note('候选 c' + t.round + ' · ' + t.candidate.slice(0, 12) + (next ? '　保存决定后核对范围，确认前不会执行。' : '　保存决定后仅导出交接单。')) +
         detail(
           '交接目标',
           (kinds[t.templates.release.kind] || '') + ' · ' + (t.templates.release.target || '默认目标'),
@@ -2147,12 +2161,17 @@ function dialogFor(op, k) {
           )
           .join('') +
         field('text', '决定与依据'),
-      '保存并导出交接单',
+      next ? '批准并核对范围' : '保存并导出交接单',
       async () => {
         await send(op, { text: value('text') });
-        if (task()?.id === t.id && task()?.done.release?.handoff) exportHandoff(task());
+        const current = task();
+        if (current?.id !== t.id || current.rev !== t.rev || !current.done.release?.handoff) return;
+        if (next && !current.done.release.receipt)
+          return releaseAction('releasePlan', current, { api, refresh, openBox, modal, field, note, identity, flash });
+        exportHandoff(current);
       },
     );
+  }
   const captions = {
     run: [
       '调用 ' + toolText(t, k) + '？',
@@ -2165,6 +2184,7 @@ function dialogFor(op, k) {
     defer: ['搁置本次变更？', '保留原有工作和提案历史。'],
     integrate: ['组装候选？', '生成补丁供审查，项目文件保持原状。'],
     stop: ['停止这次工作？', '停止确认前保留席位。'],
+    resumeInterrupted: ['确认旧进程已结束，续跑这位成员？', '将按原任务快照重新调用这位成员，可能再次计费。已完成的成员不会重跑。'],
     reconcile: ['已在主机核实原进程结束？', '确认后才允许释放旧席位。不能确定时请取消。'],
     auto: !data.execute && resumePending(t)
       ? ['取消自动领取？', '此需求将在开启调用后继续等待。']
@@ -2197,7 +2217,7 @@ function dialogFor(op, k) {
           ? { auto: data.execute && !t.auto }
           : op === 'run'
             ? { step: k }
-            : { run: k, confirmed: op === 'reconcile' },
+            : { run: k, confirmed: op === 'reconcile' || op === 'resumeInterrupted' },
       ),
   );
 }
@@ -2286,6 +2306,16 @@ document.addEventListener('click', async (e) => {
       busy = true;
       b.disabled = true;
       await action();
+      return;
+    }
+    if (op === 'workflowExample') {
+      const response = await fetch('/relaycomb-release.yml');
+      if (!response.ok) throw Error('无法读取发布工作流示例');
+      const link = document.createElement('a');
+      link.href = URL.createObjectURL(await response.blob());
+      link.download = 'relaycomb-release.yml';
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(link.href), 30000);
       return;
     }
     if (op === 'verifyCandidate' && localOwner()) {
@@ -2438,7 +2468,7 @@ document.addEventListener('click', async (e) => {
   }
 });
 const desk = createWorkspace({ic,svg,esc,btn,tiny,autoControl,titles,statuses,task,active,who,focus,flash,explain,stepNow,taskProgress,peopleFor,memberStatus,openSetup,openLibrary,localOwner,
- importSuggestion, getData:()=>data, getTab:()=>tab, navigate: (where)=>{tab=where;render()}, quickAsk});
+ importSuggestion, loadArchive:key=>api(null,true,'/archive/'+key), getData:()=>data, getTab:()=>tab, navigate: (where)=>{tab=where;render()}, quickAsk});
 let timerForPoll,
   polling = false;
 document.addEventListener('visibilitychange', () => {

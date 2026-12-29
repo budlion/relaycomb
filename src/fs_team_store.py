@@ -3,6 +3,7 @@
 import contextlib
 import hashlib
 import json
+import os
 from pathlib import Path
 import re
 import sqlite3
@@ -240,19 +241,74 @@ class Store:
             for item in entries:
                 require(isinstance(item, list) and len(item) == 3 and
                         all(isinstance(x, str) for x in item) and
-                        item[0] in ("main", "form", "ask") and len(item[1]) <= 4096)
+                        item[0] in ("main", "form", "ask", "review") and len(item[1]) <= 4096)
             content = encode(entries)
             require(len(content.encode()) <= 2 * 1024 * 1024)
             self.db.execute("INSERT OR REPLACE INTO private_drafts VALUES(?,?,?)", (project, version + 1, content))
             return dict(version=version + 1)
+
+    def _hold(self, r):
+        # Old / manually stopping runs remain reconcilable, never silently restart them.
+        marker = encode({"interrupted": True}) if r["status"] != "stopping" and r["stage"] != "chat" else None
+        self.db.execute("UPDATE runs SET status='unknown',result=? WHERE id=?", (marker, r["id"]))
+        self.log(self.get(r["task"]), "启动记录待核实，保留席位", r["id"])
+
+    def interrupt(self, key):
+        """Checkpoint a node interrupted by host shutdown, distinct from an explicit stop."""
+        with self.tx():
+            run = self.db.execute("SELECT * FROM runs WHERE id=?", (key,)).fetchone()
+            if not run or run["stage"] == "chat" or run["status"] not in ("reserved", "running"):
+                return False
+            self._hold(run)
+            return True
+
+    def _restart_member(self, t, old):
+        # A third-party CLI may have received an interrupted request. A human must attest
+        # that the previous work has stopped. Also refuse while its process group exists.
+        stage, tool = old["stage"], old["tool"]
+        require(old["status"] == "unknown" and old["result"] == encode({"interrupted": True})
+                and stage != "chat" and stage in allowed(t), "仅可续跑当前节点中断的成员")
+        require(tool in self.available and tool in assigned(t, stage), "请先核对成员和已安装工具")
+        require(old["rev"] == t["rev"] and old["base"] == t["base"] and self.on_baseline(t["base"]),
+                "版本或 Git 基线已变化，请重新核对")
+        if old["pid"] and old["pid"] > 0:
+            try:
+                os.killpg(old["pid"], 0)
+            except ProcessLookupError:
+                pass
+            except OSError:
+                raise ValueError("无法确认旧进程状态，暂不能续跑") from None
+            else:
+                raise ValueError("旧进程组仍在运行，请先核实")
+        ctx = json.loads(old["input"])
+        require(stage not in REVIEW or ctx.get("candidate") == t["candidate"], "复核候选已更新")
+        for msg in t["messages"]:
+            if msg.get("parentRun") != old["id"]:
+                continue
+            require(not any(r["id"] == msg["id"] for r in self.live(t["id"], "chat")),
+                    "请先处理该节点未完成的补问")
+            if msg.get("answer"):
+                ctx["peer_reply"] = dict(role=msg["role"], question=msg["question"], answer=msg["answer"])
+        # Replace this member only. A fresh ID fences late results; preserving the input
+        # retains targeted instructions and any replies even if the role was later edited.
+        new = uuid.uuid4().hex
+        batch = t.get("batch", {}).get(stage)
+        if batch:
+            require(batch.get(tool) == old["id"])
+            batch[tool] = new
+        now = int(time.time())
+        self.db.execute("UPDATE runs SET status='cancelled',ended=? WHERE id=?", (now, old["id"]))
+        self.db.execute("""INSERT INTO runs(id,task,stage,rev,base,tool,seat,status,queued,input)
+                           VALUES(?,?,?,?,?,?,?,'queued',?,?)""",
+                        (new, t["id"], stage, t["rev"], t["base"], tool, old["seat"], now, encode(ctx)))
+        self.log(t, "核实中断，按原输入续跑 · " + stage + " · " + tool, dict(previous=old["id"], run=new))
 
     def recover(self, execute=False):
         with self.tx():
             for r in self.db.execute(
                 "SELECT * FROM runs WHERE status IN ('reserved','running','stopping')"
             ).fetchall():
-                self.db.execute("UPDATE runs SET status='unknown' WHERE id=?", (r["id"],))
-                self.log(self.get(r["task"]), "启动记录待核实，保留席位", r["id"])
+                self._hold(r)
             self.db.execute("UPDATE runs SET status='paused' WHERE status='queued'")
             for row in self.db.execute("SELECT data FROM tasks").fetchall():
                 t = json.loads(row[0])
@@ -892,12 +948,16 @@ class Store:
             done["release"]["handoff"] = prof.handoff(t)
             self.flow(t, "release", "lead", "决定已记录", done["release"]["text"])
             self.log(t, "记录用户决定，未触发发布", done["release"])
-        elif op in ("stop", "reconcile", "resume"):
+        elif op in ("stop", "reconcile", "resume", "resumeInterrupted"):
             r = self.db.execute(
                 "SELECT * FROM runs WHERE id=? AND task=?", (clean(p.get("run"), 40), key)
             ).fetchone()
             require(r)
             state = r["status"]
+            if op == "resumeInterrupted":
+                require(execute and p.get("confirmed") is True, "请开启调用并确认旧进程已结束")
+                self._restart_member(t, r)
+                return
             if op == "reconcile":
                 require(state == "unknown" and p.get("confirmed") is True)
                 state = "cancelled"
@@ -1132,19 +1192,24 @@ class Store:
                 counts = dict(self.db.execute(
                     "SELECT status,COUNT(*) FROM runs WHERE ended IS NULL GROUP BY status"
                 ).fetchall())
-                total = waiting = 0
+                total = waiting = publishing = 0
                 busy = {r[0] for r in self.db.execute(
                     "SELECT DISTINCT task FROM runs WHERE ended IS NULL AND stage!='chat'"
                 )}
                 for row in self.db.execute("SELECT id,data FROM tasks WHERE id!=?", (prof.TEAM,)):
                     total += 1
                     task = json.loads(row["data"])
-                    if ("release" not in task["done"] and
+                    receipt = task["done"].get("release", {}).get("receipt", {})
+                    if receipt.get("state") in ("failed", "unknown", "unverified"):
+                        waiting += 1
+                    elif receipt.get("state") in ("waiting", "checking"):
+                        publishing += 1
+                    elif ("release" not in task["done"] and
                             (row["id"] not in busy or task["problems"] or task.get("choices"))):
                         waiting += 1
                 self._counts = dict(
                     total=total, waiting=waiting, queued=counts.get("queued", 0),
-                    running=sum(counts.get(k, 0) for k in ("running", "reserved", "stopping")),
+                    running=publishing + sum(counts.get(k, 0) for k in ("running", "reserved", "stopping")),
                     paused=counts.get("paused", 0) + counts.get("unknown", 0),
                 )
                 self._count_version = self.version
@@ -1199,8 +1264,10 @@ class Store:
             runs = [
                 dict(r)
                 for r in self.db.execute("""SELECT id,task,rev,stage,tool,seat,status,queued,
-                started,ended,session,pid FROM runs WHERE ended IS NULL OR id IN
-                (SELECT id FROM runs ORDER BY rowid DESC LIMIT 150) ORDER BY rowid DESC""")
+                started,ended,session,pid,(status='unknown' AND result IS ?) AS canResume
+                FROM runs WHERE ended IS NULL OR id IN
+                (SELECT id FROM runs ORDER BY rowid DESC LIMIT 150) ORDER BY rowid DESC""",
+                (encode({"interrupted": True}),))
             ]
             return dict(
                 project=self.root.name,

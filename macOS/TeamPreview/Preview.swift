@@ -61,6 +61,8 @@ private struct WorkspaceSnapshot: Codable {
     let version: Int
     let projects: [SavedProject]
     let current, lastVisited: String?
+    var remoteIDs: [UUID]?
+    var currentRemote: UUID?
 
     static var location: URL? {
         guard !checkingSample, let bundle = Bundle.main.bundleIdentifier else { return nil }
@@ -204,6 +206,11 @@ private final class SummaryReader: NSObject, URLSessionTaskDelegate {
     private var reader: SummaryReader?
     private var polling: Task<Void, Never>?
     private var missed = 0
+    private var bookmark: RelayBookmark?
+    private(set) var bookmarkID: UUID?
+    private var reconnect: Task<Void, Never>?
+    @Published private(set) var retryNumber = 0
+    @Published private(set) var recoveringLinks = Set<ObjectIdentifier>()
     private var child: Process?
     private var parentPipe: Pipe?
     private let runner = DispatchQueue(label: "app.relaycomb.team.host", qos: .userInitiated)
@@ -250,17 +257,38 @@ private final class SummaryReader: NSObject, URLSessionTaskDelegate {
         if case .revoked = state {
             disconnect("主机已撤销授权或邀请已过期。请向主机申请新邀请。")
         } else if missed >= 3 {
-            disconnect("连续三次未能连接主机，已断开本机通道。请确认主机仍在托管后重新连接。")
+            reconnectRemote()
         }
     }
 
     private func disconnect(_ message: String) {
+        forgetRemote()
         clearHost()
         error = message
     }
 
     static func checkRecovery() -> Bool {
         guard checkingSample else { return false }
+        let now = Date()
+        guard let invitation = RelayInvite(port: 4242, token: String(repeating:"z", count:43)) else { return false }
+        let entry = RelayBookmark(.tls, target:"example.org:443", invite:invitation, now:now)
+        guard let data = try? JSONEncoder().encode(entry),
+              let restored = try? JSONDecoder().decode(RelayBookmark.self, from:data),
+              restored.valid(at: now)?.1.value == invitation.value,
+              restored.valid(at: entry.deadline) == nil,
+              restored.valid(at: now.addingTimeInterval(-10)) == nil,
+              RelayBookmark(.ssh, target:"bad host", invite: invitation).valid() == nil,
+              RelayBookmark.delays.count == 6 else { return false }
+        // Exercise the retry state machine without waiting for the first
+        // delay. ProjectRelay.start refuses all --check-sample transports.
+        let interrupted = Session(project: nil, remoteName: "恢复连接")
+        interrupted.bookmark = restored
+        for _ in 0..<3 { interrupted.update(.unavailable) }
+        guard interrupted.retryNumber == 1, interrupted.reconnect != nil,
+              interrupted.bookmark?.value == invitation.value, !interrupted.callsEnabled else { return false }
+        interrupted.update(.revoked)
+        guard interrupted.retryNumber == 0, interrupted.reconnect == nil, interrupted.bookmark == nil,
+              interrupted.browser == nil, !interrupted.error.isEmpty else { return false }
         let demo = Session(project: nil, remoteName: "模拟远程")
         demo.update(.unavailable)
         demo.update(.unavailable)
@@ -275,6 +303,10 @@ private final class SummaryReader: NSObject, URLSessionTaskDelegate {
     }
 
     private func clearHost() {
+        reconnect?.cancel()
+        reconnect = nil
+        retryNumber = 0
+        recoveringLinks.removeAll()
         polling?.cancel()
         polling = nil
         clearInvitation()
@@ -309,7 +341,7 @@ private final class SummaryReader: NSObject, URLSessionTaskDelegate {
             sharedUntil = expires
             hosting = true
             grantNumber = 0
-            recordGrant(id, tunnel)
+            recordGrant(id, tunnel, invite)
             return invite
         } catch {
             if relay === tunnel { await stopHosting() }
@@ -317,13 +349,36 @@ private final class SummaryReader: NSObject, URLSessionTaskDelegate {
         }
     }
 
-    private func recordGrant(_ id: UUID, _ tunnel: ProjectRelay) {
+    private func recordGrant(_ id: UUID, _ tunnel: ProjectRelay, _ invite: RelayInvite) {
         grantNumber += 1
         grants.append(HostedGrant(id: id, number: grantNumber, link: tunnel))
+        monitorGrant(tunnel, invite)
+    }
+
+    private func monitorGrant(_ tunnel: ProjectRelay, _ invite: RelayInvite) {
+        // The TLS relay closes both ends if a client quits. Recreate only
+        // the same room. Never issue a new token or extend the hosting lease.
         tunnel.onDisconnect = { [weak self, weak tunnel] in
-            Task {
+            guard let self, let tunnel else { return }
+            let key = ObjectIdentifier(tunnel)
+            guard self.recoveringLinks.insert(key).inserted else { return }
+            Task { [weak self, weak tunnel] in
+                for delay in RelayBookmark.delays {
+                    try? await Task.sleep(for: .seconds(delay))
+                    guard let self, let tunnel, self.hosting, let end = self.sharedUntil, end > Date(),
+                          self.grants.contains(where: { $0.link === tunnel }) else { return }
+                    do {
+                        try await tunnel.start(invite)
+                        guard self.hosting, end > Date(), self.grants.contains(where: { $0.link === tunnel })
+                            else { tunnel.stop(); return }
+                        self.recoveringLinks.remove(key)
+                        self.monitorGrant(tunnel, invite)
+                        return
+                    } catch { continue }
+                }
                 guard let self, let tunnel, self.hosting,
                       let grant = self.grants.first(where: { $0.link === tunnel }) else { return }
+                self.recoveringLinks.remove(key)
                 if tunnel.kind == .ssh || self.grants.count == 1 {
                     await self.stopHosting(lost: true)
                 } else {
@@ -345,7 +400,7 @@ private final class SummaryReader: NSObject, URLSessionTaskDelegate {
                   hosting, sharedUntil == end, self.reader === reader else { throw RelayFailure.grant }
             if link !== relay { try await link.start(invite) }
             guard hosting, sharedUntil == end, end > Date(), self.reader === reader else { throw RelayFailure.grant }
-            recordGrant(id, link)
+            recordGrant(id, link, invite)
             return invite
         } catch {
             if link !== relay { link.stop() }
@@ -360,7 +415,10 @@ private final class SummaryReader: NSObject, URLSessionTaskDelegate {
         clearInvitation()
         grants.removeAll { $0.id == grant.id }
         relay = grants.first?.link
-        if !grants.contains(where: { $0.link === grant.link }) { grant.link.stop() }
+        if !grants.contains(where: { $0.link === grant.link }) {
+            recoveringLinks.remove(ObjectIdentifier(grant.link))
+            grant.link.stop()
+        }
         do {
             _ = try await reader.share(ShareRequest("shareDrop", id: grant.id))
             if disconnected && self.reader === reader && hosting {
@@ -381,6 +439,7 @@ private final class SummaryReader: NSObject, URLSessionTaskDelegate {
         grants.forEach { $0.link.stop() }
         grants = []
         relay.stop()
+        recoveringLinks.removeAll()
         hosting = false
         sharedUntil = nil
         sharedExecution = false
@@ -420,24 +479,96 @@ private final class SummaryReader: NSObject, URLSessionTaskDelegate {
         if board.changeCount == stamp { board.clearContents() }
     }
 
-    func join(_ tunnel: ProjectRelay, invite: RelayInvite) async throws {
+    func join(_ tunnel: ProjectRelay, invite: RelayInvite, remember: Bool) async throws {
         guard remote, !tunnel.hosting, !checkingSample else { throw RelayFailure.invite }
         previousRoute = (tunnel.kind, tunnel.target)
+        try await attach(tunnel, invite)
+        let entry = RelayBookmark(tunnel.kind, target: tunnel.target, invite: invite)
+        bookmark = entry
+        if remember {
+            bookmarkID = entry.save()
+            if bookmarkID == nil { relayNotice = "钥匙串不可用。仅在本次打开期间自动重连。" }
+        }
+    }
+
+    private enum JoinError: Error { case revoked }
+    private func attach(_ tunnel: ProjectRelay, _ invite: RelayInvite) async throws {
         relay = tunnel
         try await tunnel.start(invite)
-        guard relay === tunnel else { tunnel.stop(); throw RelayFailure.invite }
-        tunnel.onDisconnect = { [weak self] in
-            self?.disconnect("与主机的连接已断开。请确认托管状态和邀请有效期，再重新连接。")
-        }
+        guard relay === tunnel, !Task.isCancelled else { tunnel.stop(); throw RelayFailure.invite }
         let reader = SummaryReader(port: invite.port, bearer: invite.token)
         self.reader = reader
-        guard case .available(let summary) = await reader.read(), relay === tunnel,
+        let state = await reader.read()
+        guard relay === tunnel, self.reader === reader, !Task.isCancelled, tunnel.isConnected else {
+            throw RelayFailure.invite
+        }
+        if case .revoked = state { throw JoinError.revoked }
+        guard case .available(let summary) = state,
               let url = URL(string: "http://127.0.0.1:\(invite.port)/#\(invite.token)") else {
             throw RelayFailure.invite
         }
+        tunnel.onDisconnect = { [weak self] in self?.reconnectRemote() }
         self.summary = summary
+        unavailable = false
+        error = ""
         watch(reader)
         browser = Workbench.Browser(endpoint: url, port: invite.port)
+    }
+
+    func restoreRemote(_ entry: RelayBookmark, id: UUID) {
+        guard remote, !checkingSample, let (kind, _) = entry.valid() else { return }
+        bookmarkID = id
+        bookmark = entry
+        previousRoute = (kind, entry.target)
+        reconnectRemote()
+    }
+
+    func forgetRemote() {
+        bookmark = nil
+        guard let id = bookmarkID else { return }
+        bookmarkID = nil
+        workspace?.save()
+        RelayBookmark.forget(id)
+    }
+
+    private func reconnectRemote() {
+        guard let entry = bookmark, entry.valid() != nil else {
+            disconnect("连接已过期，请向主机申请新邀请。")
+            return
+        }
+        guard reconnect == nil else { return }
+        clearHost()
+        unavailable = true
+        retryNumber = 1
+        reconnect = Task { [weak self] in
+            for (index, delay) in RelayBookmark.delays.enumerated() {
+                self?.retryNumber = index + 1
+                do { try await Task.sleep(for: .seconds(delay)) } catch { return }
+                guard let self, !Task.isCancelled else { return }
+                guard let (kind, invite) = entry.valid() else {
+                    self.disconnect("连接已过期，请向主机申请新邀请。")
+                    return
+                }
+                let channel = ProjectRelay(kind: kind, target: entry.target, hosting: false)
+                do {
+                    try await self.attach(channel, invite)
+                    self.retryNumber = 0
+                    self.reconnect = nil
+                    return
+                } catch {
+                    guard !Task.isCancelled, self.relay === channel else { return }
+                    self.reader?.stop()
+                    self.reader = nil
+                    channel.stop()
+                    self.relay = nil
+                    if error is JoinError {
+                        self.disconnect("主机已撤销授权或邀请已过期。请向主机申请新邀请。")
+                        return
+                    }
+                }
+            }
+            self?.disconnect("自动重连未成功。请检查网络及托管状态，使用有效邀请重新连接。")
+        }
     }
 
     func stop() {
@@ -578,13 +709,26 @@ private final class SummaryReader: NSObject, URLSessionTaskDelegate {
             }
             session.open() // Always starts with calls disabled and no relay.
         }
-        if sessions.count != state.projects.count { save() }
+        let localCount = sessions.count
+        if !checkingSample && !CommandLine.arguments.contains("--offline-demo") {
+            var seenIDs = Set<UUID>()
+            for id in state.remoteIDs ?? [] where seenIDs.insert(id).inserted {
+                guard let entry = RelayBookmark.read(id), let (_, invite) = entry.valid() else { continue }
+                let session = Session(project: nil, remoteName: "远程 · \(entry.target) · \(invite.port)")
+                session.workspace = self
+                sessions.append(session)
+                if state.currentRemote == id { current = session }
+                session.restoreRemote(entry, id: id)
+            }
+        }
+        if localCount != state.projects.count { save() }
     }
 
     func save() {
         guard let snapshot else { return }
         let state = WorkspaceSnapshot(version: 1, projects: sessions.compactMap(\.savedProject),
-                                      current: current?.savedProject?.path, lastVisited: lastLocal)
+                                      current: current?.savedProject?.path, lastVisited: lastLocal,
+                                      remoteIDs: sessions.compactMap(\.bookmarkID), currentRemote: current?.bookmarkID)
         do { try state.write(snapshot) }
         catch { NSLog("RelayComb Team could not save the workspace for next launch.") }
     }
@@ -606,7 +750,7 @@ private final class SummaryReader: NSObject, URLSessionTaskDelegate {
             lines.append("下次启动会尝试重新打开原目录中的项目。继续执行前需重新开启调用。")
         }
         if hosts > 0 { lines.append("\(hosts) 个项目的托管和邀请将失效，控制端会断开。") }
-        if remote > 0 { lines.append("\(remote) 个远程连接将断开，主机任务继续运行。") }
+        if remote > 0 { lines.append("\(remote) 个远程连接将断开，主机任务继续运行。已记住的连接下次启动会在授权有效期内自动重连。") }
         if samples > 0 { lines.append("离线示例会重置。") }
         lines.append("本机项目保留已保存的文字草稿。离线示例和远程连接中的草稿会清空。")
         return lines.joined(separator: "\n")
@@ -627,13 +771,14 @@ private final class SummaryReader: NSObject, URLSessionTaskDelegate {
         return true
     }
 
-    func join(_ tunnel: ProjectRelay, invite: RelayInvite, replacing previous: Session? = nil) async throws {
+    func join(_ tunnel: ProjectRelay, invite: RelayInvite, remember: Bool, replacing previous: Session? = nil) async throws {
         guard connecting == nil, !checkingSample else { throw RelayFailure.invite }
         let session = Session(project: nil, remoteName: "远程 · \(tunnel.target) · \(invite.port)")
         connecting = session
         defer { connecting = nil }
         do {
-            try await session.join(tunnel, invite: invite)
+            session.workspace = self
+            try await session.join(tunnel, invite: invite, remember: remember)
             guard connecting === session else { throw RelayFailure.invite }
             if let previous, previous.remote && previous.browser == nil { close(previous) }
             sessions.append(session)
@@ -691,6 +836,7 @@ private final class SummaryReader: NSObject, URLSessionTaskDelegate {
         if current === session { current = nil }
         if lastVisited == session.id { lastVisited = nil }
         if lastLocal == session.savedProject?.path { lastLocal = nil }
+        session.forgetRemote()
         sessions.removeAll { $0 === session }
         session.stop()
         save()
@@ -1262,6 +1408,7 @@ private struct RelaySheet: View {
     @State private var kind: RelayKind = .ssh
     @State private var target = ""
     @State private var entered = ""
+    @State private var remember = true
     @State private var granted: RelayInvite?
     @State private var grantedNumber: Int?
     @State private var consent = false
@@ -1307,7 +1454,7 @@ private struct RelaySheet: View {
                     granted = try await project.host(tunnel, allowRun: allowRun)
                     grantedNumber = project.grants.last?.number
                 } else if let invite {
-                    try await workspace.join(tunnel, invite: invite, replacing: replacing)
+                    try await workspace.join(tunnel, invite: invite, remember: remember, replacing: replacing)
                     dismiss()
                 }
             } catch {
@@ -1354,6 +1501,10 @@ private struct RelaySheet: View {
             .padding(12).background(.thinMaterial, in: RoundedRectangle(cornerRadius: 12))
         } else {
             SecureField("粘贴主机发来的邀请", text: $entered).onChange(of: entered) { consent = false }
+            Toggle("将邀请保存在本机钥匙串，重启后自动重连", isOn: $remember)
+                .font(.callout).onChange(of: remember) { consent = false }
+            Text("仅在原授权内重连。主动断开会移除保存的邀请。")
+                .font(.caption).foregroundStyle(.secondary)
             if !entered.isEmpty && RelayInvite(entered) == nil {
                 Text("邀请格式不正确，请重新复制完整邀请。").foregroundStyle(.orange)
             }
@@ -1379,7 +1530,7 @@ private struct RelaySheet: View {
                         .foregroundStyle(.secondary).lineLimit(2).truncationMode(.middle)
                 }
                 if !failure.isEmpty { Text(failure).foregroundStyle(.orange) }
-                Text("请通过安全渠道把邀请交给受信任的控制端，并单独告知中转地址。关闭此面板后无法再次查看邀请。停止托管或主机中继断开后，邀请失效。")
+                Text("请通过安全渠道把邀请交给受信任的控制端，并单独告知中转地址。关闭此面板后无法再次查看邀请。中继断开时会自动重试，停止托管后邀请失效。")
                 Text("本机剪贴板中的本次复制将于两分钟后清除。")
                     .foregroundStyle(.secondary).font(.callout)
                 HStack {
@@ -1965,6 +2116,7 @@ private struct TeamSurface: View {
             if session.unavailable { return "主机暂时无法访问，正在重试…" }
             return "RelayComb Team β · 远程连接"
         }
+        if !session.recoveringLinks.isEmpty { return "中继正在重新连接…" }
         if session.hosting { return "RelayComb Team β · 远程托管中" }
         if session.sample { return "RelayComb Team β · 关闭后重置" }
         if session.browser == nil { return session.error.isEmpty ? "正在连接本机服务…" : "本机服务未启动" }
@@ -2081,7 +2233,8 @@ private struct TeamSurface: View {
                     }
                 }
             } else {
-                ProgressView("正在打开团队工作台…")
+                ProgressView(session.retryNumber > 0 ?
+                    "正在重连远程项目 · \(session.retryNumber)/\(RelayBookmark.delays.count)" : "正在打开团队工作台…")
             }
         }
         .frame(minWidth: 820, maxWidth: .infinity, minHeight: 580, maxHeight: .infinity)
@@ -2115,7 +2268,7 @@ private struct TeamSurface: View {
         .alert("断开与远程项目的连接？", isPresented: $disconnecting) {
             Button("取消", role: .cancel) {}
             Button("断开", role: .destructive) { workspace.close(session) }
-        } message: { Text("仅断开本机的通道，主机上的任务会继续运行。") }
+        } message: { Text("断开并移除本机保存的邀请。主机上的任务会继续运行。") }
         .alert("工作台提示", isPresented: Binding(
             get: { !session.relayNotice.isEmpty }, set: { if !$0 { session.relayNotice = "" } }
         )) { Button("知道了") {} } message: { Text(session.relayNotice) }
@@ -2289,10 +2442,11 @@ private struct TeamWindow: View {
             (try? TeamWorkspace.checkRestore()) == true
         }
         await verify("offline invitation validation, loopback SSH and TLS launch options") { ProjectRelay.checkOffline() }
-        await verify("opt-in remote execution, missing tools, transient failure, revocation and disconnection") {
+        await verify("offline bookmark validity, retry scheduling, cancellation and revocation") { Session.checkRecovery() }
+        await verify("opt-in remote execution and missing tools") {
             ShareRequest("shareStart", allowRun: false).allowRun == false && ShareRequest("shareStart", allowRun: true).allowRun == true &&
             ShareRequest("shareStop").allowRun == nil && ShareRequest("shareAdd", id: UUID()).allowRun == nil &&
-            Session.tools(on: "").isEmpty && Session.checkRecovery()
+            Session.tools(on: "").isEmpty
         }
         workspace.open()
         guard let session = workspace.current else { exit(1) }
