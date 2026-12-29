@@ -128,6 +128,9 @@ body.modern {
   line-height: 1.55;
   font-size: var(--type-body);
 }
+.thread:has(> h2:first-child) {
+  padding-inline: var(--gap);
+}
 .thread > * {
   margin: 0 0 var(--section-gap);
 }
@@ -776,6 +779,7 @@ body.modern {
   .shell:not(.workbench) #top .switch { flex: 1 1 100%; }
   .shell:not(.workbench) #top { padding-block: 8px; row-gap: 4px; }
   .workbench #top .desk-title { gap: 4px; padding-inline: 0; }
+  .thread:has(> h2:first-child) { padding-inline: 2px; }
   .workbench #top .desk-title > svg:last-child { display: none; }
   .workbench #top { gap: 1px; }
   .workbench #top > button:not(.desk-title) { width: 28px; min-width: 28px; }

@@ -792,10 +792,14 @@ dialog > .split {
 }
 dialog > .split .icon {
   pointer-events: auto;
-  background: var(--low);
+  background: transparent;
   box-shadow: none;
 }
+dialog > .split .icon:is(:hover, :focus-visible) {
+  background: var(--low);
+}
 #modalTitle {
+  outline: none;
   flex: none;
   padding: 16px calc(var(--sheet-pad) + 40px) 16px calc(var(--sheet-pad) + 36px);
   min-height: 56px;

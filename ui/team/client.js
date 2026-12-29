@@ -2171,7 +2171,7 @@ function updateReviewGuard() {
 function openBox(title, body, yes, fn) {
   openReview = null;
   if (!modal.open) returnFocus = document.activeElement;
-  modal.innerHTML = `<div class="split">${svg('logo', 28)}${tiny('close', '关闭', 'close')}</div><h2 id="modalTitle">${esc(title)}</h2><div class="sheet-body">${body}</div><div id="fail" role="alert"></div>${yes ? '<footer>' + ctl('close', '取消') + main('confirm', yes) + '</footer>' : ''}`;
+  modal.innerHTML = `<h2 id="modalTitle" tabindex="-1">${esc(title)}</h2><div class="split">${svg('logo', 28)}${tiny('close', '关闭', 'close')}</div><div class="sheet-body">${body}</div><div id="fail" role="alert"></div>${yes ? '<footer>' + ctl('close', '取消') + main('confirm', yes) + '</footer>' : ''}`;
   // Recover text only. Re-select files, tools and authority separately.
   const journalFields = new Map();
   if (hasJournal()) {
@@ -2194,10 +2194,14 @@ function openBox(title, body, yes, fn) {
     for (const [field, id] of journalFields) if (drafts.get(id) === field.value) drafts.delete(id);
   };
   modal.querySelectorAll('.review-document').forEach(mountDocument);
-  if (!modal.open) modal.showModal();
-  modal
-    .querySelector('[autofocus], input:not([type=checkbox]), textarea, select, [data-act=confirm]')
-    ?.focus({ preventScroll: true });
+  // A read-only sheet starts on its title. Tab still reaches Close first.
+  const initial = modal.querySelector('[autofocus], input:not([type=checkbox]), textarea, select, [data-act=confirm]')
+    || modal.querySelector('#modalTitle');
+  if (!modal.open) {
+    initial.autofocus = true;
+    modal.showModal();
+  }
+  initial.focus({ preventScroll: true });
 }
 function saveDraft() {
   if (!modal.open) return;

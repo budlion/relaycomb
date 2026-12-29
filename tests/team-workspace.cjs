@@ -17,6 +17,32 @@ async function main() {
       }),
     ]);
     assert(/^http:\/\/127\.0\.0\.1:\d+\/#[-\w]+$/.test(url));
+    const empty = await browser.newPage({ reducedMotion: 'reduce' });
+    await empty.route('**/state', async route => {
+      const response = await route.fetch();
+      if (response.status() !== 200) return route.fulfill({ response });
+      const json = await response.json();
+      await route.fulfill({ response, json: { ...json, tasks: [], writable: true, preview: 'project' } });
+    });
+    await empty.goto(url);
+    for (const width of [1300, 390]) {
+      await empty.setViewportSize({ width, height: 800 });
+      await empty.waitForSelector('.thread h2');
+      const [menu, title, hint, action] = await empty.evaluate(() =>
+        ['.desk-title svg', '.thread h2', '.thread p', '.thread button']
+          .map(selector => document.querySelector(selector).getBoundingClientRect().left));
+      assert.equal(title, menu + 2); // The menu glyph has a 2px inset.
+      assert.equal(title, hint);
+      assert.equal(title, action);
+      await empty.click('.desk-title');
+      await empty.waitForSelector('#modalTitle:focus');
+      await empty.keyboard.press('Tab');
+      assert.ok(await empty.locator('#modal .split [data-act=close]:focus-visible').isVisible());
+      await empty.keyboard.press('Escape');
+      await empty.waitForSelector('#modal', { state: 'hidden' });
+    }
+    await empty.close();
+
     const page = await browser.newPage({ reducedMotion: 'reduce', viewport: { width: 1440, height: 860 } });
     page.setDefaultTimeout(4000);
 
