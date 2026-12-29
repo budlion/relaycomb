@@ -19,14 +19,21 @@ cp src/monitor.py src/fs_{sync,harness,extra,usage,engineering,ops,history}.py s
 cp ui/NOTICE.txt ui/brands/{claude,codex}.png ui/brands/antigravity-color.svg "$res/"
 cp ui/vendor/LICENSE "$res/Vendor-LICENSE.txt"
 cp ui/brands/LICENSE "$res/Icons-LICENSE.txt"
+(cd macOS/TeamSSH && CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -mod=readonly -trimpath -buildvcs=false -o "$app/Contents/MacOS/RelayTeamSSH" .)
+for module in crypto sys; do
+    module_dir=$(cd macOS/TeamSSH && go list -m -f '{{.Dir}}' "golang.org/x/$module")
+    cp "$module_dir/LICENSE" "$res/Go-$module-LICENSE.txt"
+done
 swiftc -parse-as-library -target arm64-apple-macos14 -O -D TEAM_PREVIEW \
     -module-cache-path "${TMPDIR:-/tmp}/RelayCombTeamModules" \
     src/RelayComb.swift iPad/App/{CloudProfile,LinkedProfile,Server,CloudControls,Pairing,DeviceCenter,ConnectionPanel}.swift \
     macOS/TeamPreview/{Preview,Remote}.swift -o "$app/Contents/MacOS/RelayCombTeam"
 chmod -R a+rX "$app"
 if [[ -n "${RELAYCOMB_SIGN_IDENTITY:-}" ]]; then
+    codesign --force --options runtime --timestamp --sign "$RELAYCOMB_SIGN_IDENTITY" "$app/Contents/MacOS/RelayTeamSSH"
     codesign --force --options runtime --timestamp --sign "$RELAYCOMB_SIGN_IDENTITY" "$app"
 else
+    codesign --force --sign - "$app/Contents/MacOS/RelayTeamSSH"
     codesign --force --sign - "$app"
 fi
 codesign --verify --deep --strict "$app"

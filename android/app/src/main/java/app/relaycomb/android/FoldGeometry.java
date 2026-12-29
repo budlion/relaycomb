@@ -62,6 +62,14 @@ public final class FoldGeometry {
                 + (fold == null ? "null" : fold.toJs()) + ");}})();";
     }
 
+    static String teamScript(Fold fold) {
+        return "(()=>{const root=document.documentElement,f=" + (fold == null ? "null" : fold.toJs())
+                + ";if(!root)return;for(const k of ['x','y','width','height']){"
+                + "const key='--team-fold-'+k;if(f)root.style.setProperty(key,f[k]+'px');"
+                + "else root.style.removeProperty(key)}"
+                + "if(f)root.dataset.teamFold=f.axis;else delete root.dataset.teamFold})()";
+    }
+
     static String number(double value) {
         double rounded = Math.round(value * 100d) / 100d;
         if (rounded == Math.rint(rounded)) return Long.toString((long) rounded);

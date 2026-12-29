@@ -94,6 +94,16 @@
 - 「查看测试进度」打开节点检查器，优先显示交付。点「角色库」查看 Apple、Google、微软设计师和各平台开发者的职责、建议工具、交付物和参考来源。内置模板为项目编写，不下载或执行第三方技能脚本。工具清单不会额外授予系统权限。
 - 「@设计师 以后优先用系统控件」可在代问时产生待复核的经验。主机从对单个角色的纠正和返工中提取，角色经验页支持编辑、采纳和删除。使用模型提炼可能产生费用。每个项目独立，只有已采纳的最近五条会用于该角色的后续工作。旧记录不重写，不训练模型。
 
+## 6.1 开发版 · 从 iPad 和 Android 连接工作台
+
+1. Mac 和移动设备接入可互访的私有 IPv4 网络。在 Mac 打开可信 Git 项目。需要远端发起执行时，先在 Mac 开启模型调用。
+2. 在该项目的远程菜单选择「连接移动设备…」。默认只能查看和登记需求。按需勾选「允许执行任务和调整当前需求成员」，再点「生成二维码」。执行使用 Mac 上的工具和账户，可能产生费用。
+3. 在 iPad 点「打开远程工作台」，Android 点「连接团队工作台」。60 秒内扫码或粘贴配对码，核对 Mac 上的来源地址后批准。请勿共享配对码。无需开启系统远程登录、填写 SSH 命令或在移动设备安装开发环境。
+4. 在对话里登记需求，查看协作图、进度和交付物。批准方案和发布仍在 Mac 完成。窄屏用工具栏切换对话和图。Android 分隔式竖折屏在宽度至少 680 CSS 像素时左右分栏，横折屏在高度至少 640 CSS 像素时上图下文。
+5. 每个项目同时限一台移动设备，与原有中转托管互斥。保留项目窗口和 Mac 网络连接，短暂断线后可重新连接。授权最长 8 小时。在 Mac 终止授权、关闭项目、切换调用状态或换网后可能需要重新配对。移动端端口占用时请关闭冲突连接。移动端未发送的草稿不保证跨进程恢复。
+
+仅支持可达的私网地址。跨公网直连、自动穿透与移动端中继尚未提供。主机只监听一个私网接口。若多网卡自动选择的地址不可达，请切换到双方可互访的网络。不要向公网开放端口。
+
 ## 两台 Mac 协作
 
 1. 在项目所在的 Mac mini 打开项目。需要执行时请先开启调用，再从工具栏选择「远程托管」。另一台 Mac 在项目总览选择「连接远程开发」。两端选择同一方式，用安全渠道传递邀请。两端本地需能使用同一端口。
@@ -153,6 +163,14 @@
 Home prioritizes projects needing attention. Open pending work directly and use the book button to review decisions and handoffs. The overview collapses in narrow windows. Offline examples simulate calls without sending files.
 
 Check every affected task, role and tool before toggling project calls. Changes require renewed confirmation. Local project text drafts are saved before switching. Re-select attachments explicitly. A recorded release decision does not distribute a build.
+
+### Team 6.1 development build
+
+Build the Mac app with Go 1.26+ on PATH in addition to the usual Mac tools. The build compiles and signs the bundled SSH helper. See the [iPad](../iPad/README.md) and [Android](../android/README.md) guides for the mobile clients. Existing monitor connections remain separate.
+
+Open a trusted local Git project on the Mac and use the remote menu to generate a one-time mobile invitation. Scan or paste it within 60 seconds and confirm the incoming connection on the Mac. Default access is viewing and filing requests. Optional execution uses host tools and may incur charges. Approval and release remain host actions. One mobile client per shared project, up to eight hours. Keep the host awake. Revoke from the host to end access.
+
+The host selects one private IPv4 interface. Both devices need a route to it. No system SSH login, public relay or mobile build tools are required. The client checks the ephemeral host key against the invitation before authentication. Only project forwarding and authenticated credential retrieval are allowed. A device-specific resume secret lives in Keychain or Android Keystore-protected storage. The mobile loopback port must be available. Unsaved mobile drafts may be lost if the app exits.
 
 ### Team 6.0.0
 

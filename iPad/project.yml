@@ -8,10 +8,17 @@ options:
 settings:
   base:
     SWIFT_VERSION: "5.0"
-    MARKETING_VERSION: 5.9.0
-    CURRENT_PROJECT_VERSION: 38
+    MARKETING_VERSION: 6.1.0
+    CURRENT_PROJECT_VERSION: 39
     RELAYCOMB_BUNDLE_ID: app.relaycomb
     ENABLE_USER_SCRIPT_SANDBOXING: YES
+packages:
+  swift-nio-ssh:
+    url: https://github.com/apple/swift-nio-ssh.git
+    exactVersion: 0.15.5
+  swift-nio:
+    url: https://github.com/apple/swift-nio.git
+    exactVersion: 2.106.1
 targets:
   RelayComb:
     type: application
@@ -26,6 +33,12 @@ targets:
       - path: ../ui/fold.css
         buildPhase: resources
     dependencies:
+      - package: swift-nio-ssh
+        product: NIOSSH
+      - package: swift-nio
+        product: NIOCore
+      - package: swift-nio
+        product: NIOPosix
       - target: RelayCombActivity
         embed: true
     settings:
@@ -53,7 +66,7 @@ targets:
         UILaunchScreen: {}
         NSCameraUsageDescription: 扫描管理设备显示的 RelayComb 临时配对二维码。
         RelayCombCloudDiscovery: "$(RELAYCOMB_CLOUD_DISCOVERY)"
-        NSLocalNetworkUsageDescription: 连接你指定的局域网 RelayComb 服务器，查看已上报的任务。
+        NSLocalNetworkUsageDescription: 通过 SSH 连接局域网工作台或查看服务器已上报的任务。
         NSAppTransportSecurity:
           NSAllowsLocalNetworking: true
         UIApplicationSceneManifest:

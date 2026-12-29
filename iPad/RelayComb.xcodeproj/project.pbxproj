@@ -7,48 +7,54 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
-		44358D596A623E79A78D3440 /* Server.swift in Sources */ = {isa = PBXBuildFile; fileRef = AD9D184906C1B8DFCC78DE00 /* Server.swift */; };
-		50D16DFC85851050A9C785B9 /* ConnectionPanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = D4045E06B2D278B7454797FE /* ConnectionPanel.swift */; };
-		59FB970F69D3332E3A7FAC19 /* RelayCombWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = B0707A8BDF12D66E1B58C5E5 /* RelayCombWidget.swift */; };
-		5BA964E6BEF156713F4CA7D1 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 2CBAEA083CE7DBF74A30C7D8 /* PrivacyInfo.xcprivacy */; };
-		5D10A4E88A1B2F2BB5FAA0E1 /* MobileSignal.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9C80884ED58B03CA811B7CA8 /* MobileSignal.swift */; };
-		5D16F94B6095F09CD8548689 /* RelayCombActivity.swift in Sources */ = {isa = PBXBuildFile; fileRef = F2C9A9ADF6F2840D5C691470 /* RelayCombActivity.swift */; };
-		984D93544F88A1DE6885E344 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = EBB029C3E0C9CE61679335F8 /* Assets.xcassets */; };
-		99622CFA818F68E1B03FFBD3 /* RelayCombActivity.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = DE6F5E6D0CD3220070CD3B9B /* RelayCombActivity.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
-		B156159CA2BCE03B865715A4 /* MobileAlerts.swift in Sources */ = {isa = PBXBuildFile; fileRef = 69662F2BEB81AA883FDA736D /* MobileAlerts.swift */; };
-		B39E02C27855FC5C5F89748A /* CloudControls.swift in Sources */ = {isa = PBXBuildFile; fileRef = 911860BF49A6D96A1B2339A0 /* CloudControls.swift */; };
-		BB97C97666C732992CD5BFD8 /* CloudProfile.swift in Sources */ = {isa = PBXBuildFile; fileRef = E257837C6D8DEC6E620E8264 /* CloudProfile.swift */; };
-		BF7CCF6CE0F9602CC97325AD /* RelayComb.swift in Sources */ = {isa = PBXBuildFile; fileRef = B83BB2D610762A65F232D1B5 /* RelayComb.swift */; };
+		02F18A4BD42280B2AC49E978 /* RelayCombWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = B6F4A39246D63AF2979ECC7C /* RelayCombWidget.swift */; };
+		0880C5146A6BD45D05A07FD7 /* CloudControls.swift in Sources */ = {isa = PBXBuildFile; fileRef = B03AE3C067FE09B9EFDCF68A /* CloudControls.swift */; };
+		097C8973BFA7E626C052DB8D /* OriginRules.swift in Sources */ = {isa = PBXBuildFile; fileRef = 88B451A55FA9BB7F1C9CFF37 /* OriginRules.swift */; };
+		0F3402A682D5F3306B353130 /* RelayCombActivity.swift in Sources */ = {isa = PBXBuildFile; fileRef = C7BE2B56AF9219598D3ABC31 /* RelayCombActivity.swift */; };
+		11CBA3F64CE96CFB13E739B8 /* TeamClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8ED5415B3716FFA7D294EC47 /* TeamClient.swift */; };
+		14166EE19E2975F63395F003 /* DeviceCenter.swift in Sources */ = {isa = PBXBuildFile; fileRef = FDE66770F7B42469D6BA7D5C /* DeviceCenter.swift */; };
+		191776AEFF0DA7A59F85CDC7 /* Demo.html in Resources */ = {isa = PBXBuildFile; fileRef = 9CE2F2EEF3663076929A8F16 /* Demo.html */; };
+		39B5BD3EF7A1E3833D4DFCE4 /* MobileSignal.swift in Sources */ = {isa = PBXBuildFile; fileRef = F13E7F679702FF70EEAAE5F5 /* MobileSignal.swift */; };
+		5BECFFA96B2342BAC1630761 /* NIOCore in Frameworks */ = {isa = PBXBuildFile; productRef = 936F194A2914E7B2DE431C62 /* NIOCore */; };
+		5E286E0B4810B221C0CA9F72 /* RelayCombActivity.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 2BCFD4D616A733B25603861D /* RelayCombActivity.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		821983654EF70C054EC7793E /* fold.css in Resources */ = {isa = PBXBuildFile; fileRef = 63CD7098D8A1BED4CD582C97 /* fold.css */; };
+		8B7B3739623D38F2B7366155 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 2D8B9D95062DD925C72E8493 /* Assets.xcassets */; };
+		975CB85C8E4AF0B0ADE158E4 /* fold.js in Resources */ = {isa = PBXBuildFile; fileRef = AC746392B620606D74D025D2 /* fold.js */; };
+		A412C33717E53F5D0C94E736 /* ConnectionPanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 69363D23B0BEB5673B3D5B5B /* ConnectionPanel.swift */; };
 		AA16C7E2C86BC8A2E636390E /* CanvasRecovery.swift in Sources */ = {isa = PBXBuildFile; fileRef = 58BF6AEC043D6BCE8EB24536 /* CanvasRecovery.swift */; };
-		C6D43C84F75A981439FF28B6 /* Dashboard.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2448E294B5F1A87AA3B9FB0D /* Dashboard.swift */; };
-		CB2A839E6490FEA188BFC53A /* Demo.html in Resources */ = {isa = PBXBuildFile; fileRef = B5650856E763E2A1BCBEEE86 /* Demo.html */; };
-		F045125F2C3D0C56342F0011 /* fold.js in Resources */ = {isa = PBXBuildFile; fileRef = F045125F2C3D0C56342F0021 /* fold.js */; };
-		F045125F2C3D0C56342F0012 /* fold.css in Resources */ = {isa = PBXBuildFile; fileRef = F045125F2C3D0C56342F0022 /* fold.css */; };
-		CC77F487F87CEAFEB55011CA /* DeviceCenter.swift in Sources */ = {isa = PBXBuildFile; fileRef = F86721438223EA974442CAAE /* DeviceCenter.swift */; };
-		CF13C831A8D87C968CF5EC4F /* Pairing.swift in Sources */ = {isa = PBXBuildFile; fileRef = B5D5FD7DB8F77FB4182A0A9D /* Pairing.swift */; };
-		E0105B4D4588E6C6150ADEB9 /* LinkedProfile.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9BC26C0B29A2778F07BBC9B7 /* LinkedProfile.swift */; };
-		E54FBCB1BE6E5D67CB9678F2 /* RelayCombActivity.swift in Sources */ = {isa = PBXBuildFile; fileRef = F2C9A9ADF6F2840D5C691470 /* RelayCombActivity.swift */; };
-		F9FF316D9C2A97CB69FB69CD /* OriginRules.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5965A4AC0E603A806B1CBD26 /* OriginRules.swift */; };
+		B176E3157D087CB6707C7343 /* Server.swift in Sources */ = {isa = PBXBuildFile; fileRef = F4EC55C6FB7077D5AE5E0638 /* Server.swift */; };
+		B612E1B649AC2A28CB1D0039 /* CloudProfile.swift in Sources */ = {isa = PBXBuildFile; fileRef = C29312A6AB4F24A73075295D /* CloudProfile.swift */; };
+		BCD421444AABD82C4AB58528 /* NIOSSH in Frameworks */ = {isa = PBXBuildFile; productRef = 93CC56F5D7E741B923F6EC02 /* NIOSSH */; };
+		C1E5204D655837F2654EF2D2 /* Pairing.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1702AD390A5D500E3B286E6B /* Pairing.swift */; };
+		C6A61DFC9B2C0EF4733555E9 /* Dashboard.swift in Sources */ = {isa = PBXBuildFile; fileRef = 31E7ECDDE7AE1D97EFA94EFD /* Dashboard.swift */; };
+		CF1117B428B14D9E4E67BC5D /* RelayCombActivity.swift in Sources */ = {isa = PBXBuildFile; fileRef = C7BE2B56AF9219598D3ABC31 /* RelayCombActivity.swift */; };
+		D66B319939330EDDC57E185B /* LinkedProfile.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5BA616E8452C154F5CB2D976 /* LinkedProfile.swift */; };
+		D982FAD623D9F4A3EE37B90B /* TeamTunnel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9CF717B3176936D4C0353071 /* TeamTunnel.swift */; };
+		DC1C3BC090D873B6A07E90AE /* TeamEndpoint.swift in Sources */ = {isa = PBXBuildFile; fileRef = D19030497A8F691F63C6AA8F /* TeamEndpoint.swift */; };
+		E0EFF3AF29717EB924341CC6 /* NIOPosix in Frameworks */ = {isa = PBXBuildFile; productRef = C778F9152B64B43D10D5AD0C /* NIOPosix */; };
+		E6AFD7E20C063E1F65D668A9 /* RelayComb.swift in Sources */ = {isa = PBXBuildFile; fileRef = D0E4E0B68C2A08B4A0A229CF /* RelayComb.swift */; };
+		F152D155701630681FAAC354 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = D30ED643DE9CC1E6B38F282F /* PrivacyInfo.xcprivacy */; };
+		FFFE49120A9C14CF46A5BFF6 /* MobileAlerts.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2B26601A4DFD6A9E85AEF5F2 /* MobileAlerts.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
-		35777842F6915C78C18A016A /* PBXContainerItemProxy */ = {
+		7372F14EBF310D403E34D61A /* PBXContainerItemProxy */ = {
 			isa = PBXContainerItemProxy;
-			containerPortal = 5366C3E337F68256CB3B276F /* Project object */;
+			containerPortal = F6468BBE9E8525AF02C931B0 /* Project object */;
 			proxyType = 1;
-			remoteGlobalIDString = D03D0F54C9E99BFD3A4C846A;
+			remoteGlobalIDString = F4C73460D1562CDDAF890E4D;
 			remoteInfo = RelayCombActivity;
 		};
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXCopyFilesBuildPhase section */
-		A6F03103CA4D6BFFB10E81D7 /* Embed Foundation Extensions */ = {
+		BDEE61364853AA7178FBD0D7 /* Embed Foundation Extensions */ = {
 			isa = PBXCopyFilesBuildPhase;
 			buildActionMask = 2147483647;
 			dstPath = "";
 			dstSubfolderSpec = 13;
 			files = (
-				99622CFA818F68E1B03FFBD3 /* RelayCombActivity.appex in Embed Foundation Extensions */,
+				5E286E0B4810B221C0CA9F72 /* RelayCombActivity.appex in Embed Foundation Extensions */,
 			);
 			name = "Embed Foundation Extensions";
 			runOnlyForDeploymentPostprocessing = 0;
@@ -56,132 +62,164 @@
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
-		0BCBCC2AF1DE9233227B8E34 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
+		1702AD390A5D500E3B286E6B /* Pairing.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Pairing.swift; sourceTree = "<group>"; };
+		29366A1AA005F290434A89E2 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
+		2B26601A4DFD6A9E85AEF5F2 /* MobileAlerts.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MobileAlerts.swift; sourceTree = "<group>"; };
+		2BCFD4D616A733B25603861D /* RelayCombActivity.appex */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = "wrapper.app-extension"; path = RelayCombActivity.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		2D8B9D95062DD925C72E8493 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		31E7ECDDE7AE1D97EFA94EFD /* Dashboard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Dashboard.swift; sourceTree = "<group>"; };
 		58BF6AEC043D6BCE8EB24536 /* CanvasRecovery.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CanvasRecovery.swift; sourceTree = "<group>"; };
-		2448E294B5F1A87AA3B9FB0D /* Dashboard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Dashboard.swift; sourceTree = "<group>"; };
-		2CBAEA083CE7DBF74A30C7D8 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
-		4CC448E28008A3DCF3B36824 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
-		5965A4AC0E603A806B1CBD26 /* OriginRules.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OriginRules.swift; sourceTree = "<group>"; };
-		69662F2BEB81AA883FDA736D /* MobileAlerts.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MobileAlerts.swift; sourceTree = "<group>"; };
-		911860BF49A6D96A1B2339A0 /* CloudControls.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CloudControls.swift; sourceTree = "<group>"; };
-		9BC26C0B29A2778F07BBC9B7 /* LinkedProfile.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LinkedProfile.swift; sourceTree = "<group>"; };
-		9C80884ED58B03CA811B7CA8 /* MobileSignal.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MobileSignal.swift; sourceTree = "<group>"; };
-		AD9D184906C1B8DFCC78DE00 /* Server.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Server.swift; sourceTree = "<group>"; };
-		B0707A8BDF12D66E1B58C5E5 /* RelayCombWidget.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RelayCombWidget.swift; sourceTree = "<group>"; };
-		B5650856E763E2A1BCBEEE86 /* Demo.html */ = {isa = PBXFileReference; lastKnownFileType = text.html; path = Demo.html; sourceTree = "<group>"; };
-		F045125F2C3D0C56342F0021 /* fold.js */ = {isa = PBXFileReference; lastKnownFileType = text.js; path = ui/fold.js; sourceTree = "<group>"; };
-		F045125F2C3D0C56342F0022 /* fold.css */ = {isa = PBXFileReference; lastKnownFileType = text.css; path = ui/fold.css; sourceTree = "<group>"; };
-		B5D5FD7DB8F77FB4182A0A9D /* Pairing.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Pairing.swift; sourceTree = "<group>"; };
-		B83BB2D610762A65F232D1B5 /* RelayComb.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RelayComb.swift; sourceTree = "<group>"; };
-		C9996D8CF817C58F9CDBD3E0 /* RelayComb.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = RelayComb.app; sourceTree = BUILT_PRODUCTS_DIR; };
-		D4045E06B2D278B7454797FE /* ConnectionPanel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConnectionPanel.swift; sourceTree = "<group>"; };
-		DE6F5E6D0CD3220070CD3B9B /* RelayCombActivity.appex */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = "wrapper.app-extension"; path = RelayCombActivity.appex; sourceTree = BUILT_PRODUCTS_DIR; };
-		E257837C6D8DEC6E620E8264 /* CloudProfile.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CloudProfile.swift; sourceTree = "<group>"; };
-		EBB029C3E0C9CE61679335F8 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
-		F2C9A9ADF6F2840D5C691470 /* RelayCombActivity.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RelayCombActivity.swift; sourceTree = "<group>"; };
-		F86721438223EA974442CAAE /* DeviceCenter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeviceCenter.swift; sourceTree = "<group>"; };
+		5BA616E8452C154F5CB2D976 /* LinkedProfile.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LinkedProfile.swift; sourceTree = "<group>"; };
+		63CD7098D8A1BED4CD582C97 /* fold.css */ = {isa = PBXFileReference; lastKnownFileType = text.css; path = fold.css; sourceTree = "<group>"; };
+		69363D23B0BEB5673B3D5B5B /* ConnectionPanel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConnectionPanel.swift; sourceTree = "<group>"; };
+		88B451A55FA9BB7F1C9CFF37 /* OriginRules.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OriginRules.swift; sourceTree = "<group>"; };
+		8ED5415B3716FFA7D294EC47 /* TeamClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TeamClient.swift; sourceTree = "<group>"; };
+		920D5A46E83D6519C5245DF2 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
+		9CE2F2EEF3663076929A8F16 /* Demo.html */ = {isa = PBXFileReference; lastKnownFileType = text.html; path = Demo.html; sourceTree = "<group>"; };
+		9CF717B3176936D4C0353071 /* TeamTunnel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TeamTunnel.swift; sourceTree = "<group>"; };
+		AC746392B620606D74D025D2 /* fold.js */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.javascript; path = fold.js; sourceTree = "<group>"; };
+		B03AE3C067FE09B9EFDCF68A /* CloudControls.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CloudControls.swift; sourceTree = "<group>"; };
+		B6F4A39246D63AF2979ECC7C /* RelayCombWidget.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RelayCombWidget.swift; sourceTree = "<group>"; };
+		C29312A6AB4F24A73075295D /* CloudProfile.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CloudProfile.swift; sourceTree = "<group>"; };
+		C7BE2B56AF9219598D3ABC31 /* RelayCombActivity.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RelayCombActivity.swift; sourceTree = "<group>"; };
+		D0E4E0B68C2A08B4A0A229CF /* RelayComb.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RelayComb.swift; sourceTree = "<group>"; };
+		D19030497A8F691F63C6AA8F /* TeamEndpoint.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TeamEndpoint.swift; sourceTree = "<group>"; };
+		D30ED643DE9CC1E6B38F282F /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
+		E2FB9E0E4FF4E56DEA0F0320 /* RelayComb.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = RelayComb.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		F13E7F679702FF70EEAAE5F5 /* MobileSignal.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MobileSignal.swift; sourceTree = "<group>"; };
+		F4EC55C6FB7077D5AE5E0638 /* Server.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Server.swift; sourceTree = "<group>"; };
+		FDE66770F7B42469D6BA7D5C /* DeviceCenter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeviceCenter.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
+/* Begin PBXFrameworksBuildPhase section */
+		84DB6023CAF771FA08A4CAFE /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				BCD421444AABD82C4AB58528 /* NIOSSH in Frameworks */,
+				5BECFFA96B2342BAC1630761 /* NIOCore in Frameworks */,
+				E0EFF3AF29717EB924341CC6 /* NIOPosix in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
 /* Begin PBXGroup section */
-		211821511CDD633AF5C862F6 /* Shared */ = {
+		173D4439447352F2E7E4E0FC /* Products */ = {
 			isa = PBXGroup;
 			children = (
-				F2C9A9ADF6F2840D5C691470 /* RelayCombActivity.swift */,
-			);
-			path = Shared;
-			sourceTree = "<group>";
-		};
-		69B5371412F0B7D5C3781730 /* LiveWidget */ = {
-			isa = PBXGroup;
-			children = (
-				B0707A8BDF12D66E1B58C5E5 /* RelayCombWidget.swift */,
-				0BCBCC2AF1DE9233227B8E34 /* Info.plist */,
-			);
-			path = LiveWidget;
-			sourceTree = "<group>";
-		};
-		87F18EA35E4A58E7A94B1313 /* App */ = {
-			isa = PBXGroup;
-			children = (
-				EBB029C3E0C9CE61679335F8 /* Assets.xcassets */,
-				911860BF49A6D96A1B2339A0 /* CloudControls.swift */,
-				E257837C6D8DEC6E620E8264 /* CloudProfile.swift */,
-				D4045E06B2D278B7454797FE /* ConnectionPanel.swift */,
-				58BF6AEC043D6BCE8EB24536 /* CanvasRecovery.swift */,
-				2448E294B5F1A87AA3B9FB0D /* Dashboard.swift */,
-				F86721438223EA974442CAAE /* DeviceCenter.swift */,
-				B83BB2D610762A65F232D1B5 /* RelayComb.swift */,
-				4CC448E28008A3DCF3B36824 /* Info.plist */,
-				9BC26C0B29A2778F07BBC9B7 /* LinkedProfile.swift */,
-				69662F2BEB81AA883FDA736D /* MobileAlerts.swift */,
-				9C80884ED58B03CA811B7CA8 /* MobileSignal.swift */,
-				5965A4AC0E603A806B1CBD26 /* OriginRules.swift */,
-				B5D5FD7DB8F77FB4182A0A9D /* Pairing.swift */,
-				2CBAEA083CE7DBF74A30C7D8 /* PrivacyInfo.xcprivacy */,
-				AD9D184906C1B8DFCC78DE00 /* Server.swift */,
-			);
-			path = App;
-			sourceTree = "<group>";
-		};
-		90397524E554674E057253E7 /* Products */ = {
-			isa = PBXGroup;
-			children = (
-				C9996D8CF817C58F9CDBD3E0 /* RelayComb.app */,
-				DE6F5E6D0CD3220070CD3B9B /* RelayCombActivity.appex */,
+				E2FB9E0E4FF4E56DEA0F0320 /* RelayComb.app */,
+				2BCFD4D616A733B25603861D /* RelayCombActivity.appex */,
 			);
 			name = Products;
 			sourceTree = "<group>";
 		};
-		AF0B5C57D2F91F387A300AD9 = {
+		36442BC60ED1160FFB928F9D = {
 			isa = PBXGroup;
 			children = (
-				87F18EA35E4A58E7A94B1313 /* App */,
-				69B5371412F0B7D5C3781730 /* LiveWidget */,
-				FB3AE3B38FF4EADA362C85D5 /* repo */,
-				211821511CDD633AF5C862F6 /* Shared */,
-				90397524E554674E057253E7 /* Products */,
+				922AFF4E17FD3079BF3896C8 /* App */,
+				FBAD284C551F166F6B182178 /* FlowScope-Harness */,
+				703AE3DD76188212D02CD0B0 /* LiveWidget */,
+				7CBE6B63DFB7B921277FDDAB /* Shared */,
+				B961A80D8F07C7557B26D36A /* ui */,
+				173D4439447352F2E7E4E0FC /* Products */,
 			);
 			sourceTree = "<group>";
 		};
-		FB3AE3B38FF4EADA362C85D5 /* repo */ = {
+		703AE3DD76188212D02CD0B0 /* LiveWidget */ = {
 			isa = PBXGroup;
 			children = (
-				B5650856E763E2A1BCBEEE86 /* Demo.html */,
-				F045125F2C3D0C56342F0021 /* fold.js */,
-				F045125F2C3D0C56342F0022 /* fold.css */,
+				29366A1AA005F290434A89E2 /* Info.plist */,
+				B6F4A39246D63AF2979ECC7C /* RelayCombWidget.swift */,
 			);
-			name = repo;
+			path = LiveWidget;
+			sourceTree = "<group>";
+		};
+		7CBE6B63DFB7B921277FDDAB /* Shared */ = {
+			isa = PBXGroup;
+			children = (
+				C7BE2B56AF9219598D3ABC31 /* RelayCombActivity.swift */,
+			);
+			path = Shared;
+			sourceTree = "<group>";
+		};
+		922AFF4E17FD3079BF3896C8 /* App */ = {
+			isa = PBXGroup;
+			children = (
+				2D8B9D95062DD925C72E8493 /* Assets.xcassets */,
+				58BF6AEC043D6BCE8EB24536 /* CanvasRecovery.swift */,
+				B03AE3C067FE09B9EFDCF68A /* CloudControls.swift */,
+				C29312A6AB4F24A73075295D /* CloudProfile.swift */,
+				69363D23B0BEB5673B3D5B5B /* ConnectionPanel.swift */,
+				31E7ECDDE7AE1D97EFA94EFD /* Dashboard.swift */,
+				FDE66770F7B42469D6BA7D5C /* DeviceCenter.swift */,
+				920D5A46E83D6519C5245DF2 /* Info.plist */,
+				5BA616E8452C154F5CB2D976 /* LinkedProfile.swift */,
+				2B26601A4DFD6A9E85AEF5F2 /* MobileAlerts.swift */,
+				F13E7F679702FF70EEAAE5F5 /* MobileSignal.swift */,
+				88B451A55FA9BB7F1C9CFF37 /* OriginRules.swift */,
+				1702AD390A5D500E3B286E6B /* Pairing.swift */,
+				D30ED643DE9CC1E6B38F282F /* PrivacyInfo.xcprivacy */,
+				D0E4E0B68C2A08B4A0A229CF /* RelayComb.swift */,
+				F4EC55C6FB7077D5AE5E0638 /* Server.swift */,
+				8ED5415B3716FFA7D294EC47 /* TeamClient.swift */,
+				D19030497A8F691F63C6AA8F /* TeamEndpoint.swift */,
+				9CF717B3176936D4C0353071 /* TeamTunnel.swift */,
+			);
+			path = App;
+			sourceTree = "<group>";
+		};
+		B961A80D8F07C7557B26D36A /* ui */ = {
+			isa = PBXGroup;
+			children = (
+				63CD7098D8A1BED4CD582C97 /* fold.css */,
+				AC746392B620606D74D025D2 /* fold.js */,
+			);
+			name = ui;
+			path = ../ui;
+			sourceTree = "<group>";
+		};
+		FBAD284C551F166F6B182178 /* FlowScope-Harness */ = {
+			isa = PBXGroup;
+			children = (
+				9CE2F2EEF3663076929A8F16 /* Demo.html */,
+			);
+			name = "FlowScope-Harness";
 			path = ..;
 			sourceTree = "<group>";
 		};
 /* End PBXGroup section */
 
 /* Begin PBXNativeTarget section */
-		B11D3E44A9BB3DF19FCE1F0E /* RelayComb */ = {
+		25AF78F878FF7892F76E077B /* RelayComb */ = {
 			isa = PBXNativeTarget;
-			buildConfigurationList = CE5A8B4DAA5B9A23951ACF85 /* Build configuration list for PBXNativeTarget "RelayComb" */;
+			buildConfigurationList = 8DC793C16BCE42875972062C /* Build configuration list for PBXNativeTarget "RelayComb" */;
 			buildPhases = (
-				F5DDC5A115DFEC717431A6BA /* Sources */,
-				C99AF00523BD6A077FA3802A /* Resources */,
-				A6F03103CA4D6BFFB10E81D7 /* Embed Foundation Extensions */,
+				2C716646FF161D3221432514 /* Sources */,
+				C2BBBE2DE0770D37305B415E /* Resources */,
+				84DB6023CAF771FA08A4CAFE /* Frameworks */,
+				BDEE61364853AA7178FBD0D7 /* Embed Foundation Extensions */,
 			);
 			buildRules = (
 			);
 			dependencies = (
-				0454BF26C44A18B7784AC1AB /* PBXTargetDependency */,
+				1AA0566F18E8C8B925D2C130 /* PBXTargetDependency */,
 			);
 			name = RelayComb;
 			packageProductDependencies = (
+				93CC56F5D7E741B923F6EC02 /* NIOSSH */,
+				936F194A2914E7B2DE431C62 /* NIOCore */,
+				C778F9152B64B43D10D5AD0C /* NIOPosix */,
 			);
 			productName = RelayComb;
-			productReference = C9996D8CF817C58F9CDBD3E0 /* RelayComb.app */;
+			productReference = E2FB9E0E4FF4E56DEA0F0320 /* RelayComb.app */;
 			productType = "com.apple.product-type.application";
 		};
-		D03D0F54C9E99BFD3A4C846A /* RelayCombActivity */ = {
+		F4C73460D1562CDDAF890E4D /* RelayCombActivity */ = {
 			isa = PBXNativeTarget;
-			buildConfigurationList = 5D65CA4255BBAA9BFFA84D74 /* Build configuration list for PBXNativeTarget "RelayCombActivity" */;
+			buildConfigurationList = D035CA628F17B6C102D34817 /* Build configuration list for PBXNativeTarget "RelayCombActivity" */;
 			buildPhases = (
-				35B22B8D425B4C3CA1BEF379 /* Sources */,
+				67C5EA919BEC41C80E7E8A39 /* Sources */,
 			);
 			buildRules = (
 			);
@@ -191,171 +229,111 @@
 			packageProductDependencies = (
 			);
 			productName = RelayCombActivity;
-			productReference = DE6F5E6D0CD3220070CD3B9B /* RelayCombActivity.appex */;
+			productReference = 2BCFD4D616A733B25603861D /* RelayCombActivity.appex */;
 			productType = "com.apple.product-type.app-extension";
 		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
-		5366C3E337F68256CB3B276F /* Project object */ = {
+		F6468BBE9E8525AF02C931B0 /* Project object */ = {
 			isa = PBXProject;
 			attributes = {
 				BuildIndependentTargetsInParallel = YES;
 				LastUpgradeCheck = 1600;
 				TargetAttributes = {
-					B11D3E44A9BB3DF19FCE1F0E = {
+					25AF78F878FF7892F76E077B = {
 						ProvisioningStyle = Automatic;
 					};
-					D03D0F54C9E99BFD3A4C846A = {
+					F4C73460D1562CDDAF890E4D = {
 						ProvisioningStyle = Automatic;
 					};
 				};
 			};
-			buildConfigurationList = EA7B333C0968493A5F55CAFB /* Build configuration list for PBXProject "RelayComb" */;
+			buildConfigurationList = 1E025EA7E9C3172B9BE0A513 /* Build configuration list for PBXProject "RelayComb" */;
 			developmentRegion = "zh-Hans";
 			hasScannedForEncodings = 0;
 			knownRegions = (
 				Base,
 				"zh-Hans",
 			);
-			mainGroup = AF0B5C57D2F91F387A300AD9;
+			mainGroup = 36442BC60ED1160FFB928F9D;
 			minimizedProjectReferenceProxies = 1;
+			packageReferences = (
+				BC994AE740A08B8D941AC1AF /* XCRemoteSwiftPackageReference "swift-nio" */,
+				44EE5A917594D5E38472C551 /* XCRemoteSwiftPackageReference "swift-nio-ssh" */,
+			);
 			preferredProjectObjectVersion = 77;
-			productRefGroup = 90397524E554674E057253E7 /* Products */;
+			productRefGroup = 173D4439447352F2E7E4E0FC /* Products */;
 			projectDirPath = "";
 			projectRoot = "";
 			targets = (
-				B11D3E44A9BB3DF19FCE1F0E /* RelayComb */,
-				D03D0F54C9E99BFD3A4C846A /* RelayCombActivity */,
+				25AF78F878FF7892F76E077B /* RelayComb */,
+				F4C73460D1562CDDAF890E4D /* RelayCombActivity */,
 			);
 		};
 /* End PBXProject section */
 
 /* Begin PBXResourcesBuildPhase section */
-		C99AF00523BD6A077FA3802A /* Resources */ = {
+		C2BBBE2DE0770D37305B415E /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-				984D93544F88A1DE6885E344 /* Assets.xcassets in Resources */,
-				CB2A839E6490FEA188BFC53A /* Demo.html in Resources */,
-				F045125F2C3D0C56342F0011 /* fold.js in Resources */,
-				F045125F2C3D0C56342F0012 /* fold.css in Resources */,
-				5BA964E6BEF156713F4CA7D1 /* PrivacyInfo.xcprivacy in Resources */,
+				8B7B3739623D38F2B7366155 /* Assets.xcassets in Resources */,
+				191776AEFF0DA7A59F85CDC7 /* Demo.html in Resources */,
+				F152D155701630681FAAC354 /* PrivacyInfo.xcprivacy in Resources */,
+				821983654EF70C054EC7793E /* fold.css in Resources */,
+				975CB85C8E4AF0B0ADE158E4 /* fold.js in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 /* End PBXResourcesBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
-		35B22B8D425B4C3CA1BEF379 /* Sources */ = {
+		2C716646FF161D3221432514 /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-				5D16F94B6095F09CD8548689 /* RelayCombActivity.swift in Sources */,
-				59FB970F69D3332E3A7FAC19 /* RelayCombWidget.swift in Sources */,
+				AA16C7E2C86BC8A2E636390E /* CanvasRecovery.swift in Sources */,
+				0880C5146A6BD45D05A07FD7 /* CloudControls.swift in Sources */,
+				B612E1B649AC2A28CB1D0039 /* CloudProfile.swift in Sources */,
+				A412C33717E53F5D0C94E736 /* ConnectionPanel.swift in Sources */,
+				C6A61DFC9B2C0EF4733555E9 /* Dashboard.swift in Sources */,
+				14166EE19E2975F63395F003 /* DeviceCenter.swift in Sources */,
+				D66B319939330EDDC57E185B /* LinkedProfile.swift in Sources */,
+				FFFE49120A9C14CF46A5BFF6 /* MobileAlerts.swift in Sources */,
+				39B5BD3EF7A1E3833D4DFCE4 /* MobileSignal.swift in Sources */,
+				097C8973BFA7E626C052DB8D /* OriginRules.swift in Sources */,
+				C1E5204D655837F2654EF2D2 /* Pairing.swift in Sources */,
+				E6AFD7E20C063E1F65D668A9 /* RelayComb.swift in Sources */,
+				CF1117B428B14D9E4E67BC5D /* RelayCombActivity.swift in Sources */,
+				B176E3157D087CB6707C7343 /* Server.swift in Sources */,
+				11CBA3F64CE96CFB13E739B8 /* TeamClient.swift in Sources */,
+				DC1C3BC090D873B6A07E90AE /* TeamEndpoint.swift in Sources */,
+				D982FAD623D9F4A3EE37B90B /* TeamTunnel.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
-		F5DDC5A115DFEC717431A6BA /* Sources */ = {
+		67C5EA919BEC41C80E7E8A39 /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-				B39E02C27855FC5C5F89748A /* CloudControls.swift in Sources */,
-				BB97C97666C732992CD5BFD8 /* CloudProfile.swift in Sources */,
-				50D16DFC85851050A9C785B9 /* ConnectionPanel.swift in Sources */,
-				AA16C7E2C86BC8A2E636390E /* CanvasRecovery.swift in Sources */,
-				C6D43C84F75A981439FF28B6 /* Dashboard.swift in Sources */,
-				CC77F487F87CEAFEB55011CA /* DeviceCenter.swift in Sources */,
-				E54FBCB1BE6E5D67CB9678F2 /* RelayCombActivity.swift in Sources */,
-				BF7CCF6CE0F9602CC97325AD /* RelayComb.swift in Sources */,
-				E0105B4D4588E6C6150ADEB9 /* LinkedProfile.swift in Sources */,
-				B156159CA2BCE03B865715A4 /* MobileAlerts.swift in Sources */,
-				5D10A4E88A1B2F2BB5FAA0E1 /* MobileSignal.swift in Sources */,
-				F9FF316D9C2A97CB69FB69CD /* OriginRules.swift in Sources */,
-				CF13C831A8D87C968CF5EC4F /* Pairing.swift in Sources */,
-				44358D596A623E79A78D3440 /* Server.swift in Sources */,
+				0F3402A682D5F3306B353130 /* RelayCombActivity.swift in Sources */,
+				02F18A4BD42280B2AC49E978 /* RelayCombWidget.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXTargetDependency section */
-		0454BF26C44A18B7784AC1AB /* PBXTargetDependency */ = {
+		1AA0566F18E8C8B925D2C130 /* PBXTargetDependency */ = {
 			isa = PBXTargetDependency;
-			target = D03D0F54C9E99BFD3A4C846A /* RelayCombActivity */;
-			targetProxy = 35777842F6915C78C18A016A /* PBXContainerItemProxy */;
+			target = F4C73460D1562CDDAF890E4D /* RelayCombActivity */;
+			targetProxy = 7372F14EBF310D403E34D61A /* PBXContainerItemProxy */;
 		};
 /* End PBXTargetDependency section */
 
 /* Begin XCBuildConfiguration section */
-		03B586FCF5A358A34604AF26 /* Debug */ = {
-			isa = XCBuildConfiguration;
-			buildSettings = {
-				APPLICATION_EXTENSION_API_ONLY = YES;
-				CODE_SIGN_STYLE = Automatic;
-				INFOPLIST_FILE = LiveWidget/Info.plist;
-				LD_RUNPATH_SEARCH_PATHS = (
-					"$(inherited)",
-					"@executable_path/Frameworks",
-					"@executable_path/../../Frameworks",
-				);
-				PRODUCT_BUNDLE_IDENTIFIER = "$(RELAYCOMB_BUNDLE_ID).activity";
-				SDKROOT = iphoneos;
-				SKIP_INSTALL = YES;
-				SUPPORTS_MACCATALYST = NO;
-				TARGETED_DEVICE_FAMILY = "1,2";
-			};
-			name = Debug;
-		};
-		19EFF2F8C8BBAB58B2A4E193 /* Debug */ = {
-			isa = XCBuildConfiguration;
-			buildSettings = {
-				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
-				CODE_SIGN_ENTITLEMENTS = "$(RELAYCOMB_PUSH_ENTITLEMENTS_$(RELAYCOMB_REMOTE_PUSH))";
-				CODE_SIGN_IDENTITY = "iPhone Developer";
-				CODE_SIGN_STYLE = Automatic;
-				RELAYCOMB_APS_ENVIRONMENT = development;
-				RELAYCOMB_PUSH_ENTITLEMENTS_YES = Push.entitlements;
-				RELAYCOMB_REMOTE_PUSH = NO;
-				INFOPLIST_FILE = App/Info.plist;
-				LD_RUNPATH_SEARCH_PATHS = (
-					"$(inherited)",
-					"@executable_path/Frameworks",
-				);
-				PRODUCT_BUNDLE_IDENTIFIER = "$(RELAYCOMB_BUNDLE_ID)";
-				SDKROOT = iphoneos;
-				SUPPORTS_MACCATALYST = NO;
-				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
-				SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD = NO;
-				TARGETED_DEVICE_FAMILY = "1,2";
-			};
-			name = Debug;
-		};
-		3AC0CA7C33F5E5DBD54A80BE /* Release */ = {
-			isa = XCBuildConfiguration;
-			buildSettings = {
-				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
-				CODE_SIGN_ENTITLEMENTS = "$(RELAYCOMB_PUSH_ENTITLEMENTS_$(RELAYCOMB_REMOTE_PUSH))";
-				CODE_SIGN_IDENTITY = "iPhone Developer";
-				CODE_SIGN_STYLE = Automatic;
-				RELAYCOMB_APS_ENVIRONMENT = development;
-				RELAYCOMB_PUSH_ENTITLEMENTS_YES = Push.entitlements;
-				RELAYCOMB_REMOTE_PUSH = NO;
-				INFOPLIST_FILE = App/Info.plist;
-				LD_RUNPATH_SEARCH_PATHS = (
-					"$(inherited)",
-					"@executable_path/Frameworks",
-				);
-				PRODUCT_BUNDLE_IDENTIFIER = "$(RELAYCOMB_BUNDLE_ID)";
-				SDKROOT = iphoneos;
-				SUPPORTS_MACCATALYST = NO;
-				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
-				SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD = NO;
-				TARGETED_DEVICE_FAMILY = "1,2";
-			};
-			name = Release;
-		};
-		699A8CB9435D18FE7D36F193 /* Release */ = {
+		273F7520017BC76D0C0D0CCD /* Release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				APPLICATION_EXTENSION_API_ONLY = YES;
@@ -374,7 +352,7 @@
 			};
 			name = Release;
 		};
-		6E25EA1F5042C0E71E33C421 /* Debug */ = {
+		3B8213BDCAB78A90732836EF /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				ALWAYS_SEARCH_USER_PATHS = NO;
@@ -408,12 +386,11 @@
 				CLANG_WARN_UNREACHABLE_CODE = YES;
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 38;
+				CURRENT_PROJECT_VERSION = 39;
 				DEBUG_INFORMATION_FORMAT = dwarf;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
 				ENABLE_TESTABILITY = YES;
 				ENABLE_USER_SCRIPT_SANDBOXING = YES;
-				RELAYCOMB_BUNDLE_ID = app.relaycomb;
 				GCC_C_LANGUAGE_STANDARD = gnu11;
 				GCC_DYNAMIC_NO_PIC = NO;
 				GCC_NO_COMMON_BLOCKS = YES;
@@ -429,11 +406,12 @@
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
-				MARKETING_VERSION = 5.9.0;
+				MARKETING_VERSION = 6.1.0;
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				MTL_FAST_MATH = YES;
 				ONLY_ACTIVE_ARCH = YES;
 				PRODUCT_NAME = "$(TARGET_NAME)";
+				RELAYCOMB_BUNDLE_ID = app.relaycomb;
 				SDKROOT = iphoneos;
 				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
 				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
@@ -441,7 +419,55 @@
 			};
 			name = Debug;
 		};
-		C28B51A33662EBD3CD024534 /* Release */ = {
+		649123A152B62F6E0D44A0D7 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_ENTITLEMENTS = "$(RELAYCOMB_PUSH_ENTITLEMENTS_$(RELAYCOMB_REMOTE_PUSH))";
+				CODE_SIGN_IDENTITY = "iPhone Developer";
+				CODE_SIGN_STYLE = Automatic;
+				INFOPLIST_FILE = App/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = "$(RELAYCOMB_BUNDLE_ID)";
+				RELAYCOMB_APS_ENVIRONMENT = development;
+				RELAYCOMB_PUSH_ENTITLEMENTS_YES = Push.entitlements;
+				RELAYCOMB_REMOTE_PUSH = NO;
+				SDKROOT = iphoneos;
+				SUPPORTS_MACCATALYST = NO;
+				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
+				SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD = NO;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+		978A3326C94CD9DBECED63F2 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_ENTITLEMENTS = "$(RELAYCOMB_PUSH_ENTITLEMENTS_$(RELAYCOMB_REMOTE_PUSH))";
+				CODE_SIGN_IDENTITY = "iPhone Developer";
+				CODE_SIGN_STYLE = Automatic;
+				INFOPLIST_FILE = App/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = "$(RELAYCOMB_BUNDLE_ID)";
+				RELAYCOMB_APS_ENVIRONMENT = development;
+				RELAYCOMB_PUSH_ENTITLEMENTS_YES = Push.entitlements;
+				RELAYCOMB_REMOTE_PUSH = NO;
+				SDKROOT = iphoneos;
+				SUPPORTS_MACCATALYST = NO;
+				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
+				SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD = NO;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		A944541754F5EBC517E448D0 /* Release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				ALWAYS_SEARCH_USER_PATHS = NO;
@@ -475,12 +501,11 @@
 				CLANG_WARN_UNREACHABLE_CODE = YES;
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 38;
+				CURRENT_PROJECT_VERSION = 39;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 				ENABLE_NS_ASSERTIONS = NO;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
 				ENABLE_USER_SCRIPT_SANDBOXING = YES;
-				RELAYCOMB_BUNDLE_ID = app.relaycomb;
 				GCC_C_LANGUAGE_STANDARD = gnu11;
 				GCC_NO_COMMON_BLOCKS = YES;
 				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
@@ -490,10 +515,11 @@
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
-				MARKETING_VERSION = 5.9.0;
+				MARKETING_VERSION = 6.1.0;
 				MTL_ENABLE_DEBUG_INFO = NO;
 				MTL_FAST_MATH = YES;
 				PRODUCT_NAME = "$(TARGET_NAME)";
+				RELAYCOMB_BUNDLE_ID = app.relaycomb;
 				SDKROOT = iphoneos;
 				SWIFT_COMPILATION_MODE = wholemodule;
 				SWIFT_OPTIMIZATION_LEVEL = "-O";
@@ -501,37 +527,93 @@
 			};
 			name = Release;
 		};
+		F1835591C1906A2AF2C8A4EA /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_STYLE = Automatic;
+				INFOPLIST_FILE = LiveWidget/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = "$(RELAYCOMB_BUNDLE_ID).activity";
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				SUPPORTS_MACCATALYST = NO;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
-		5D65CA4255BBAA9BFFA84D74 /* Build configuration list for PBXNativeTarget "RelayCombActivity" */ = {
+		1E025EA7E9C3172B9BE0A513 /* Build configuration list for PBXProject "RelayComb" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (
-				03B586FCF5A358A34604AF26 /* Debug */,
-				699A8CB9435D18FE7D36F193 /* Release */,
+				3B8213BDCAB78A90732836EF /* Debug */,
+				A944541754F5EBC517E448D0 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Debug;
 		};
-		CE5A8B4DAA5B9A23951ACF85 /* Build configuration list for PBXNativeTarget "RelayComb" */ = {
+		8DC793C16BCE42875972062C /* Build configuration list for PBXNativeTarget "RelayComb" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (
-				19EFF2F8C8BBAB58B2A4E193 /* Debug */,
-				3AC0CA7C33F5E5DBD54A80BE /* Release */,
+				978A3326C94CD9DBECED63F2 /* Debug */,
+				649123A152B62F6E0D44A0D7 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Debug;
 		};
-		EA7B333C0968493A5F55CAFB /* Build configuration list for PBXProject "RelayComb" */ = {
+		D035CA628F17B6C102D34817 /* Build configuration list for PBXNativeTarget "RelayCombActivity" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (
-				6E25EA1F5042C0E71E33C421 /* Debug */,
-				C28B51A33662EBD3CD024534 /* Release */,
+				F1835591C1906A2AF2C8A4EA /* Debug */,
+				273F7520017BC76D0C0D0CCD /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Debug;
 		};
 /* End XCConfigurationList section */
+
+/* Begin XCRemoteSwiftPackageReference section */
+		44EE5A917594D5E38472C551 /* XCRemoteSwiftPackageReference "swift-nio-ssh" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/apple/swift-nio-ssh.git";
+			requirement = {
+				kind = exactVersion;
+				version = 0.15.5;
+			};
+		};
+		BC994AE740A08B8D941AC1AF /* XCRemoteSwiftPackageReference "swift-nio" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/apple/swift-nio.git";
+			requirement = {
+				kind = exactVersion;
+				version = 2.106.1;
+			};
+		};
+/* End XCRemoteSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		936F194A2914E7B2DE431C62 /* NIOCore */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = BC994AE740A08B8D941AC1AF /* XCRemoteSwiftPackageReference "swift-nio" */;
+			productName = NIOCore;
+		};
+		93CC56F5D7E741B923F6EC02 /* NIOSSH */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 44EE5A917594D5E38472C551 /* XCRemoteSwiftPackageReference "swift-nio-ssh" */;
+			productName = NIOSSH;
+		};
+		C778F9152B64B43D10D5AD0C /* NIOPosix */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = BC994AE740A08B8D941AC1AF /* XCRemoteSwiftPackageReference "swift-nio" */;
+			productName = NIOPosix;
+		};
+/* End XCSwiftPackageProductDependency section */
 	};
-	rootObject = 5366C3E337F68256CB3B276F /* Project object */;
+	rootObject = F6468BBE9E8525AF02C931B0 /* Project object */;
 }

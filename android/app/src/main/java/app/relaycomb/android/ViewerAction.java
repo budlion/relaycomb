@@ -2,7 +2,7 @@ package app.relaycomb.android;
 
 /** Dashboard links can open native UI, never trigger an install or leave the app. */
 enum ViewerAction {
-    NONE, SWITCH, UPDATES, THEME;
+    NONE, SWITCH, UPDATES, THEME, TEAM;
 
     private static final String SWITCH_URL = "relaycomb://viewer/switch";
     private static final String UPDATES_URL = "relaycomb://viewer/updates";
@@ -17,6 +17,7 @@ enum ViewerAction {
         if (url == null || !activeDashboard || !mainFrame || !userGesture || redirect) {
             return NONE;
         }
+        if ("relaycomb://viewer/team".equals(url)) return TEAM;
         if (SWITCH_URL.equals(url)) {
             return SWITCH;
         }

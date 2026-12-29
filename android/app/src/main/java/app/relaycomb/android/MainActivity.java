@@ -558,6 +558,7 @@ public class MainActivity extends ComponentActivity {
                 int generation = pageGeneration;
                 if (action != ViewerAction.NONE) view.post(() -> {
                     if (view != webView || generation != pageGeneration || !dashboard || !foreground) return;
+                    if (action == ViewerAction.TEAM) openTeam();
                     if (action == ViewerAction.SWITCH) switchServer();
                     if (action == ViewerAction.UPDATES && updateBadge.getVisibility() == View.VISIBLE) {
                         updateBadge.performClick(); // Only opens the native version sheet.
@@ -970,6 +971,10 @@ public class MainActivity extends ComponentActivity {
         return params;
     }
 
+    private void openTeam() {
+        startActivity(new android.content.Intent(this, TeamActivity.class));
+    }
+
     private void buildPicker() {
         final int maxWidth = dp(440);
         LinearLayout form = new LinearLayout(this) {
@@ -988,6 +993,10 @@ public class MainActivity extends ComponentActivity {
         title.setTypeface(Typeface.DEFAULT_BOLD);
         form.addView(title, row(0));
         form.addView(label("连接到你的 RelayComb 服务器，或先看看离线演示。", 15, colorMuted), row(dp(8)));
+
+        Button team = button("连接团队工作台", false);
+        team.setOnClickListener(v -> openTeam());
+        form.addView(team, row(dp(12)));
 
         hostField = field("服务器地址，例如 relay.example.test",
                 InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI
@@ -1080,6 +1089,12 @@ public class MainActivity extends ComponentActivity {
         updateBadge.setMinHeight(dp(48));
         updateBadge.setContentDescription("应用有新版本，查看更新");
         bar.addView(updateBadge);
+        TextView desk = label("工作台", 15, colorAccent);
+        desk.setGravity(Gravity.CENTER);
+        desk.setMinHeight(dp(48));
+        desk.setPadding(dp(10), 0, dp(10), 0);
+        desk.setOnClickListener(v -> openTeam());
+        bar.addView(desk);
         TextView switchServer = label("切换服务器", 15, colorAccent);
         switchServer.setGravity(Gravity.CENTER);
         switchServer.setMinHeight(dp(48));

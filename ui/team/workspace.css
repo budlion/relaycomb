@@ -800,3 +800,34 @@ body.modern {
 .latest-flow .review-brief small button:hover, .latest-flow .flow-warning button:hover { text-decoration: underline; }
 .latest-flow .review-brief b { font-weight: 600; }
 .latest-flow .flow-warning button { display:inline-flex; align-items:center; font-weight:600; }
+
+.desk-title .mobile-access { display: none; }
+@media (max-width: 850px) {
+  .desk-title .mobile-access { display: block; }
+}
+/* The Android host reports a separating hinge in WebView CSS pixels. */
+@media (min-width: 680px) {
+  :root[data-team-fold="vertical"] .shell.workbench:not(.solo) {
+    --split: var(--team-fold-x);
+    column-gap: var(--team-fold-width);
+    grid-template-columns: var(--split) minmax(0, 1fr);
+    grid-template-areas: 'top stage' 'conversation stage' 'dock stage';
+    & #stage { display: flex; position: relative; grid-area: stage; inset: auto; z-index: auto; }
+    & :is(#divider, .access, [data-desk="work"], [data-desk="chat"]) { display: none; }
+    & :is(#conversation, .team-shelf) { padding-right: 8px; }
+    & .desk-title .mobile-access { display: block; }
+  }
+}
+@media (min-height: 640px) {
+  :root[data-team-fold="horizontal"] .shell.workbench:not(.solo) {
+    --split: 100%;
+    grid-template-columns: 100%;
+    grid-template-areas: 'stage' 'seam' 'top' 'conversation' 'dock';
+    grid-template-rows: var(--team-fold-y) var(--team-fold-height) 45px minmax(0, 1fr) auto;
+    & #stage { display: flex; position: relative; grid-area: stage; inset: auto; z-index: auto; }
+    & :is(#divider, [data-desk="work"], [data-desk="chat"]) { display: none; }
+  }
+  :root[data-team-fold="horizontal"] .workbench #overview {
+    max-height: calc(var(--team-fold-y) - 62px);
+  }
+}

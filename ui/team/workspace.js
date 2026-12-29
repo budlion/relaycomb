@@ -423,7 +423,7 @@ export function createWorkspace({
     const files = docs
       .map((v, i) => action('doc:' + i, ic('page', 15) + '<span>' + esc(v.title) + '</span>' + ic('next', 13)))
       .join('');
-    const reviewing = t && localOwner() && stepNow(t) === 'approve';
+    const reviewing = t && (localOwner() || d.remote) && stepNow(t) === 'approve';
     const stage = t ? explain(t) : '团队待命';
     let html =
       '<div class="deskrow"><b>执行概览</b><small>' +
@@ -432,7 +432,7 @@ export function createWorkspace({
       action('overview', ic('close'), '收起执行概览') +
       '</div>';
     html +=
-      heading(reviewing ? '待你评审' : '当前需求') +
+      heading(reviewing ? (d.remote ? '等待主机评审' : '待你评审') : '当前需求') +
       (t
         ? action('current', ic('branch') + '<span>' + esc(t.title) + '</span><small>' + esc(t.id) + '</small>')
         : '<small>暂无需求</small>');
@@ -626,8 +626,8 @@ export function createWorkspace({
         (important && !failed ? '<p class="flow-warning" role="status">' + esc(alert.label + ' · ' + alert.text) + '</p>' : '') +
         (reviewing ? reviewBrief(t) : result) +
         (docs.length ? deliveryStrip(docs,t.rev) : '') +
-        (reviewing ? reviewActions(t,d) : t && !failed && (!running.length || runs.length > running.length) ?
-          '<div class="flow-outcome" role="status">' + action('current', ic('branch',14) + esc(stage), '查看当前节点') + '</div>' : '') +
+        (reviewing && localOwner() ? reviewActions(t,d) : t && !failed && (!running.length || runs.length > running.length) ?
+          '<div class="flow-outcome" role="status">' + action('current', ic('branch',14) + esc(reviewing && d.remote ? '等待主机评审' : stage), '查看当前节点') + '</div>' : '') +
         '</section>';
     }
     log.innerHTML = '<div class="thread">' + body + '</div>';
@@ -742,7 +742,9 @@ export function createWorkspace({
     const header =
       btn(
         'tasks',
-        ic('menu') + '<b>' + title + '</b>' + ic('down', 14),
+        ic('menu') + '<b>' + title +
+          (d.remote ? '<small class="mobile-access">' + esc(mode.replace(/^远程 · /, '')) + '</small>' : '') +
+          '</b>' + ic('down', 14),
         'desk-title',
         '选择需求',
         '',

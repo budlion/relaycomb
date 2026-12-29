@@ -26,10 +26,15 @@ final class PairScanner extends LinearLayout {
 
     private final BarcodeView camera;
     private Listener listener;
+    private java.util.function.Consumer<String> teamCode;
     private boolean closed;
     private final Runnable startupTimeout = this::failed;
 
     PairScanner(Context context) {
+        this(context, false);
+    }
+
+    PairScanner(Context context, boolean team) {
         super(context);
         setOrientation(VERTICAL);
         setGravity(Gravity.CENTER_HORIZONTAL);
@@ -37,7 +42,7 @@ final class PairScanner extends LinearLayout {
         setSaveEnabled(false);
         int space = Math.round(getResources().getDisplayMetrics().density * 16);
         TextView title = new TextView(context);
-        title.setText("扫描管理设备上的配对码");
+        title.setText(team ? "扫描 Mac 工作台上的邀请" : "扫描管理设备上的配对码");
         title.setTextColor(Color.WHITE);
         title.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
         title.setTextSize(17);
@@ -76,12 +81,23 @@ final class PairScanner extends LinearLayout {
         });
     }
 
+    void scanTeam(java.util.function.Consumer<String> raw, Listener fallback) {
+        teamCode = raw;
+        start(fallback);
+    }
+
     void start(Listener callback) {
         if (closed || listener != null) return;
         listener = callback;
         postDelayed(startupTimeout, 10000);
         camera.decodeSingle(result -> {
             if (closed) return;
+            if (teamCode != null) {
+                java.util.function.Consumer<String> onTeamCode = teamCode;
+                close();
+                onTeamCode.accept(result.getText());
+                return;
+            }
             PairInvitation parsed = PairInvitation.parse(result.getText());
             finish(parsed, parsed == null ? "无法识别此邀请。请扫描管理设备「添加设备」中的二维码。" : null);
         });
@@ -107,6 +123,7 @@ final class PairScanner extends LinearLayout {
         if (closed) return;
         closed = true;
         listener = null;
+        teamCode = null;
         removeCallbacks(startupTimeout);
         camera.stopDecoding();
         camera.pause();

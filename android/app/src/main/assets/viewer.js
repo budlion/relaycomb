@@ -28,6 +28,7 @@ function installViewer(css) {
     (menu.querySelector('form[action="/logout"]') || finish).before(button);
     return button;
   }
+  action("team", "团队工作台", "M7 2h6v5H7zM10 7v4M4 14v-3h12v3M1 14h6v4H1zM13 14h6v4h-6z");
   action("switch", "切换服务器", "M3 6h14l-3-3m3 11H3l3 3");
   const update = action("updates", "查看应用更新", "M10 2v10m-4-4 4 4 4-4M3 13v4h14v-4");
   update.hidden = true;

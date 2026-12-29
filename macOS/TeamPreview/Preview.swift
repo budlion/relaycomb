@@ -1,5 +1,6 @@
 import SwiftUI
 import WebKit
+import CoreImage
 
 private let checkingSample = CommandLine.arguments.contains("--check-sample")
 
@@ -178,6 +179,69 @@ private final class SummaryReader: NSObject, URLSessionTaskDelegate {
     func stop() { client.invalidateAndCancel() }
 }
 
+// One opt-in LAN listener for one device. Its SSH credentials and the project's
+// revocable bearer never go in arguments, preferences, logs or the clipboard.
+@MainActor private final class MobileLink {
+    struct Event: Decodable {
+        let event: String
+        var qr, address, message: String?
+    }
+
+    enum Phase {
+        case idle, starting, ready(String, Date), request(String, Date), authorizing, connected, disconnected, stopping
+        var paired: Bool {
+            switch self {
+            case .connected, .disconnected: return true
+            default: return false
+            }
+        }
+    }
+
+    private let process = Process()
+    private let input = Pipe()
+    private var events: Task<Void, Never>?
+
+    func start(_ grant: RelayInvite, receive: @escaping (Event) -> Void) throws {
+        guard let helper = Bundle.main.url(forAuxiliaryExecutable: "RelayTeamSSH") else { throw RelayFailure.connection }
+        let output = Pipe()
+        process.executableURL = helper
+        process.environment = ["PATH": "/usr/bin:/bin"]
+        process.standardInput = input
+        process.standardOutput = output
+        process.standardError = FileHandle.nullDevice
+        try process.run()
+        events = Task {
+            do {
+                for try await line in output.fileHandleForReading.bytes.lines {
+                    guard !Task.isCancelled else { return }
+                    guard line.utf8.count <= 2048 else { break }
+                    let event = try JSONDecoder().decode(Event.self, from: Data(line.utf8))
+                    receive(event)
+                    if event.event == "error" { return }
+                }
+            } catch {}
+            if !Task.isCancelled { receive(Event(event: "error")) }
+        }
+        try send(["port": grant.port, "token": grant.token])
+    }
+
+    func answer(_ allow: Bool) throws { try send(["approve": allow]) }
+
+    private func send(_ payload: [String: Any]) throws {
+        guard process.isRunning else { throw RelayFailure.connection }
+        var bytes = try JSONSerialization.data(withJSONObject: payload)
+        bytes.append(10)
+        try input.fileHandleForWriting.write(contentsOf: bytes)
+    }
+
+    func stop() {
+        events?.cancel()
+        events = nil
+        try? input.fileHandleForWriting.close()
+        if process.isRunning { process.terminate() }
+    }
+}
+
 // One process, private WebKit data store, read-only status request and execution consent per project.
 @MainActor private final class Session: ObservableObject, Identifiable {
     let id = UUID()
@@ -194,6 +258,10 @@ private final class SummaryReader: NSObject, URLSessionTaskDelegate {
     @Published private(set) var sharedExecution = false
     @Published private(set) var relay: ProjectRelay?
     @Published private(set) var grants: [HostedGrant] = []
+    @Published private(set) var mobilePhase = MobileLink.Phase.idle
+    @Published private(set) var mobileError = ""
+    private var mobile: MobileLink?
+    var hasMobile: Bool { mobile != nil }
     private var grantNumber = 0
     private(set) var previousRoute: (kind: RelayKind, target: String)?
     @Published var relayNotice = ""
@@ -267,6 +335,31 @@ private final class SummaryReader: NSObject, URLSessionTaskDelegate {
         error = message
     }
 
+    static func checkMobilePairing() -> Bool {
+        guard checkingSample else { return false }
+        let sample = Session(project: nil)
+        let link = MobileLink()
+        sample.mobile = link
+        sample.mobilePhase = .starting
+        let code = "relaycomb-mobile:1:192.168.0.1:12345:23456:" +
+            String(repeating: "a", count: 43) + ":" + String(repeating: "b", count: 43)
+        sample.mobileEvent(.init(event: "ready", qr: code), link: link)
+        guard case .ready(let actual, let end) = sample.mobilePhase, actual == code,
+              end.timeIntervalSinceNow > 55, end.timeIntervalSinceNow <= 60,
+              let image = MobilePairingSheet.qr(actual), image.width == image.height, image.width >= 160 else { return false }
+        sample.mobileEvent(.init(event: "request", address: "192.168.0.2"), link: link)
+        guard case .request("192.168.0.2", _) = sample.mobilePhase, !sample.sharedExecution else { return false }
+        sample.mobilePhase = .authorizing
+        sample.mobileEvent(.init(event: "connected"), link: link)
+        guard case .connected = sample.mobilePhase else { return false }
+        sample.mobileEvent(.init(event: "disconnected"), link: link)
+        guard case .disconnected = sample.mobilePhase else { return false }
+        sample.mobileEvent(.init(event: "connected"), link: link)
+        guard case .connected = sample.mobilePhase else { return false }
+        sample.stop()
+        return !sample.hasMobile && !sample.hosting && !sample.mobilePhase.paired
+    }
+
     static func checkRecovery() -> Bool {
         guard checkingSample else { return false }
         let now = Date()
@@ -310,6 +403,10 @@ private final class SummaryReader: NSObject, URLSessionTaskDelegate {
         polling?.cancel()
         polling = nil
         clearInvitation()
+        mobile?.stop()
+        mobile = nil
+        mobilePhase = .idle
+        mobileError = ""
         reader?.stop()
         reader = nil
         browser?.shutdown()
@@ -325,8 +422,106 @@ private final class SummaryReader: NSObject, URLSessionTaskDelegate {
         unavailable = false
     }
 
+    func hostMobile(allowRun: Bool) async {
+        guard project != nil, !remote, !checkingSample, relay == nil, mobile == nil,
+              let reader, child?.isRunning == true else { return }
+        let link = MobileLink()
+        mobile = link
+        mobileError = ""
+        mobilePhase = .starting
+        let end = Date().addingTimeInterval(8 * 3600)
+        do {
+            guard let grant = try await reader.share(ShareRequest("shareStart", id: UUID(), allowRun: allowRun)),
+                  mobile === link else { throw RelayFailure.grant }
+            try link.start(grant) { [weak self, weak link] event in
+                guard let self, let link, self.mobile === link else { return }
+                self.mobileEvent(event, link: link)
+            }
+            hosting = true
+            sharedExecution = allowRun
+            sharedUntil = end
+        } catch {
+            guard mobile === link else { return }
+            await stopMobile("无法启动移动连接，请检查本机服务及应用是否完整。")
+        }
+    }
+
+    private func mobileEvent(_ event: MobileLink.Event, link: MobileLink) {
+        let deadline = Date().addingTimeInterval(60)
+        switch (mobilePhase, event.event) {
+        case (.starting, "ready"):
+            if let code = event.qr, code.hasPrefix("relaycomb-mobile:1:"), code.utf8.count <= 1024 {
+                mobilePhase = .ready(code, deadline)
+                return
+            }
+        case (.ready, "request"):
+            clearInvitation()
+            if let address = event.address, address.wholeMatch(of: #/[0-9.]{7,15}/#) != nil {
+                mobilePhase = .request(address, deadline)
+                return
+            }
+        case (.authorizing, "connected"), (.disconnected, "connected"), (.connected, "connected"):
+            mobilePhase = .connected
+            return
+        case (.connected, "disconnected"):
+            mobilePhase = .disconnected
+            return
+        case (.stopping, _): return
+        default: break
+        }
+        let message: String
+        switch event.message {
+        case "network": message = "请连接可信局域网，在系统设置中允许本地网络访问，然后重试。"
+        case "expired": message = "配对已超时，请重新生成二维码。"
+        case "rejected": message = "未批准本次连接。"
+        default: message = "移动连接已中断，请重新配对。"
+        }
+        Task {
+            guard mobile === link else { return }
+            await stopMobile(message)
+        }
+    }
+
+    func answerMobile(_ allow: Bool) async {
+        guard case .request(_, let end) = mobilePhase, let mobile else { return }
+        guard end > Date() else { await stopMobile("配对已超时，请重新生成二维码。"); return }
+        mobilePhase = .authorizing
+        do { try mobile.answer(allow) }
+        catch { await stopMobile("设备已断开，请重新配对。"); return }
+        if !allow { await stopMobile(); return }
+        // A device can lose connectivity between approval and SSH authentication.
+        Task { [weak self, weak mobile] in
+            try? await Task.sleep(for: .seconds(15))
+            guard let self, let mobile, self.mobile === mobile, case .authorizing = self.mobilePhase else { return }
+            await self.stopMobile("设备未完成连接，请确认双方网络并重新配对。")
+        }
+    }
+
+    func stopMobile(_ message: String = "") async {
+        guard let link = mobile, let reader else { return }
+        if case .stopping = mobilePhase { return }
+        if mobilePhase.paired && !message.isEmpty { relayNotice = message }
+        mobilePhase = .stopping
+        clearInvitation()
+        link.stop()
+        hosting = false
+        sharedExecution = false
+        sharedUntil = nil
+        var reason = message
+        do { _ = try await reader.share(ShareRequest("shareStop")) }
+        catch {
+            guard mobile === link else { return }
+            do { _ = try await reader.share(ShareRequest("shareStop")) }
+            catch { reason = "通道已关闭，但无法确认撤销结果。请关闭项目以终止本机授权。" }
+        }
+        guard mobile === link else { return }
+        mobile = nil
+        mobilePhase = .idle
+        mobileError = reason
+    }
+
     func host(_ tunnel: ProjectRelay, allowRun: Bool) async throws -> RelayInvite {
-        guard project != nil, !remote, !checkingSample, tunnel.hosting, relay == nil,
+        guard project != nil, !remote, !checkingSample, tunnel.hosting, relay == nil, mobile == nil,
               let reader, child?.isRunning == true else { throw RelayFailure.grant }
         relay = tunnel
         relayNotice = ""
@@ -434,6 +629,10 @@ private final class SummaryReader: NSObject, URLSessionTaskDelegate {
     }
 
     func stopHosting(lost: Bool = false, expired: Bool = false) async {
+        if hasMobile {
+            await stopMobile(expired ? "移动授权已到期，本机任务继续运行。" : "")
+            return
+        }
         guard !remote, let relay, let reader else { return }
         clearInvitation()
         grants.forEach { $0.link.stop() }
@@ -458,15 +657,24 @@ private final class SummaryReader: NSObject, URLSessionTaskDelegate {
 
     func copyInvitation(_ invite: RelayInvite) -> Bool {
         guard hosting, project != nil, let sharedUntil, sharedUntil > Date() else { return false }
+        return copyConcealed(invite.value, seconds: 120)
+    }
+
+    func copyMobile() -> Bool {
+        guard case .ready(let code, let end) = mobilePhase, end > Date() else { return false }
+        return copyConcealed(code, seconds: end.timeIntervalSinceNow)
+    }
+
+    private func copyConcealed(_ value: String, seconds: TimeInterval) -> Bool {
         let board = NSPasteboard.general
         board.prepareForNewContents(with: .currentHostOnly)
         let item = NSPasteboardItem()
-        item.setString(invite.value, forType: .string)
+        item.setString(value, forType: .string)
         item.setData(Data(), forType: .init("org.nspasteboard.ConcealedType"))
         guard board.writeObjects([item]) else { return false }
         let stamp = board.changeCount
         invitationStamp = stamp
-        DispatchQueue.main.asyncAfter(deadline: .now() + 120) { [weak self] in
+        DispatchQueue.main.asyncAfter(deadline: .now() + seconds) { [weak self] in
             if self?.invitationStamp == stamp { self?.clearInvitation() }
         }
         return true
@@ -2122,12 +2330,122 @@ private struct ProjectHome: View {
     }
 }
 
+private struct MobilePairingSheet: View {
+    @ObservedObject var session: Session
+    @Environment(\.dismiss) private var dismiss
+    @State private var allowRun = false
+    @State private var copied = false
+
+    // Rasterize at a whole number of pixels per module with a white quiet zone.
+    static func qr(_ value: String) -> CGImage? {
+        guard let filter = CIFilter(name: "CIQRCodeGenerator") else { return nil }
+        filter.setValue(Data(value.utf8), forKey: "inputMessage")
+        filter.setValue("M", forKey: "inputCorrectionLevel")
+        guard let symbol = filter.outputImage else { return nil }
+        let scale = max(1, floor(240 / (symbol.extent.width + 8)))
+        let framed = symbol.composited(over: CIImage(color: .white))
+            .cropped(to: symbol.extent.insetBy(dx: -4, dy: -4))
+            .transformed(by: .init(scaleX: scale, y: scale))
+        return CIContext().createCGImage(framed, from: framed.extent)
+    }
+
+    private var permission: String {
+        session.sharedExecution ? "允许执行和调整当前需求成员" : "仅查看与登记需求"
+    }
+
+    @ViewBuilder private var content: some View {
+        switch session.mobilePhase {
+        case .idle:
+            Text("让同一局域网中的 iPad 或 Android 设备通过 SSH 访问这个项目。扫码后仍需在这台 Mac 上批准。")
+            Toggle("允许执行任务和调整当前需求成员", isOn: $allowRun)
+            Text(allowRun ? (session.callsEnabled
+                            ? "允许设备通过这台 Mac 不限次调用模型，可能产生费用。"
+                            : "模型调用已关闭，仅可调整成员。切换调用状态将断开连接。")
+                 : "设备可以查看和登记需求。批准方案和发布仍需在 Mac 上完成。")
+                .foregroundStyle(allowRun ? Color.orange : .secondary)
+            if !session.mobileError.isEmpty { Text(session.mobileError).foregroundStyle(.orange) }
+            HStack {
+                Button("取消") { dismiss() }.keyboardShortcut(.cancelAction)
+                Spacer()
+                Button("生成二维码") {
+                    copied = false
+                    Task { await session.hostMobile(allowRun: allowRun) }
+                }.keyboardShortcut(.defaultAction)
+            }
+        case .starting, .stopping:
+            ProgressView().controlSize(.small).frame(maxWidth: .infinity)
+        case .ready(let value, let deadline):
+            Text("打开移动端工作台，扫描二维码。请勿转发或截屏。")
+            if let image = Self.qr(value) {
+                Image(decorative: image, scale: 1).interpolation(.none)
+                    .frame(maxWidth: .infinity).privacySensitive()
+            }
+            HStack {
+                Text(timerInterval: Date()...max(Date(), deadline), countsDown: true)
+                    .monospacedDigit().foregroundStyle(.secondary)
+                Spacer()
+                Button(copied ? "已复制配对码" : "复制配对码") { copied = session.copyMobile() }
+                    .help("仅复制到这台 Mac。配对或过期后清除。")
+            }
+            Button("取消配对", role: .cancel) { Task { await session.stopMobile() } }
+        case .request(let address, let deadline):
+            Text("允许这台设备连接？").font(TeamType.heading)
+            Text("设备地址 \(address)").monospacedDigit()
+            Text(permission + " · 最长 8 小时")
+            Text("只批准刚由你扫码的设备。").foregroundStyle(.secondary)
+            HStack {
+                Text(timerInterval: Date()...max(Date(), deadline), countsDown: true).monospacedDigit()
+                Spacer()
+                Button("拒绝", role: .cancel) { Task { await session.answerMobile(false) } }
+                Button("批准连接") { Task { await session.answerMobile(true) } }
+                    .buttonStyle(.borderedProminent)
+            }
+        case .authorizing:
+            ProgressView("正在建立 SSH 连接…").controlSize(.small)
+            Button("取消配对") { Task { await session.stopMobile() } }
+        case .connected, .disconnected:
+            if case .connected = session.mobilePhase {
+                Label("设备已连接", systemImage: "checkmark.circle.fill").foregroundStyle(.teal)
+            } else {
+                Label("设备离线，等待重新连接", systemImage: "wifi.slash")
+            }
+            Text(permission)
+            if let end = session.sharedUntil {
+                Text("授权至 " + end.formatted(date: .abbreviated, time: .shortened))
+                    .foregroundStyle(.secondary)
+            }
+            HStack {
+                Button("撤销授权", role: .destructive) {
+                    Task { await session.stopMobile(); dismiss() }
+                }
+                Spacer()
+                Button("完成") { dismiss() }.keyboardShortcut(.defaultAction)
+            }
+        }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Label("连接移动设备 · " + session.name, systemImage: "iphone.and.ipad")
+                .font(TeamType.heading).lineLimit(1).truncationMode(.middle)
+            content.font(TeamType.body).fixedSize(horizontal: false, vertical: true)
+        }.padding(22).frame(width: 408, alignment: .leading)
+            .interactiveDismissDisabled(session.hasMobile && !session.mobilePhase.paired)
+            .onDisappear {
+                if session.hasMobile && !session.mobilePhase.paired {
+                    Task { await session.stopMobile() }
+                }
+            }
+    }
+}
+
 private struct TeamSurface: View {
     @ObservedObject var workspace: TeamWorkspace
     @ObservedObject var session: Session
     let showMonitor: () -> Void
     @State private var fullScreen = false
     @State private var sharing = false
+    @State private var mobileSheet = false
     @State private var reconnecting = false
     @State private var disconnecting = false
     @State private var confirmStopHosting = false
@@ -2144,6 +2462,10 @@ private struct TeamSurface: View {
             return "RelayComb Team · 远程连接"
         }
         if !session.recoveringLinks.isEmpty { return "中继正在重新连接…" }
+        if session.hasMobile {
+            if case .disconnected = session.mobilePhase { return "移动设备离线 · 等待重新连接" }
+            return session.mobilePhase.paired ? "移动设备已连接" : "正在连接移动设备…"
+        }
         if session.hosting { return "RelayComb Team · 远程托管中" }
         if session.sample { return "RelayComb Team · 关闭后重置" }
         if session.browser == nil { return session.error.isEmpty ? "正在连接本机服务…" : "本机服务未启动" }
@@ -2167,7 +2489,10 @@ private struct TeamSurface: View {
         }
         if session.project != nil {
             Menu {
-                if session.hosting {
+                if session.hasMobile {
+                    Button("移动设备详情…", systemImage: "iphone.and.ipad") { mobileSheet = true }
+                    Button("停止托管…", systemImage: "stop.circle") { confirmStopHosting = true }
+                } else if session.hosting {
                     if let relay = session.relay { Text(relay.kind.rawValue + " · " + relay.target) }
                     Text(session.sharedExecution ? "允许执行与调整当前需求成员" : "仅查看与登记")
                     if let end = session.sharedUntil {
@@ -2186,6 +2511,8 @@ private struct TeamSurface: View {
                     }
                     Button("停止托管…", systemImage: "stop.circle") { confirmStopHosting = true }
                 } else {
+                    Button("连接移动设备…", systemImage: "iphone.and.ipad") { mobileSheet = true }
+                        .disabled(session.browser == nil || session.relay != nil || checkingSample)
                     Button("远程托管…", systemImage: "network") { sharing = true }
                         .disabled(session.browser == nil || session.relay != nil)
                 }
@@ -2283,6 +2610,7 @@ private struct TeamSurface: View {
             ToolbarItemGroup(placement: .primaryAction) { projectButtons }
         }
         .sheet(isPresented: $reconnecting) { RelaySheet(workspace: workspace, project: nil, replacing: session) }
+        .sheet(isPresented: $mobileSheet) { MobilePairingSheet(session: session) }
         .sheet(isPresented: $sharing) { RelaySheet(workspace: workspace, project: session) }
         .sheet(isPresented: $addingInvite) { RelaySheet(workspace: workspace, project: session, adding: true) }
         .alert(item: $revokeGrant) { grant in
@@ -2487,6 +2815,9 @@ private struct TeamWindow: View {
             (try? TeamWorkspace.checkRestore()) == true
         }
         await verify("offline invitation validation, loopback SSH and TLS launch options") { ProjectRelay.checkOffline() }
+        await verify("offline mobile QR, approval, reconnect and session teardown", attempts: 1) {
+            Session.checkMobilePairing()
+        }
         await verify("offline bookmark validity, retry scheduling, cancellation and revocation") { Session.checkRecovery() }
         await verify("opt-in remote execution and missing tools") {
             ShareRequest("shareStart", allowRun: false).allowRun == false && ShareRequest("shareStart", allowRun: true).allowRun == true &&

@@ -1,0 +1,53 @@
+import Foundation
+import CryptoKit
+
+/// A mobile grant belongs to one host key and one loopback HTTP origin.
+/// The invitation code and web bearer never enter a saved endpoint.
+struct TeamEndpoint: Codable, Equatable {
+    let host: String
+    let ssh: Int
+    let project: Int
+    let pin: String
+
+    var origin: URL { URL(string: "http://127.0.0.1:\(project)/")! }
+
+    static func encode(_ data: Data) -> String {
+        data.base64EncodedString().replacingOccurrences(of: "+", with: "-")
+            .replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "=", with: "")
+    }
+
+    static func validToken(_ text: String) -> Bool {
+        guard text.utf8.count == 43,
+              let bytes = Data(base64Encoded: text.replacingOccurrences(of: "-", with: "+")
+                .replacingOccurrences(of: "_", with: "/") + "=") else { return false }
+        return bytes.count == 32 && encode(bytes) == text
+    }
+
+    static func invitation(_ raw: String) -> (TeamEndpoint, String)? {
+        guard raw.utf8.count < 256 else { return nil }
+        let f = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            .split(separator: ":", omittingEmptySubsequences: false).map(String.init)
+        guard f.count == 7, f[0] == "relaycomb-mobile", f[1] == "1",
+              let port = Int(f[3]), String(port) == f[3],
+              let project = Int(f[4]), String(project) == f[4], validToken(f[6]) else { return nil }
+        let endpoint = TeamEndpoint(host: f[2], ssh: port, project: project, pin: f[5])
+        return endpoint.valid ? (endpoint, f[6]) : nil
+    }
+
+    var valid: Bool {
+        let fields = host.split(separator: ".", omittingEmptySubsequences: false)
+        guard fields.count == 4, fields.allSatisfy({ part in
+            guard let n = UInt8(part) else { return false }
+            return String(n) == part
+        }), let a = Int(fields[0]), let b = Int(fields[1]) else { return false }
+        let lan = a == 10 || (a == 192 && b == 168) || (a == 172 && (16...31).contains(b))
+        return lan && (1024...65535).contains(ssh) && (1024...65535).contains(project) && Self.validToken(pin)
+    }
+
+    func matches(_ openSSHKey: String) -> Bool {
+        let parts = openSSHKey.split(separator: " ")
+        guard parts.count >= 2, parts[0] == "ecdsa-sha2-nistp256",
+              let bytes = Data(base64Encoded: String(parts[1])) else { return false }
+        return TeamEndpoint.encode(Data(SHA256.hash(data: bytes))) == pin
+    }
+}
