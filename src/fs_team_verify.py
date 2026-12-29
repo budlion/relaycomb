@@ -78,6 +78,8 @@ def invoke(args, cwd, stop, timeout, env=None, stdin=b"", *, model=None):
                 except ProcessLookupError:
                     pass
                 proc.wait()
+        if register:
+            register.failed = proc.returncode != 0
         output.seek(max(0, output.tell() - 8000))
         return proc.returncode, output.read().decode(errors="replace")
 

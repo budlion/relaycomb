@@ -37,16 +37,31 @@ echo '{"result":"approved synthetic output"}'
         threading.Thread(target=self.server.serve_forever, args=(.02,), daemon=True).start()
         self.addCleanup(self.server.shutdown)
 
-    def get(self, path='/state', version='', viewer=False):
+    def get(self, path='/state', version='', viewer=False, invitation=None):
         conn = http.client.HTTPConnection(self.server.authority, timeout=3)
         try:
-            token = self.server.viewer if viewer else self.server.owner
+            token = invitation or (self.server.viewer if viewer else self.server.owner)
             conn.request('GET', path, headers={'Authorization':'Bearer '+token, 'If-None-Match':version})
             response = conn.getresponse()
             self.assertEqual(response.status, 200)
             return json.loads(response.read())
         finally:
             conn.close()
+
+    def test_portfolio_requires_separate_opt_in(self):
+        from fs_team_resources import price
+        price(300)
+        self.host.preview = "project"
+        self.assertIn("estimate", self.get("/summary")["portfolio"])
+        self.assertNotIn("portfolio", self.get("/summary", viewer=True))
+        for extra, allowed in [({}, False), ({"sharePool":True}, True),
+                               ({"mobile":True, "sharePool":True}, False), ({},False)]:
+            invite = self.host.command(dict(op="shareStart",allowRun=True,**extra))["token"]
+            summary = self.get("/summary", invitation=invite)
+            self.assertEqual("portfolio" in summary, allowed)
+            if allowed:
+                self.assertNotIn("estimate",summary["portfolio"])
+                self.assertNotIn("rate",summary["portfolio"])
 
     def wait(self, predicate):
         for _ in range(100):

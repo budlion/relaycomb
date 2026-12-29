@@ -45,9 +45,14 @@ async function main() {
     assert.deepEqual(errors,[]);
     console.log('PASS approved Team report accessible from conversation, Markdown viewer and missing evidence');
   } finally {
-    lines.close();
-    service.stdin.end();
-    await browser.close();
+    try {
+      for (const context of browser.contexts())
+        for (const page of context.pages()) await page.unrouteAll({behavior:'wait'});
+      await browser.close();
+    } finally {
+      lines.close();
+      service.stdin.end();
+    }
   }
 }
 main().catch(e => { console.error(e); process.exitCode = 1; });

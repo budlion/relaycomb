@@ -994,6 +994,7 @@ function resourceDetails() {
     '<div>' + toggle('project',r.projectPaused,'本项目') + toggle('all',r.paused,'全部项目') +
     '</div><div>' + btn('dispatchPriority:' + (r.priority ? 'normal' : 'high'),
       r.priority ? '恢复普通优先级' : '优先处理本项目') +
+    '</div><div>' + btn('estimateRate', r.rate == null ? '设置单次估算' : '估算 ¥' + (r.rate/100).toFixed(2) + ' / 次') +
     '</div><small>不打断运行。可运行的任务最多被优先项目超越 3 次。</small></section>' : '';
   return '<small>' + esc(policy) + timer(r.reset) + '</small>' + controls + waiting.map(item =>
     '<p>' + esc('#' + item.position + ' ' + (tools[item.tool] || item.tool) + ' · ' + item.label) +
@@ -2553,6 +2554,20 @@ document.addEventListener('click', async (e) => {
           '仅此版本，5 分钟内有效一次。批准后自动任务可继续调用模型。发布仍需在主机确认。') + '</p>',
         revoking ? '撤销授权' : approving ? '确认批准' : '限时授权', async () => {
           await api(body);
+          modal.close();
+          await refresh(true);
+        });
+    }
+    if (op === 'estimateRate' && localOwner() && data.resources) {
+      const rate = data.resources.rate;
+      return openBox('项目费用估算',
+        '<label>每次启动的估算费用（元）<input name="rate" inputmode="decimal" placeholder="留空关闭" value="' +
+        (rate == null ? '' : (rate/100).toFixed(2)) +
+        '"></label><p>按本项目自 6.3 起的全部启动次数重新估算，包含失败。仅供规划，实际费用以服务商账单为准。</p>',
+        '保存', async () => {
+          const raw = modal.querySelector('[name=rate]').value.trim();
+          if (raw && !/^\d{1,5}(?:\.\d{1,2})?$/.test(raw)) throw Error('请填写非负金额，最多两位小数。');
+          await api({op:'setRate',rate:raw ? Math.round(Number(raw)*100) : null});
           modal.close();
           await refresh(true);
         });

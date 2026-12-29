@@ -2,6 +2,7 @@
 from contextlib import contextmanager
 from collections import Counter
 import hashlib
+import secrets
 import os
 import sqlite3
 import time
@@ -44,6 +45,10 @@ def database():
             db.execute("CREATE TABLE IF NOT EXISTS projects(owner INTEGER PRIMARY KEY, project TEXT)")
             db.execute("CREATE TABLE IF NOT EXISTS priority(project TEXT PRIMARY KEY)")
             db.execute("CREATE TABLE IF NOT EXISTS bypass(ticket INTEGER PRIMARY KEY, n INTEGER)")
+            db.execute("CREATE TABLE IF NOT EXISTS pool(id INTEGER PRIMARY KEY, host TEXT)")
+            db.execute("""CREATE TABLE IF NOT EXISTS usage(
+                project TEXT PRIMARY KEY, starts INTEGER DEFAULT 0, completed INTEGER DEFAULT 0,
+                failed INTEGER DEFAULT 0, elapsed REAL DEFAULT 0, rate INTEGER)""")
         yield db
     finally:
         db.close()
@@ -59,6 +64,7 @@ def cooldown(category, consecutive):
 def register_project(root):
     # Each Mac project has a dedicated host process. Keep a stable local key on restart.
     with database() as db, db:
+        db.execute("INSERT OR IGNORE INTO pool VALUES(1,?)", (secrets.token_hex(16),))
         db.execute("INSERT OR REPLACE INTO projects VALUES(?,?)",
                    (os.getpid(), hashlib.sha256(os.fsencode(root)).hexdigest()))
         for row in db.execute("SELECT owner FROM projects").fetchall():
@@ -69,6 +75,33 @@ def register_project(root):
 def project_key(db):
     row = db.execute("SELECT project FROM projects WHERE owner=?", (os.getpid(),)).fetchone()
     return row[0] if row else str(os.getpid())
+
+
+def price(cents):
+    if cents is not None and (type(cents) is not int or not 0 <= cents <= 1000000):
+        raise ValueError("单次费用须在 0 至 10000 元之间")
+    with database() as db, db:
+        db.execute("""INSERT INTO usage(project,rate) VALUES(?,?)
+                      ON CONFLICT(project) DO UPDATE SET rate=excluded.rate""", (project_key(db), cents))
+
+
+def portfolio(remote=False):
+    with database() as db:
+        db.execute("BEGIN")
+        key = project_key(db)
+        host = db.execute("SELECT host FROM pool WHERE id=1").fetchone()
+        if host is None:
+            return None
+        _, busy, _, positions, _ = inspect(db, time.time())
+        record = db.execute("SELECT * FROM usage WHERE project=?", (key,)).fetchone()
+        stats = dict(host=host[0], busy=sum(busy.values()), limit=LIMIT, waiting=len(positions),
+                     starts=0, completed=0, failed=0, duration=0)
+        if record:
+            stats.update(starts=record["starts"], completed=record["completed"],
+                         failed=record["failed"], duration=round(record["elapsed"]))
+            if not remote and record["rate"] is not None:
+                stats["estimate"] = record["rate"] * record["starts"] / 100
+        return stats
 
 
 def set_priority(enabled):
@@ -177,7 +210,8 @@ def snapshot():
             if oldest is not None:
                 reset = oldest + WINDOW
         priority = bool(db.execute("SELECT 1 FROM priority WHERE project=?", (project_key(db),)).fetchone())
-        return dict(priority=priority, providers=providers, paused="all" in blocked, projectPaused=project_key(db) in blocked,
+        rate = db.execute("SELECT rate FROM usage WHERE project=?", (project_key(db),)).fetchone()
+        return dict(rate=rate[0] if rate else None, priority=priority, providers=providers, paused="all" in blocked, projectPaused=project_key(db) in blocked,
                     reset=reset, limit=LIMIT, perTool=PER_TOOL, perMinute=PER_MINUTE, running=sum(busy.values()),
                     waiting=len(positions), recent=recent, local=local)
 
@@ -217,10 +251,27 @@ def slot(tool, stop, label="节点调用", progress=None):
                 stop.wait(.25)
             if stop.is_set():
                 raise ValueError("已停止排队")
+            launched = None
+            key = project_key(db)
             def register(pid):
+                nonlocal launched
                 with db:
                     db.execute("UPDATE queue SET child=? WHERE id=?", (pid, ticket))
-            yield register
+                    if launched is None:
+                        db.execute("""INSERT INTO usage(project,starts) VALUES(?,1)
+                                      ON CONFLICT(project) DO UPDATE SET starts=starts+1""", (key,))
+                        launched = time.monotonic()
+            register.failed = False
+            completed = False
+            try:
+                yield register
+                completed = not register.failed
+            finally:
+                if launched is not None:
+                    with db:
+                        db.execute("""UPDATE usage SET completed=completed+?, failed=failed+?,
+                                      elapsed=elapsed+? WHERE project=?""",
+                                   (int(completed), int(not completed), time.monotonic()-launched, key))
         finally:
             with db:
                 db.execute("DELETE FROM queue WHERE id=?", (ticket,))

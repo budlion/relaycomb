@@ -18,7 +18,7 @@ from fs_team_release import Releases
 from fs_team_control import Control, SPECIAL, remote_allowed
 
 from fs_sync import config_dir
-from fs_team_resources import snapshot, register_project, set_priority, control as resource_control
+from fs_team_resources import snapshot, register_project, portfolio, price, set_priority, control as resource_control
 from fs_team_store import Store, clean, encode, require
 from fs_team_worker import Transport, ToolFailure, TOOLS, git, head, tool_message
 from fs_team_scope import catalog
@@ -389,10 +389,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 payload = json.loads(self.rfile.read(size))
                 if draft_route:
                     return self.answer(200, host.store.private_drafts(payload, write=True))
-                if isinstance(payload, dict) and payload.get("op") in ("dispatchGate", "dispatchPriority"):
+                if isinstance(payload, dict) and payload.get("op") in ("dispatchGate", "dispatchPriority", "setRate"):
                     if remote or not isinstance(host.transport, Transport):
                         return self.answer(403, {})
-                    if payload["op"] == "dispatchPriority":
+                    if payload["op"] == "setRate":
+                        require("rate" in payload)
+                        price(payload["rate"])
+                    elif payload["op"] == "dispatchPriority":
                         set_priority(payload.get("enabled"))
                     else:
                         resource_control(payload.get("scope"), payload.get("pause"))
@@ -437,6 +440,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     waiting = min(len(host.waiting), summary["running"])
                     summary["queued"] += waiting
                     summary["running"] -= waiting
+                if owner and isinstance(host.transport, Transport):
+                    with host.control.guard:
+                        if remote and not host.control.remote(token):
+                            return self.answer(403, {})
+                        if not remote or host.control.share_pool:
+                            summary["portfolio"] = portfolio(remote=remote)
                 return self.answer(200, summary)
             if self.path == "/state":
                 resources = snapshot() if owner and not remote and isinstance(host.transport, Transport) else None

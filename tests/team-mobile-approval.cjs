@@ -59,9 +59,14 @@ async function main() {
     assert.deepEqual(errors,[]);
     console.log('PASS opt-in grant, revoke, confirmation and version binding');
   } finally {
-    lines.close();
-    service.stdin.end();
-    await browser.close();
+    try {
+      for (const context of browser.contexts())
+        for (const page of context.pages()) await page.unrouteAll({behavior:'wait'});
+      await browser.close();
+    } finally {
+      lines.close();
+      service.stdin.end();
+    }
   }
 }
 main().catch(e => { console.error(e); process.exitCode = 1; });

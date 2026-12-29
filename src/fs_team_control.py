@@ -73,6 +73,7 @@ class Control:
         self.invitations = {}
         self.mobile_session = None
         self.approval = None
+        self.share_pool = False
         self.allow_run = False
         self.expires = 0
         self.engines = {}
@@ -339,6 +340,7 @@ class Control:
                     return {}
                 if op == "shareStart":
                     self.invitations.clear()
+                    self.share_pool = p.get("sharePool") is True and not p.get("mobile")
                     self.allow_run = p.get("allowRun") is True
                     self.expires = time.monotonic() + 8 * 3600
                 else:

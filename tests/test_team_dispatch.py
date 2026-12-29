@@ -88,3 +88,35 @@ class Dispatch(unittest.TestCase):
         self.assertTrue(queue.snapshot()['priority'])
         queue.set_priority(False)
         self.assertFalse(queue.snapshot()['priority'])
+
+    def test_portfolio_totals_and_cost_isolation(self):
+        before = queue.portfolio()
+        self.assertNotIn('estimate', before)
+        for invalid in [True, -1, 1000001, 1.23]:
+            with self.assertRaises(ValueError):
+                queue.price(invalid)
+        queue.price(125)
+        with queue.slot('agy', self.stop) as register:
+            register(os.getpid())
+            register(os.getpid())
+            self.assertEqual(queue.portfolio()['busy'],1)
+            self.assertEqual(queue.portfolio()['starts'],1)
+        with self.assertRaisesRegex(RuntimeError,'test'), queue.slot('codex', self.stop) as register:
+            register(os.getpid())
+            raise RuntimeError('test')
+        with queue.slot('codex', self.stop) as register:
+            register(os.getpid())
+            register.failed = True
+        with queue.slot('claude', self.stop):
+            pass  # never launched
+        stats = queue.portfolio()
+        self.assertEqual([stats[k] for k in ('starts','completed','failed','estimate')],[3,1,2,3.75])
+        self.assertNotIn('estimate',queue.portfolio(remote=True))
+        queue.register_project('other')
+        self.assertEqual(queue.portfolio()['host'],before['host'])
+        self.assertEqual(queue.portfolio()['starts'],0)
+        self.assertNotIn('estimate',queue.portfolio())
+        queue.register_project('synthetic')
+        self.assertEqual(queue.portfolio()['starts'],3)
+        queue.price(None)
+        self.assertNotIn('estimate',queue.portfolio())

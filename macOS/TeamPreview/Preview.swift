@@ -88,7 +88,77 @@ private struct WorkspaceSnapshot: Codable {
     }
 }
 
+private struct PortfolioMetrics: Codable, Equatable {
+    let host: String
+    let busy, limit, waiting, starts, completed, failed, duration: Int
+    let estimate: Double?
+
+    var valid: Bool {
+        !host.isEmpty && host.utf8.count <= 256 && limit > 0 && busy <= limit &&
+        [busy, limit, waiting, starts, completed, failed, duration].allSatisfy { (0...1_000_000_000_000).contains($0) }
+    }
+}
+
+private struct PortfolioTotals {
+    struct Pool {
+        let host: String
+        var busy, limit, waiting: Int
+    }
+    var pools: [Pool] = []
+    var starts = 0, completed = 0, failed = 0, duration = 0, missing = 0
+    var estimate: Double? = 0
+    var finished: Int { completed + failed }
+    var busy: Int { pools.reduce(0) { $0 + $1.busy } }
+    var capacity: Int { pools.reduce(0) { $0 + $1.limit } }
+    var waiting: Int { pools.reduce(0) { $0 + $1.waiting } }
+
+    init(_ values: [PortfolioMetrics?]) {
+        var indices = [String: Int]()
+        for value in values {
+            guard let v = value, v.valid else {
+                missing += 1
+                estimate = nil
+                continue
+            }
+            // Polls may be a few seconds apart. Never add the same host's slots twice.
+            if let i = indices[v.host] {
+                pools[i].limit = min(pools[i].limit, v.limit)
+                pools[i].busy = min(pools[i].limit, max(pools[i].busy, v.busy))
+                pools[i].waiting = max(pools[i].waiting, v.waiting)
+            } else {
+                indices[v.host] = pools.count
+                pools.append(Pool(host: v.host, busy: v.busy, limit: v.limit, waiting: v.waiting))
+            }
+            starts += v.starts
+            completed += v.completed
+            failed += v.failed
+            duration += v.duration
+            if let previous = estimate, let amount = v.estimate, amount >= 0, (previous + amount).isFinite {
+                estimate = previous + amount
+            } else {
+                estimate = nil
+            }
+        }
+    }
+
+    static func check() -> Bool {
+        func fixture(_ key: String, _ busy: Int, _ price: Double?) -> PortfolioMetrics {
+            PortfolioMetrics(host: key, busy: busy, limit: 3, waiting: 1, starts: 4,
+                             completed: 2, failed: 1, duration: 21, estimate: price)
+        }
+        let a = fixture("one", 1, 2), b = fixture("one", 2, 3), c = fixture("two", 1, nil)
+        let local = PortfolioTotals([a, b]), all = PortfolioTotals([a, b, c, nil])
+        let legacy = Data(#"{"running":1,"queued":0,"waiting":1,"total":2,"paused":0}"#.utf8)
+        guard let old = try? JSONDecoder().decode(ProjectSummary.self, from: legacy) else { return false }
+        return old.portfolio == nil && local.estimate == 5 && local.busy == 2 && local.waiting == 1 &&
+            all.capacity == 6 && all.busy == 3 && all.waiting == 2 && all.missing == 1 &&
+            all.starts == 12 && all.finished == 9 && all.duration == 63 && all.estimate == nil &&
+            PortfolioTotals([c]).estimate == nil && PortfolioTotals([nil]).capacity == 0
+    }
+}
+
 private struct ProjectSummary: Decodable, Equatable {
+    var portfolio: PortfolioMetrics? = nil
     let running, queued, waiting, total, paused: Int
 }
 
@@ -100,10 +170,12 @@ private struct ShareRequest: Encodable {
     let op: String
     let allowRun: Bool?
     let mobile: Bool?
+    let sharePool: Bool?
 
     let grantID: UUID?
 
-    init(_ op: String, id: UUID? = nil, allowRun: Bool? = nil, mobile: Bool? = nil) {
+    init(_ op: String, id: UUID? = nil, allowRun: Bool? = nil, mobile: Bool? = nil, sharePool: Bool? = nil) {
+        self.sharePool = sharePool
         self.mobile = mobile
         self.op = op
         self.allowRun = allowRun
@@ -522,7 +594,7 @@ private final class SummaryReader: NSObject, URLSessionTaskDelegate {
         mobileError = reason
     }
 
-    func host(_ tunnel: ProjectRelay, allowRun: Bool) async throws -> RelayInvite {
+    func host(_ tunnel: ProjectRelay, allowRun: Bool, sharePool: Bool = false) async throws -> RelayInvite {
         guard project != nil, !remote, !checkingSample, tunnel.hosting, relay == nil, mobile == nil,
               let reader, child?.isRunning == true else { throw RelayFailure.grant }
         relay = tunnel
@@ -530,7 +602,7 @@ private final class SummaryReader: NSObject, URLSessionTaskDelegate {
         do {
             let expires = Date().addingTimeInterval(8 * 3600)
             let id = UUID()
-            guard let invite = try await reader.share(ShareRequest("shareStart", id: id, allowRun: allowRun)),
+            guard let invite = try await reader.share(ShareRequest("shareStart", id: id, allowRun: allowRun, sharePool: sharePool)),
                   relay === tunnel else { throw RelayFailure.grant }
             try await tunnel.start(invite)
             guard relay === tunnel else { tunnel.stop(); throw RelayFailure.grant }
@@ -1630,6 +1702,7 @@ private struct RelaySheet: View {
     @State private var granted: RelayInvite?
     @State private var grantedNumber: Int?
     @State private var consent = false
+    @State private var sharePool = false
     @State private var allowRun = false
     @State private var copied = false
     @State private var confirmWithoutCopy = false
@@ -1669,7 +1742,7 @@ private struct RelaySheet: View {
             defer { busy = false }
             do {
                 if let project {
-                    granted = try await project.host(tunnel, allowRun: allowRun)
+                    granted = try await project.host(tunnel, allowRun: allowRun, sharePool: sharePool)
                     grantedNumber = project.grants.last?.number
                 } else if let invite {
                     try await workspace.join(tunnel, invite: invite, remember: remember, replacing: replacing)
@@ -1706,6 +1779,12 @@ private struct RelaySheet: View {
             VStack(alignment: .leading, spacing: 8) {
                 Text("授权范围 · 最长 8 小时").font(.headline)
                 Text("默认只允许查看项目内容和登记需求。无法修改项目默认配置、管理托管或发布。")
+                Toggle("共享主机席位、排队数与本项目执行统计", isOn: $sharePool)
+                    .onChange(of: sharePool) { consent = false }
+                if sharePool {
+                    Text("本次托管的设备可汇总同一主机的资源用量，不包含费用和其他项目名称。")
+                        .font(TeamType.detail).foregroundStyle(.secondary)
+                }
                 Toggle("允许通过主机执行任务和调整当前需求成员", isOn: $allowRun)
                     .onChange(of: allowRun) { consent = false }
                 if allowRun {
@@ -2179,6 +2258,106 @@ private struct HomeEntry: View {
     }
 }
 
+private struct ProjectPortfolio: View {
+    @ObservedObject var workspace: TeamWorkspace
+    @State private var expanded = false
+
+    private func connected(_ s: Session) -> Bool {
+        !s.sample && s.error.isEmpty && !s.unavailable && s.browser != nil &&
+            (!s.remote || s.relay?.isConnected == true) && s.summary != nil
+    }
+
+    private func suggestion(_ sessions: [Session]) -> (Session, String)? {
+        if let s = sessions.first(where: { ($0.summary?.waiting ?? 0) > 0 }) {
+            return (s, "有待处理需求")
+        }
+        if let s = sessions.first(where: { ($0.summary?.paused ?? 0) > 0 }) {
+            return (s, "有暂停任务")
+        }
+        if let s = sessions.first(where: { ($0.summary?.queued ?? 0) > 0 }) {
+            return (s, "查看排队原因")
+        }
+        return nil
+    }
+
+    var body: some View {
+        // Reuse each session's existing summary reader. This view issues no requests.
+        TimelineView(.periodic(from: .now, by: 3)) { _ in
+            let projects = workspace.projects
+            let live = projects.filter { connected($0) }
+            let totals = PortfolioTotals(projects.map { connected($0) ? $0.summary?.portfolio : nil })
+            DisclosureGroup(isExpanded: $expanded) {
+                VStack(alignment: .leading, spacing: 8) {
+                    if totals.missing > 0 {
+                        Text("\(totals.missing) 个项目数据未知，未计入统计。请检查连接、执行状态及主机共享范围。")
+                            .foregroundStyle(.secondary)
+                    }
+                    if !totals.pools.isEmpty {
+                        ForEach(totals.pools.indices, id: \.self) { i in
+                            let pool = totals.pools[i]
+                            HStack {
+                                Text("主机 \(i + 1)")
+                                ProgressView(value: Double(pool.busy), total: Double(pool.limit))
+                                    .frame(maxWidth: 144).tint(.teal)
+                                    .accessibilityLabel("主机 \(i + 1) 占用率")
+                                Text("\(pool.busy)/\(pool.limit) 占用 · \(pool.waiting) 排队")
+                            }
+                            ForEach(live.filter { $0.summary?.portfolio?.host == pool.host }, id: \.id) { project in
+                                if let metrics = project.summary?.portfolio {
+                                    Button {
+                                        workspace.show(project)
+                                    } label: {
+                                        HStack {
+                                            Text(project.name).lineLimit(1).truncationMode(.middle)
+                                            Spacer()
+                                            Text("启动 \(metrics.starts) · 完成 \(metrics.completed) · 失败 \(metrics.failed)")
+                                            Image(systemName: "chevron.right")
+                                        }
+                                    }
+                                    .buttonStyle(.link)
+                                    .help("打开此项目，沿用当前授权")
+                                }
+                            }
+                        }
+                        let mean = totals.finished > 0 ? "\(totals.duration / totals.finished) 秒" : "未知"
+                        let cost = totals.estimate?.formatted(.currency(code: "CNY")) ?? "未知"
+                        Text("项目累计启动 \(totals.starts) 次 · 完成 \(totals.completed) · 失败 \(totals.failed) · 平均耗时 \(mean) · 估算费用 \(cost)")
+                        let unresolved = max(0, totals.starts - totals.finished)
+                        Text("未结束或未分类 \(unresolved) 次 · 均值仅统计完成与失败。主机占用含同机其他项目。估算费用以人民币计。")
+                            .foregroundStyle(.secondary)
+                    }
+                    if let (project, reason) = suggestion(live) {
+                        Button {
+                            workspace.show(project)
+                        } label: {
+                            Label("建议查看「\(project.name)」· \(reason)", systemImage: "arrow.right.circle")
+                                .lineLimit(1).truncationMode(.middle)
+                        }
+                        .buttonStyle(.link)
+                        .help("打开项目查看详情，不会移交任务")
+                    }
+                }
+                .font(TeamType.detail.monospacedDigit())
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.top, 6)
+            } label: {
+                HStack {
+                    Label("资源与效率", systemImage: "server.rack").font(TeamType.body.weight(.medium))
+                    Spacer()
+                    Text("\(live.count)/\(projects.count) 项目在线")
+                    if totals.pools.isEmpty {
+                        Text("资源与费用未知")
+                    } else {
+                        Text("\(totals.pools.count) 台主机 · \(totals.busy)/\(totals.capacity) 占用 · \(totals.waiting) 排队")
+                    }
+                }
+                .font(TeamType.detail.monospacedDigit())
+            }
+        }
+        .padding(.horizontal, 8)
+    }
+}
+
 private struct ProjectHome: View {
     @ObservedObject var workspace: TeamWorkspace
     let showMonitor: () -> Void
@@ -2299,6 +2478,7 @@ private struct ProjectHome: View {
                         entries
                     } else {
                         returnActions
+                        if !workspace.projects.isEmpty { ProjectPortfolio(workspace: workspace) }
                         queue
                     }
                 }
@@ -2806,6 +2986,9 @@ private struct TeamWindow: View {
             }
         }
         await captureHome("start")
+        await verify("portfolio host deduplication, legacy summaries, partial costs and active runs", attempts: 1) {
+            PortfolioTotals.check()
+        }
         await verify("calls off by default, explicit activation without a count, no model in sample", attempts: 1) {
             let project = URL(fileURLWithPath: "/tmp/sample App")
             return !Session(project: project).callsEnabled &&

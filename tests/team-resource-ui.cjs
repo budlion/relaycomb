@@ -19,9 +19,17 @@ async function main() {
     page.setDefaultTimeout(12000);
     const errors = [];
     page.on('pageerror', e => errors.push(e.message));
-    let phase = 0, paused = false;
+    let phase = 0, paused = false, rate = null, priority = false;
     await page.route('**/command', route => {
       const body = route.request().postDataJSON();
+      if (body.op === 'setRate') {
+        rate = body.rate;
+        return route.fulfill({json:{ok:true}});
+      }
+      if (body.op === 'dispatchPriority') {
+        priority = body.enabled;
+        return route.fulfill({json:{ok:true}});
+      }
       if (body.op !== 'dispatchGate') return route.continue();
       assert.equal(body.scope, 'project');
       paused = body.pause;
@@ -34,7 +42,7 @@ async function main() {
       data.execute = data.writable = true;
       data.remote = phase === 2;
       data.allowRun = true;
-      data.resources = {limit:3,perTool:1,perMinute:12,running:1,waiting:phase === 1 ? 0 : 2,recent:5,
+      data.resources = {rate,priority,limit:3,perTool:1,perMinute:12,running:1,waiting:phase === 1 ? 0 : 2,recent:5,
         projectPaused:paused, reset:Date.now()/1000+30,
         providers:{claude:{busy:1}, codex:{reason:'登录失效，请重新登录后恢复'}},
         local: phase === 1 ? [] : [{tool:'claude', position:2, label:'节点调用', reason:'同一工具忙'}]};
@@ -62,6 +70,14 @@ async function main() {
     await details.getByText('恢复本项目').click();
     await details.getByText('暂停本项目').waitFor();
     assert.equal(paused,false);
+    await details.getByText('优先处理本项目').click();
+    await details.getByText('恢复普通优先级').waitFor();
+    assert.equal(priority,true);
+    await details.getByText('设置单次估算').click();
+    await page.fill('#modal [name=rate]','1.23');
+    await page.click('#modal [data-act=confirm]');
+    await details.getByText('估算 ¥1.23 / 次').waitFor();
+    assert.equal(rate,123);
     await page.click('#overview [data-desk=overview]');
     await queue.click();
     await page.locator('#lens .resource-reason').waitFor();
@@ -82,9 +98,14 @@ async function main() {
     assert.deepEqual(errors, []);
     console.log('PASS owner resources, queue reason, graph, stop, legacy rail, transition and guest privacy');
   } finally {
-    lines.close();
-    service.stdin.end();
-    await browser.close();
+    try {
+      for (const context of browser.contexts())
+        for (const page of context.pages()) await page.unrouteAll({behavior:'wait'});
+      await browser.close();
+    } finally {
+      lines.close();
+      service.stdin.end();
+    }
   }
 }
 main().catch(e => { console.error(e); process.exitCode = 1; });
