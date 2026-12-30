@@ -111,6 +111,7 @@ function staticAttribute(name, value) {
   if (/^(text-anchor|font-weight|stroke-linecap|stroke-linejoin|fill-rule)$/.test(name)) {
     return /^[a-z0-9-]+$/i.test(value);
   }
+  if (name === 'stroke-dasharray') return /^(?:none|[\d.,\s]{1,100})$/.test(value);
   if (name === 'transform') return /^(?:(?:translate|rotate|scale|matrix)\([0-9.,+ eE-]{1,100}\)\s*){1,6}$/.test(value);
   if (name === 'font-family') return /^[\w ,'"-]{1,120}$/.test(value);
   if (name === 'd') return /^[MmZzLlHhVvCcSsQqTtAaEe\d.,+\s-]+$/.test(value);
@@ -130,6 +131,8 @@ function staticSVG(source) {
     const node = document.createElementNS(svgNS, element.nodeName);
     for (const attr of element.attributes) {
       if (!depth && attr.name === 'xmlns' && attr.value === svgNS) continue;
+      // Drop author identifiers rather than importing IDs and CSS hooks into the host.
+      if (['id', 'class', 'role', 'aria-label'].includes(attr.name)) continue;
       const value = attr.value.trim();
       if (!staticAttribute(attr.name, value)) return null;
       node.setAttribute(attr.name, value);
@@ -225,13 +228,24 @@ function render(parent, tokens) {
   }
 }
 
+// A blank line inside a complete SVG is not a Markdown block boundary.
+function standaloneSVG(parent, text) {
+  const source = text.trim().replace(/^<\?xml\s+[^?]{1,150}\?>\s*/i, '');
+  if (!/^<svg\b[\s\S]*<\/svg>$/i.test(source)) return false;
+  if (!showSVG(parent, source)) {
+    add(parent, 'p').textContent = '无法安全预览此设计图，请检查文件格式或查看原文。';
+    add(add(parent, 'pre'), 'code').textContent = text;
+  }
+  return true;
+}
+
 // Old activity records flattened a heading and the following bold label onto one line.
 export function renderFlow(node, text) {
   const source = text.replace(/^(#{1,6} [^\n]+?) +(?=\*\*[^*]+\*\*)/u, '$1\n\n');
   node.classList.add('delivery-markdown', 'flow-copy');
   node.replaceChildren();
   try {
-    render(node, Lexer.lex(source));
+    if (!standaloneSVG(node, source)) render(node, Lexer.lex(source));
   } catch {
     node.textContent = source;
   }
@@ -246,7 +260,7 @@ export function bindDelivery(section, text, showSource = false) {
     const formatted = document.createElement('div');
     formatted.className = 'delivery-markdown';
     try {
-      const tokens = Lexer.lex(text);
+      const tokens = standaloneSVG(formatted, text) ? [] : Lexer.lex(text);
       // Preserve indentation and blank lines in plain notes, which Markdown otherwise normalizes.
       const isPlain = tokens.every(
         (t) =>

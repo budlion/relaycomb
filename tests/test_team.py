@@ -232,12 +232,15 @@ printf "%s" '{"type":"result","result":"# 标题\\n\\n**正文**"}'
         self.assertNotIn("design", self.t()["problems"])
 
     def test_output_limits_are_stage_specific_utf8_bytes(self):
+        report = "验" * 5185 + "x"
+        self.assertEqual(len(report.encode()), 15556)
+        self.assertEqual(output_for("qa", report, {})["text"], report)
         document = "设" * 21845 + "x"
-        for stage in ("pm", "design", "tech", "art"):
+        for stage in ("pm", "design", "tech", "art", "qa", "review"):
             self.assertEqual(document, output_for(stage, document, {})["text"])
             with self.assertRaisesRegex(StageOutputError, "65537.*65536"):
                 output_for(stage, document + "x", {})
-        for stage in ("chat", "role_custom", "qa", "review", "handoff", "impact"):
+        for stage in ("chat", "role_custom", "handoff", "impact"):
             with self.assertRaisesRegex(StageOutputError, "12001.*12000"):
                 output_for(stage, "设" * 4000 + "x", {})
         for stage in ("core", "ui"):

@@ -297,7 +297,7 @@ export function createWorkspace({
       const revision = value.revision || value.rev || t.rev, label = (titles[stage] || stage) + suffix;
       let part = 0;
       function add(ext, text, extra = {}) {
-        const image = extra.kind === 'image' || extra.sample === 2;
+        const image = ext === 'svg' || extra.kind === 'image' || extra.sample === 2;
         const subject = image ? (extra.sample === 2 ? '书架设计稿' : '设计图') :
           ({pm:'需求说明',design:'交互设计',tech:'技术方案',qa:'验收报告',review:'设计复核',integrate:'集成候选'})[stage];
         const heading = !part && ['md','txt','html'].includes(ext) && documentTitle(text,value.title);
@@ -313,14 +313,14 @@ export function createWorkspace({
         try { return add('json', JSON.stringify(JSON.parse(text), null, 2)); } catch {}
       }
       if (/^<(?:!doctype html|html|body|main|section|div|style)\b/i.test(text)) return add('html', text);
-      if (/^<svg\b[\s\S]*<\/svg>$/i.test(text)) return add('svg', text);
+      if (/^(?:<\?xml\s+[^?]{1,150}\?>\s*)?<svg\b[\s\S]*<\/svg>$/i.test(text)) return add('svg', text);
       const formats = new Map(Object.entries({html:'html', svg:'svg', json:'json', css:'css', js:'js',
         javascript:'js', typescript:'ts', ts:'ts', python:'py', swift:'swift', diff:'diff', sql:'sql', csv:'csv'}));
-      const blocks = [...text.matchAll(/^```(\w+)[ \t]*\r?\n([\s\S]*?)^```[ \t]*$/gm)]
-        .filter(m => formats.has(m[1].toLowerCase()));
+      const blocks = [...text.matchAll(/^(```|~~~)(\w+)[ \t]*\r?\n([\s\S]*?)^\1[ \t]*\r?$/gm)]
+        .filter(m => formats.has(m[2].toLowerCase()));
       if (blocks.length !== 1 || blocks[0][0] !== text)
         add(/^(?:#{1,6} |[-*+] |\d+[.)] |> |```|\|.*\|)|\*\*.+?\*\*|\[.*?\]\(/m.test(text) ? 'md' : 'txt', text);
-      for (const [,lang,body] of blocks) add(formats.get(lang.toLowerCase()), body);
+      for (const [,,lang,body] of blocks) add(formats.get(lang.toLowerCase()), body);
       if (d.preview === 'sample' && text.includes('](/examples/shelf.png)')) add('png', '', {sample:2});
       for (const [,type,bytes] of text.matchAll(/(?:^|\()data:(image\/(?:png|jpeg|webp)|application\/pdf);base64,([A-Za-z0-9+/]+=*)(?=\)|$)/g)) {
         try {
@@ -623,6 +623,18 @@ export function createWorkspace({
           if (index >= 0) body += action('doc:'+index, ic('page',14)+' 查看临时交付');
         }
       } else if (m.error || run?.status === 'failed') {
+        const pictures = t && m.rev === t.rev && !m.peer && !m.side &&
+          /(?:看|查看|打开|展示|预览|发)(?:一下|下|看)?(?:给我)?(?:最新的?)?(?:设计图|设计稿|效果图|视觉稿|原型图|图片)[。!?？！]?$/u.test(m.question.replace(/\s+/g, ''))
+          ? artifacts.filter(doc => doc.stage === m.role && doc.revision === m.rev &&
+              (doc.ext === 'svg' || doc.kind === 'image' || doc.sample === 2)) : [];
+        if (pictures.length) {
+          body += '<p>上次回复失败，已找到本轮交付的设计图。</p>';
+          for (const pic of pictures)
+            body += action('doc:' + artifacts.indexOf(pic), ic('page',14) + ' ' +
+              esc(pictures.length === 1 ? '查看设计图' : pic.title));
+          if (m.error) body += '<details><summary>上次失败原因</summary><p>' + esc(m.error) + '</p></details>';
+          continue;
+        }
         body += '<p class="desk-failure">' + esc(m.error || '回复失败，旧记录未保存具体原因。请核对成员工具后重新提问。') + '</p>';
         if (t && m.rev === t.rev && artifacts.some(doc => doc.stage === m.role))
           body += btn('outputs:' + m.role, ic('page', 14) + '查看已有交付物', 'desk-change');
