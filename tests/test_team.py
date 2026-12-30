@@ -220,7 +220,7 @@ printf "%s" '{"type":"result","result":"# 标题\\n\\n**正文**"}'
 
     def test_design_errors_are_specific_and_retryable(self):
         self.do("pm")
-        for reply, reason in ((" \n\t", "为空"), ("设" * 22000, "66000.*65536")):
+        for reply, reason in ((" \n\t", "为空"), ("设" * 666667, "2000001.*2000000")):
             r = self.launch("design")
             self.assertEqual("failed", self.store.finish(r["id"], reply))
             task = self.store.view()["tasks"][0]
@@ -235,14 +235,9 @@ printf "%s" '{"type":"result","result":"# 标题\\n\\n**正文**"}'
         report = "验" * 5185 + "x"
         self.assertEqual(len(report.encode()), 15556)
         self.assertEqual(output_for("qa", report, {})["text"], report)
-        document = "设" * 21845 + "x"
-        for stage in ("pm", "design", "tech", "art", "qa", "review"):
+        document = "设" * 24000
+        for stage in ("pm", "design", "tech", "art", "qa", "review", "chat", "role_custom"):
             self.assertEqual(document, output_for(stage, document, {})["text"])
-            with self.assertRaisesRegex(StageOutputError, "65537.*65536"):
-                output_for(stage, document + "x", {})
-        for stage in ("chat", "role_custom", "handoff", "impact"):
-            with self.assertRaisesRegex(StageOutputError, "12001.*12000"):
-                output_for(stage, "设" * 4000 + "x", {})
         for stage in ("core", "ui"):
             ctx = dict(files={"a.py": "old"})
             with self.assertRaisesRegex(StageOutputError, "144001.*144000"):
@@ -332,6 +327,19 @@ printf "%s" '{"type":"result","result":"# 标题\\n\\n**正文**"}'
         self.send("reconcile", run=a["id"], confirmed=True)
         self.assertIsNone(self.store.reserve())
         self.do("pm")
+
+    def test_long_member_reply_and_side_delivery(self):
+        from fs_team_worker import prompt
+        text = "图" * 6674 + "!"
+        self.assertEqual(len(text.encode()), 20023)
+        for side in (False, True):
+            self.send("ask", roles=["design"], text="重新生成设计图，交付 png", side=side, confirmed=side)
+            run = self.store.reserve()
+            self.store.started(run["id"], 10)
+            if side:
+                self.assertIn("exports this SVG to PNG", prompt("chat", json.loads(run["input"])))
+            self.assertEqual(self.store.finish(run["id"], text), "returned")
+            self.assertEqual(self.t()["messages"][-1]["answer"], text)
 
     def test_late_chat_and_change(self):
         self.plan()

@@ -30,9 +30,8 @@ TOOLS = {
 MODEL_TIMEOUT = 2 * 60 * 60
 RETRY_DELAY = 10
 LIMIT = 48000
-DOCUMENT_STAGES = ("pm", "design", "tech", "art", "qa", "review")
-DOCUMENT_LIMIT = 64 * 1024
-DEFAULT_OUTPUT_LIMIT = 12000
+# Text and document replies share the CLI envelope. Only code has a separate file budget.
+TRANSPORT_LIMIT = 2_000_000
 GIT = shutil.which("git")
 
 
@@ -172,7 +171,7 @@ def output_for(stage, text, context):
     text = text.strip()
     if not text:
         raise StageOutputError("工具返回的内容为空，请要求工具给出完整答复后重试。")
-    limit = DOCUMENT_LIMIT if stage in DOCUMENT_STAGES else DEFAULT_OUTPUT_LIMIT
+    limit = TRANSPORT_LIMIT
     if stage in ("core", "ui"):
         limit = LIMIT * 3
     size = len(text.encode())
@@ -238,7 +237,7 @@ def prompt(stage, context):
                  "deliverable in Markdown, not a promise. No workflow transition, file changes, tools or approval. "
                  "Only shared project material may be used for peer questions. Never quote private chat history.")
     if (context.get("side_task") and context.get("role") in ("design", "art")
-            and re.search(r"设计图|效果图|原型图|绘制|画一", context["question"])) or stage in ("design", "art") or (
+            and re.search(r"设计图|设计稿|效果图|原型图|绘制|画一|png", context["question"], re.I)) or stage in ("design", "art") or (
         stage.startswith("role_") and context.get("role_skill", "").startswith("【美术资源】")
     ):
         brief += (
@@ -246,7 +245,7 @@ def prompt(stage, context):
             " Draw the actual composition, not a description or file path. Use an svg root with viewBox,"
             " explicit background, hex colors, and only g, rect, circle, path, line, polygon and text."
             " Use direct coordinates without transforms, CSS, links, scripts, images or external references."
-            " Keep the complete response under 10000 UTF-8 bytes."
+            " The viewer exports this SVG to PNG locally. Never encode PNG bytes or invent download links."
         )
     if "personal_memory" in context or "role_knowledge" in context:
         brief += (" Select only semantically relevant personal_memory and role_knowledge for this request. "
@@ -532,7 +531,7 @@ class Transport:
                             raise ToolFailure("已停止执行。")
                         if time.monotonic() >= end:
                             raise ToolFailure(f"执行超过 {self.timeout} 秒，请检查服务状态或拆分任务。")
-                        if out.tell() > 2_000_000 or err.tell() > 2_000_000:
+                        if out.tell() > TRANSPORT_LIMIT or err.tell() > TRANSPORT_LIMIT:
                             raise ToolFailure("工具输出超过 2 MB，请精简任务后重试。")
                         if progress and out.tell() > offset:
                             # pread preserves the child process's shared file offset.
@@ -544,8 +543,8 @@ class Transport:
                                 if activity:
                                     progress(activity)
                     out.seek(0)
-                    raw = out.read(2_000_001)
-                    if len(raw) > 2_000_000 or err.tell() > 2_000_000:
+                    raw = out.read(TRANSPORT_LIMIT + 1)
+                    if len(raw) > TRANSPORT_LIMIT or err.tell() > TRANSPORT_LIMIT:
                         raise ToolFailure("工具输出超过 2 MB，请精简任务后重试。")
                     return decode_reply(tool, raw, err, proc.returncode)
                 finally:

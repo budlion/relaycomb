@@ -330,7 +330,7 @@ export function createCommand({
         intent,
         first,
         lookup: lookup?.[1],
-        side: intent.kind === 'chat' && /^(?:临时任务|额外任务|临时交办|帮我另外|另外帮我|单独帮我|请单独|请另外|另做|请补画|补一张|再画一张|(?:请|帮我)?(?:画|设计|绘制|补充|生成|做)(?:一张|一份|一个)|(?:请)?(?:找|向|跟).{1,12}(?:确认|请教|问一下|讨论|核对))/u.test(message),
+        side: intent.kind === 'chat' && /^(?:(?:请|帮我|请帮我)?(?:重新|再次|再)?(?:生成|绘制|画|制作|导出)(?:一张|一份|一个)?(?:设计图|设计稿|效果图|原型图|PNG|png)|临时任务|额外任务|临时交办|帮我另外|另外帮我|单独帮我|请单独|请另外|另做|请补画|补一张|再画一张|(?:请|帮我)?(?:画|设计|绘制|补充|生成|做)(?:一张|一份|一个)|(?:请)?(?:找|向|跟).{1,12}(?:确认|请教|问一下|讨论|核对))/u.test(message),
         canRun: canRun && !spoken,
         memoryMember: members.length === 1 && match.mentions[0]?.raw.slice(1).toLowerCase() === addressed[0]?.toLowerCase() ? members[0] : '',
         memoryQuery: single && !ambiguous && !match.unknown.length && message.match(/^(?:搜索|检索|查询|查找)(?:个人)?(?:记忆|知识库|经验)[：: ]*(.+)$/u)?.[1],

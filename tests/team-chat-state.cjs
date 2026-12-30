@@ -70,6 +70,14 @@ async function main() {
     assert.match(await page.locator('.viewer-source').textContent(), /id="topbar"/);
     await page.click('.viewer-toggle');
     await art.waitFor();
+    const pendingDownload = page.waitForEvent('download');
+    await page.click('.viewer-md .art-export');
+    const file = await pendingDownload;
+    const png = require('node:fs').readFileSync(await file.path());
+    assert.equal(png.subarray(0,8).toString('hex'),'89504e470d0a1a0a');
+    assert.equal(png.readUInt32BE(16),1840);
+    assert.equal(png.readUInt32BE(20),1120);
+    if (process.env.O) require('node:fs').writeFileSync(process.env.O+'/synthetic.png',png);
     await art.click();
     await page.waitForSelector('dialog.art-zoom svg');
     await page.keyboard.press('Escape');
@@ -80,7 +88,7 @@ async function main() {
     await page.waitForSelector('.desk-answer:has-text("已说明布局")');
     await page.unroute('**/state');
     const input = page.locator('#dock textarea');
-    await input.fill('@设计师 临时任务：整理一个额外的界面方案');
+    await input.fill('@设计师 重新生成设计图，并交付给我png我看一下设计效果');
     await input.press('Enter');
     await page.click('[data-command="apply"]');
     await step('临时任务中');

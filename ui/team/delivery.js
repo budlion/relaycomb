@@ -251,6 +251,52 @@ export function renderFlow(node, text) {
   }
 }
 
+// Serialize only freshly rebuilt static shapes. The original XML never enters Image or canvas.
+function pngExport(svg) {
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'art-export';
+  button.textContent = '保存 PNG';
+  button.onclick = async (event) => {
+    event.stopPropagation();
+    button.disabled = true;
+    button.textContent = '正在生成…';
+    try {
+      const copy = svg.cloneNode(true);
+      const box = svg.viewBox.baseVal;
+      const w = box.width || svg.width.baseVal.value || 300;
+      const h = box.height || svg.height.baseVal.value || 150;
+      const scale = Math.min(2, 4096 / Math.max(w, h));
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.max(1, Math.round(w * scale));
+      canvas.height = Math.max(1, Math.round(h * scale));
+      copy.setAttribute('width', canvas.width);
+      copy.setAttribute('height', canvas.height);
+      if (!box.width || !box.height) copy.setAttribute('viewBox', '0 0 ' + w + ' ' + h);
+      const image = new Image();
+      image.src = 'data:image/svg+xml;charset=utf-8,' +
+        encodeURIComponent(new XMLSerializer().serializeToString(copy));
+      await image.decode();
+      canvas.getContext('2d').drawImage(image, 0, 0);
+      const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/png'));
+      if (!blob?.size || !button.isConnected) throw Error();
+      const link = document.createElement('a');
+      link.href = URL.createObjectURL(blob);
+      link.download = '设计图.png';
+      button.after(link);
+      link.click();
+      link.remove();
+      setTimeout(() => URL.revokeObjectURL(link.href), 60000);
+      button.textContent = '保存 PNG';
+    } catch {
+      button.textContent = '生成失败，重试 PNG';
+    } finally {
+      button.disabled = false;
+    }
+  };
+  return button;
+}
+
 export function bindDelivery(section, text, showSource = false) {
   const body = section.lastElementChild;
   if (!body?.matches('div.details')) return;
@@ -275,11 +321,16 @@ export function bindDelivery(section, text, showSource = false) {
     }
     for (const image of formatted.querySelectorAll('svg[role="img"], img')) {
       image.tabIndex = 0;
+      const vector = image.namespaceURI === svgNS;
+      if (vector) image.after(pngExport(image));
       const zoom = () => {
         const modal = add(document.body, 'dialog');
         modal.className = 'art-zoom';
         modal.setAttribute('aria-label', '查看设计图');
-        const close = add(modal, 'button');
+        const tools = add(modal, 'div');
+        tools.className = 'art-tools';
+        if (vector) tools.append(pngExport(image));
+        const close = add(tools, 'button');
         close.type = 'button';
         close.textContent = '关闭';
         modal.append(image.cloneNode(true));
