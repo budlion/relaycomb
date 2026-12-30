@@ -332,6 +332,8 @@ export function createCommand({
         lookup: lookup?.[1],
         side: intent.kind === 'chat' && /^(?:临时任务|额外任务|临时交办|帮我另外|另外帮我|单独帮我|请单独|请另外|另做|请补画|补一张|再画一张|(?:请|帮我)?(?:画|设计|绘制|补充|生成|做)(?:一张|一份|一个)|(?:请)?(?:找|向|跟).{1,12}(?:确认|请教|问一下|讨论|核对))/u.test(message),
         canRun: canRun && !spoken,
+        memoryMember: members.length === 1 && match.mentions[0]?.raw.slice(1).toLowerCase() === addressed[0]?.toLowerCase() ? members[0] : '',
+        memoryQuery: single && !ambiguous && !match.unknown.length && message.match(/^(?:搜索|检索|查询|查找)(?:个人)?(?:记忆|知识库|经验)[：: ]*(.+)$/u)?.[1],
         correction,
         addressed,
         message,
@@ -985,6 +987,8 @@ export function createCommand({
           '确认修改个人职责',
         );
       }
+      if (picked.active && picked.memoryQuery &&
+          rememberAdvice(picked.first, '', picked.memoryMember, picked.memoryQuery)) return;
       if (picked.active && picked.lookup) {
         const reason = lookupDelivery(picked.first, picked.lookup);
         if (reason) return notice(reason);
@@ -995,7 +999,7 @@ export function createCommand({
           picked.correction &&
           !picked.unknown.length &&
           picked.first &&
-          rememberAdvice(picked.first, picked.message)
+          rememberAdvice(picked.first, picked.message, picked.memoryMember)
         )
           return;
         return direct(picked);

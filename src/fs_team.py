@@ -402,6 +402,12 @@ class Host:
                 return dict(role=role,suggested=suggest(role["title"]))
             finally:
                 self.planning.release()
+        assessment = None
+        if p["op"] == "memorySearch" or (p["op"] == "learn" and p.get("tool","local") != "local"):
+            require(not remote, "请在项目主机管理记忆")
+            assessment = self.control.memory(p)
+            if p["op"] == "memorySearch":
+                return assessment
         if p.get("op") == "trial":
             return self.store.trial(p.get("text"))
         with self.store.lock:
@@ -409,7 +415,7 @@ class Host:
             if observe:
                 from fs_team_learning import items
                 known = {x["id"] for x in items(self.store.db)}
-            result = self.store.change(p, self.transport is not None, remote=remote)
+            result = self.store.change(p, self.transport is not None, remote=remote, assessment=assessment)
             if p["op"] == "stop":
                 active = self.events.get(p["run"])
                 if active:

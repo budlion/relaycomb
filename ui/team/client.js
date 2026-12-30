@@ -428,9 +428,9 @@ const { openCommand, syncCommand, importSuggestion, canImportSuggestion } = crea
     showContacts();
   },
   peopleFor,
-  rememberAdvice: (k, text) => {
+  rememberAdvice: (k, text, member, query) => {
     if (!localOwner() || retired(k)) return false;
-    openLearning(k, text);
+    openLearning(k, text, member, query);
     return true;
   },
 });
@@ -1889,7 +1889,7 @@ function render({ resizeOnly = false } = {}) {
     states.conversations = [];
     states.roleContext = {};
     for (const entry of data.learning || []) {
-      if (entry.active) states.roleContext[entry.role] = (states.roleContext[entry.role] || 0) + 1;
+      if (!entry.member && entry.active) states.roleContext[entry.role] = (states.roleContext[entry.role] || 0) + 1;
     }
     states.memberActivity = {};
     states.roleActivity = {};

@@ -38,7 +38,7 @@ export function createSetup({ api, openBox, modal, esc, ic, getData, onChecked }
       const data = getData();
       const {tool, reason} = memberAdvice(data, role, scope());
       const hints = !data.remote && data.writable
-        ? (data.learning || []).filter(x => x.role === role && x.status === 'approved' && x.active !== false).reverse()
+        ? (data.learning || []).filter(x => !x.member && x.kind !== "knowledge" && x.role === role && x.status === 'approved' && x.active !== false).reverse()
           .sort((a,b) => a.rank - b.rank || b.created - a.created).slice(0,5)
         : [];
       info.innerHTML = '<small>' + esc(reason) + '</small>' +

@@ -9,6 +9,7 @@ import time
 import fs_team_github as github
 import fs_team_intent as intent
 import fs_team_learning as learning
+import fs_team_knowledge as knowledge
 import fs_team_profiles as prof
 import fs_team_skills as skills
 from fs_team_store import allowed, clean, encode, fingerprint, require
@@ -271,6 +272,36 @@ class Control:
         finally:
             h.planning.release()
 
+    def memory(self, p):
+        check = p["op"] == "learn"
+        role, member = clean(p.get("role"),50), p.get("member","")
+        tool = p.get("tool","local")
+        query = clean(p.get("text"),1200) if check else clean(p.get("query"),320)
+        require(learning._safe(query), "请移除敏感信息、链接和命令")
+        with self.store.lock:
+            if check and self.store.db.execute("SELECT 1 FROM requests WHERE id=?",
+                                               (clean(p.get("request"),80),)).fetchone():
+                return None
+            require(isinstance(member,str) and (not member or
+                    member in prof.config(self.store.db)["people"] and member.startswith(role+".")))
+            rows = learning.approved(self.store.db, role, member)
+            if tool != "local":
+                require(isinstance(tool,str) and tool in self.store.available and self.host.transport
+                        and (not member or member == role+"."+tool), "请开启对应成员的调用")
+        if tool != "local":
+            try:
+                ids = knowledge.judge(self.infer, tool, query, rows, check)
+            except ValueError as exc:
+                raise ValueError("Agent 检索未完成，请重试或选择仅本机") from exc
+            if check:
+                return {x["id"] for x in rows}, ids
+            hits = [dict(id=i) for i in ids]
+        else:
+            scores = knowledge.local_scores(query, rows)
+            hits = [dict(id=x["id"],score=score) for x,score in zip(rows,scores) if score >= .4]
+            hits.sort(key=lambda x: -x["score"])
+        return dict(hits=hits,engine=tool)
+
     def inspect_new(self, known):
         # Serialize optional background extraction. Never feed in a chat history or other projects.
         with self.store.lock:
@@ -278,7 +309,7 @@ class Control:
                 return
             for item in reversed(learning.items(self.store.db)):
                 role = item["role"]
-                if item["id"] in known or item["status"] != "pending" or not self.engines.get(role):
+                if item["kind"] != "practice" or item["id"] in known or item["status"] != "pending" or not self.engines.get(role):
                     continue
                 tool = self.engines[role]
 
@@ -388,7 +419,7 @@ class Control:
                     (
                         x
                         for x in learning.items(self.store.db)
-                        if x["id"] == p.get("key") and x["status"] == "pending"
+                        if x["kind"] == "practice" and x["id"] == p.get("key") and x["status"] == "pending"
                     ),
                     None,
                 )

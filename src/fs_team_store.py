@@ -604,9 +604,8 @@ class Store:
         target = role or stage
         template = t.get("templates", {}).get(target, {})
         ctx["role_skill"] = skills.briefing(skills.for_role(target,template))
-        guidance = learning.active(self.db,target)
-        if guidance:
-            ctx["reviewed_practices"] = guidance
+        query = " ".join(str(v) for v in (question, directive, t.get("goal"), t.get("title"), *t.get("items", [])) if v)
+        ctx.update(learning.recall(self.db, target, "" if peer else member, query))
         ctx["node_template"] = prof.instructions(t, role or stage, tool)
         seat = "chat" if stage == "chat" else "change" if stage in ("impact", "art") and not paired else tool
         # Keep the chat seat free for a single non-recursive consultation.
@@ -865,7 +864,7 @@ class Store:
         self.schedule(t)
         return t
 
-    def change(self, p, execute, *, delegated=False, remote=False):
+    def change(self, p, execute, *, delegated=False, remote=False, assessment=None):
         op = p.get("op")
         request = clean(p.get("request"), 80)
         require(delegated == request.startswith("delegate:"), "委派回执标识不可复用")
@@ -889,11 +888,20 @@ class Store:
                 role, src = clean(p.get("role"), 50), clean(p.get("source"), 40)
                 scope = self.get(src) if src != prof.TEAM else prof.config(self.db)
                 require(role in prof.GUIDES or role in scope.get("templates", {}))
-                require(learning.suggest(self.db, role, clean(p.get("text"),160),src),
-                        "请填写 4–160 字不重复的做法，移除敏感信息、链接与命令。每个角色最多 30 条。")
+                member, kind = p.get("member",""), p.get("kind","practice")
+                require(not remote and isinstance(member,str) and (not member or
+                        member in prof.config(self.db)["people"] and member.startswith(role+".")))
+                conflicts = []
+                if assessment is not None:
+                    snapshot_ids, conflicts = assessment
+                    require(snapshot_ids == {x["id"] for x in learning.approved(self.db,role,member)},
+                            "知识库已更新，请重新检查")
+                require(learning.suggest(self.db, role, clean(p.get("text"),1200),src,
+                                         member=member, kind=kind, manual=True, conflicts=conflicts),
+                        "请检查字数、敏感信息或已归档记录。每个角色或成员最多 30 条。")
                 result = "learn"
             elif op == "learnReview":
-                require(learning.decide(self.db,p.get("key"),p.get("action")), "这条经验已发生变化")
+                require(not remote and learning.decide(self.db,p.get("key"),p.get("action"),p.get("previous")), "记录或冲突已变化，请刷新后核对")
                 result = "learnReview"
             elif op == "assign" and p.get("id") is None:
                 self.assign(None,p)
@@ -963,7 +971,7 @@ class Store:
                 )
                 if t["id"] != prof.TEAM:
                     t.setdefault("templates", {k: prof.template(k) for k in prof.GUIDES})
-                self.edit(t, p, execute)
+                self.edit(t, p, execute, local=not (remote or delegated))
                 if execute:
                     self.schedule(t)
                 self.db.execute("UPDATE tasks SET data=? WHERE id=?", (encode(t), t["id"]))
@@ -989,7 +997,7 @@ class Store:
             else:
                 self.db.execute("INSERT OR REPLACE INTO agents VALUES(?,?)", (node, encode(tools)))
 
-    def edit(self, t, p, execute):
+    def edit(self, t, p, execute, *, local=True):
         op, step = p.get("op"), p.get("step")
         if step is not None:
             require(isinstance(step, str))
@@ -1032,8 +1040,12 @@ class Store:
                 require(2 <= len(members) <= len(SUPPORTED) and len({m.split(".")[0] for m in members}) == 1,
                         "并行征询需要同一节点的两至三名不同成员")
             addressed = {m.split(".")[0] for m in members}
-            if len(addressed) == 1:
-                learning.observe(self.db, next(iter(addressed)), re.sub(r"^[@＠][\w-]+\s*", "", question), key)
+            if local and len(addressed) == 1:
+                mention = re.match(r"^[@＠]([\w-]+)\s*", question)
+                name = prof.config(self.db)["people"][members[0]]
+                personal = len(members) == 1 and mention and prof.name_key(mention[1]) == prof.name_key(name)
+                learning.observe(self.db, next(iter(addressed)), question[mention.end():] if mention else question,
+                                 key, members[0] if personal else "")
             for member in members:
                 role, tool = member.split(".")
                 require(tool in self.available, "未找到所选成员的工具")
@@ -1212,7 +1224,8 @@ class Store:
             else:
                 lane = p.get("lane")
                 require(lane in DEVELOPMENT and all(r["stage"] == "chat" for r in self.live(key)))
-                learning.observe(self.db, lane, clean(p.get("instruction")),key)
+                if local:
+                    learning.observe(self.db, lane, clean(p.get("instruction")),key)
                 self.flow(t, step, lane, "退回", clean(p.get("instruction")))
                 self.log(t, "退回 " + lane, dict(evidence=evidence, done=done))
                 t.setdefault("rework", {})[lane] = dict(
