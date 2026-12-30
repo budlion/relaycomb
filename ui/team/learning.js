@@ -34,7 +34,8 @@ export function createLearning({ api, openBox, modal, esc, ic, getData, getTask,
   function learningRow(k) {
     const all = records(k);
     const pending = all.filter((x) => x.status === 'pending').length;
-    const summary = [pending && pending + ' 待复核', all.length - pending && all.length - pending + ' 已采用']
+    const active = all.filter((x) => x.status === 'approved' && x.active !== false).length;
+    const summary = [pending && pending + ' 待复核', active && active + ' 已采用']
       .filter(Boolean)
       .join(' · ');
     return `<button type="button" class="learning-row" data-act="learning:${esc(k)}">
@@ -58,18 +59,30 @@ export function createLearning({ api, openBox, modal, esc, ic, getData, getTask,
     let busy = false;
     const button = (op, text, cls = '') =>
       `<button type="button" data-learn="${op}" class="ctrl ${cls}">${text}</button>`;
-    function entry(item, latest) {
+    function entry(item, canPin = false) {
       const pending = item.status === 'pending';
-      const source = item.source === '@team' ? '团队工作台' : item.source;
+      const label = (id) => (id === '@team' ? '团队工作台' : id);
+      const source = label(item.source);
+      const recent =
+        item.last_source && item.last_source !== item.source ? ' → ' + label(item.last_source) : '';
+      const evidence = item.mentions > 1 ? ' · 提及 ' + item.mentions + ' 次' : '';
       return `<section class="learning-entry" data-entry="${esc(item.id)}">
-        <div class="learning-source"><span>${esc(source)}</span><time>${esc(when(item.created))}</time></div>
+        <div class="learning-source"><span>${esc(source + recent + evidence)}</span><time>${esc(when(item.last_seen || item.created))}</time></div>
         <p>${esc(item.text)}</p>
         ${
           writable()
             ? `<div class="learning-actions">
-          ${button('delete', '删除', 'text')}
-          ${item === latest ? button('draft', '重新提炼', 'text') : ''}
-          ${pending ? button('approve', '确认采用') : ''}
+          ${button('delete', '忘记', 'text')}
+          ${
+            pending
+              ? button('draft', '重新提炼', 'text') + button('approve', '确认采用')
+              : button('pause', '暂停使用', 'text') +
+                (item.pinned
+                  ? button('unpin', '取消固定', 'text')
+                  : canPin
+                    ? button('pin', '固定', 'text')
+                    : '')
+          }
         </div>`
             : ''
         }
@@ -87,21 +100,27 @@ export function createLearning({ api, openBox, modal, esc, ic, getData, getTask,
       }
     }
     function draw(message = '') {
-      const items = records(k).sort((a, b) => b.created - a.created);
+      const items = records(k).sort((a, b) => (b.last_seen || b.created) - (a.last_seen || a.created));
       const pending = items.filter((x) => x.status === 'pending');
-      const approved = items.filter((x) => x.status === 'approved');
+      const approved = items.filter((x) => x.status === 'approved').sort((a, b) => a.rank - b.rank);
+      const canPin = approved.filter((x) => x.pinned).length < 5;
+      const group = (name, rows) =>
+        rows.length
+          ? `<h4>${name} · ${rows.length}</h4>
+           <div class="learning-group">${rows.map((x) => entry(x, canPin)).join('')}</div>`
+          : '';
       const engine = getData().engines?.[k] || '';
       const choices = Object.keys(engines).filter((tool) => toolReady(tool) || tool === engine);
       body.innerHTML = `
         <div class="learning-intro">
-          <small>${ic('lock', 14)}${writable() ? '确认后只用于此项目中该角色的后续请求。' : '只读预览，经验由本机项目管理。'}</small>
+          <small>${ic('lock', 14)}${writable() ? '仅限本项目和当前角色，已排队任务不变。' : '只读预览，经验由本机项目管理。'}</small>
           ${writable() ? button('new', '补充经验') : ''}
         </div>
         ${
           writable()
             ? `<details class="learning-sidecar">
           <summary>自动提炼方式<span class="learning-engine-name"></span></summary>
-          <p>本机从单个角色的代问和返工意见中提取纠正，需复核后才生效。派工时采用该角色最近五条已确认经验。</p>
+          <p>本机从单个角色的代问和返工意见中提取纠正，需复核后才生效。每次最多采用五条已确认经验，优先使用固定、反复提及和近期的做法。暂停后需重新确认。</p>
           ${
             choices.length
               ? `<small>仅本次会话。选择模型后，新纠正会交给它提炼，每次消耗一次调用。忙碌或失败时保留本机提取。切换不会撤回已发出的请求。</small>
@@ -114,18 +133,15 @@ export function createLearning({ api, openBox, modal, esc, ic, getData, getTask,
         </details>`
             : ''
         }
-        ${
-          pending.length
-            ? `<h4>待复核 · ${pending.length}</h4>
-          <div class="learning-group">${pending.map((x) => entry(x, pending[0])).join('')}</div>`
-            : ''
-        }
-        ${
-          approved.length
-            ? `<h4>已采用 · ${approved.length}</h4>
-          <div class="learning-group">${approved.map((x) => entry(x)).join('')}</div>`
-            : ''
-        }
+        ${group('待复核', pending)}
+        ${group(
+          '下次派工',
+          approved.filter((x) => x.active !== false),
+        )}
+        ${group(
+          '备用',
+          approved.filter((x) => x.active === false),
+        )}
         ${!items.length ? '<p>还没有角色经验。可以记录这个角色下次需要遵循的具体做法。</p>' : ''}`;
       syncEngine();
       feedback.textContent = message;
@@ -205,9 +221,13 @@ export function createLearning({ api, openBox, modal, esc, ic, getData, getTask,
           draw(
             payload.op === 'learn'
               ? '已保存，等待复核。'
-              : payload.action === 'approve'
-                ? '已采用，将用于后续请求。'
-                : '已删除，历史记录保持不变。',
+              : {
+                  approve: '已确认，可在下次派工或备用列表查看。',
+                  pause: '已暂停，重新确认后才能使用。',
+                  pin: '已固定，后续派工优先使用。',
+                  unpin: '已取消固定。',
+                  delete: '已忘记，历史记录保持不变。',
+                }[payload.action],
           );
           feedback.focus();
         }
@@ -258,11 +278,13 @@ export function createLearning({ api, openBox, modal, esc, ic, getData, getTask,
       if (!item) return draw('记录有变化，请核对后重试。');
       if (op === 'delete') {
         const row = target.closest('.learning-actions');
-        row.innerHTML = `<small>删除后不影响历史记录。</small>${button('back', '取消')}${button('remove', '确认删除')}`;
+        row.innerHTML = `<small>仅清除这条经验，保留历史记录。</small>${button('back', '取消')}${button('remove', '确认忘记')}`;
         row.querySelector('button').focus();
         return;
       }
       if (op === 'remove') return request({ op: 'learnReview', key, action: 'delete' });
+      if (['pin', 'unpin', 'pause'].includes(op) && item.status === 'approved')
+        return request({ op: 'learnReview', key, action: op });
       if (item.status !== 'pending') return draw('这条经验已采用。');
       if (op === 'approve') return request({ op: 'learnReview', key, action: 'approve' });
       if (op === 'draft') return draft(item);

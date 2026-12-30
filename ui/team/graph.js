@@ -274,7 +274,7 @@ function roundedRoute(points) {
 
 const URGENT_RE = /待核对|需核对|待核实|需返工|返工|失败|驳回|阻断|阻塞|异常|冲突|待你|待确认|待签收|等回执|待决定/;
 const ACTIVE_RE =
-  /构建中|发布中|回执重连中|等待发布回执|等待外部执行|进行中|开发中|执行中|处理中|评审中|复核中|验收中|测试中|运行中|监听中|工作中|已就绪|可集成/;
+  /构建中|发布中|回执重连中|等待发布回执|等待外部执行|临时任务中|补问中|答复中|回复中|进行中|开发中|执行中|处理中|评审中|复核中|验收中|测试中|运行中|监听中|工作中|已就绪|可集成/;
 const DONE_RE =
   /已通过|已批准|已完成|已交付|已确认|已签收|已发布|已合并|已集成|已定义|已归档|方案|Codex|通过|完成/;
 const LATER_RE =
@@ -709,8 +709,13 @@ function roster(doc, canvas, stage, tools, st, onMember, onSelect) {
     member.title = summary;
     member.setAttribute('aria-label', summary);
     member.append(makeSymbolIcon(doc, 'r6-' + tool, 14), el(doc, 'b', '', name));
+    const activity = st.memberActivity?.[key];
+    if (activity) {
+      member.dataset.activity = activity;
+      if (tools.length === 1) member.append(el(doc, 'small', 'rc6g-message-state', activity));
+    }
     if (state) {
-      const tone = /待命|已取消/.test(state)
+      const tone = activity ? classifyStatus(activity) : /待命|已取消/.test(state)
         ? 'later'
         : /已返回/.test(state)
           ? 'done'
@@ -858,6 +863,8 @@ export function drawGraph(host, states, selected, impacted, select, onMember) {
       prevPort && prevPort.querySelector('[data-stage="' + stage.id + '"]')?.dataset.status !== statusText;
     function markProgress(button) {
       button.dataset.status = statusText;
+      if (st.roleActivity?.[stage.id]) button.dataset.activity = st.roleActivity[stage.id];
+      if (st.roleActivity?.[stage.id] || st.roleContext?.[stage.id]) button.title = summaryText;
       const info = st.nodeActions?.[stage.id];
       const live = info?.started || ['执行中','并行中','构建中','自动化测试中','发布中'].includes(statusText);
       if (live) {
@@ -888,6 +895,8 @@ export function drawGraph(host, states, selected, impacted, select, onMember) {
     const tools = Array.isArray(assigned) ? [...new Set(assigned.filter((tool) => TOOLS.has(tool)))] : [];
     const ariaParts = [stage.title, ...tools.map((tool) => TOOLS.get(tool))];
     if (statusText) ariaParts.push(statusText);
+    if (st.roleActivity?.[stage.id]) ariaParts.push(st.roleActivity[stage.id]);
+    if (st.roleContext?.[stage.id]) ariaParts.push('已采用 ' + st.roleContext[stage.id] + ' 条角色经验');
     if (isImpacted) ariaParts.push('受变更影响');
     const summaryText = ariaParts.join('，');
 
@@ -1069,7 +1078,7 @@ function messages(host, st, names) {
     const items = (st.flows || []).filter(f => f && names.has(f.from) && names.has(f.to) && f.text);
     const bar = el(doc, 'details', 'rc6g-activity');
     const toggle = el(doc, 'summary');
-    const count = Object.keys(tones).filter(k => /构建中|发布中|执行中|进行中|运行中|处理中|开发中|评审中|复核中|测试中|验收中/.test(st[k])).length;
+    const count = Object.keys(tones).filter(k => /临时任务中|补问中|回复中|答复中|构建中|发布中|执行中|进行中|运行中|处理中|开发中|评审中|复核中|测试中|验收中/.test(st[k])).length;
     const urgent = Object.values(tones).filter(t => t === 'urgent').length;
     const label = [count && count + ' 运行中', urgent && urgent + ' 待处理'].filter(Boolean).join(' · ');
     const state = el(doc, 'b', urgent ? 'attention' : '', label || '动态');
@@ -1077,6 +1086,7 @@ function messages(host, st, names) {
     summary.setAttribute('role', 'status');
     const describe = f => names.get(f.from) + ' → ' + names.get(f.to) + '　' + (f.label || '') + ' · ' + deliveryPreview(f.text);
     latest = items.length ? describe(items.at(-1)) : [names.get(selected), st[selected]].filter(Boolean).join(' · ') || '等待任务';
+    if (st.conversations?.length) latest = st.conversations.join('　·　');
     summary.textContent = latest;
     toggle.append(state, summary, makeStrokeIcon(doc, 'next', 13));
     if (items.length && host.closest('.shell')) {

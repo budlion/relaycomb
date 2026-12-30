@@ -96,6 +96,7 @@ function willInvokeCall(body) {
 }
 
 function confirmButtonLabel(body, calls) {
+  if (body.side) return '确认交办';
   if (body.op === 'delegate') return '确认委派';
   if (body.op === 'create') return calls ? '确认创建并调用' : '确认创建（不调用）';
   if (body.op === 'auto') return calls ? '确认开启并调用' : '确认暂停（不调用）';
@@ -108,6 +109,7 @@ export function createCommand({
   reduced,
   openPlugins,
   openDispatchDoc,
+  showDelivery: lookupDelivery,
   openLocalDispatch,
   openTemplate,
   api,
@@ -302,6 +304,9 @@ export function createCommand({
         : match.mentions
             .reduce((s, m) => s.replace(m.raw, ''), text.normalize('NFKC').replace(/\s+/g, ' '))
             .trim();
+      // Only a standalone read request may bypass model dispatch and its tool checks.
+      const lookup = single && !ambiguous && !match.unknown.length && intent.kind === 'chat' &&
+        message.replace(/\s+/g,'').match(/^(?:请|麻烦)?(?:你)?(?:给我|帮我|让我|我想|我要)?(?:看一下|看下|看看|看一看|看|查看|打开|显示|展示|发一下|发下|预览)(?:一下|下)?(?:给我)?(?:当前|本次|最新的?|已经交付的|你的)?(设计图|设计稿|效果图|视觉稿|原型图|图片|交付物|交付文档|需求文档|需求说明|技术方案)(?:给我|吧|吗)?[。!?？！]?$/u);
       const canRun =
         single &&
         providers[first] &&
@@ -324,6 +329,8 @@ export function createCommand({
         ...match,
         intent,
         first,
+        lookup: lookup?.[1],
+        side: intent.kind === 'chat' && /^(?:临时任务|额外任务|临时交办|帮我另外|另外帮我|单独帮我|请单独|请另外|另做|请补画|补一张|再画一张|(?:请|帮我)?(?:画|设计|绘制|补充|生成|做)(?:一张|一份|一个)|(?:请)?(?:找|向|跟).{1,12}(?:确认|请教|问一下|讨论|核对))/u.test(message),
         canRun: canRun && !spoken,
         correction,
         addressed,
@@ -344,7 +351,7 @@ export function createCommand({
             { failed: '调用失败', cancelled: '已取消', paused: '已暂停', stale: '已过期', unknown: '需核对' }[
               state
             ] || '正在回复…';
-          return '@' + (m.speaker || known.people[m.member]) + '　' + (m.answer || pending);
+          return '@' + (m.speaker || known.people[m.member]) + '　' + (m.answer || m.error || pending);
         })
         .join('　·　');
       const link = area.firstElementChild;
@@ -358,7 +365,7 @@ export function createCommand({
       const r = recipients();
       const { kind } = r.intent;
       const chat = r.active && !r.correction && kind === 'chat';
-      const action = chat ? (r.members.length > 1 ? '发送讨论' : '发消息') : '预览指令';
+      const action = r.lookup ? '查看交付物' : r.side ? '预览临时任务' : chat ? (r.members.length > 1 ? '发送讨论' : '发消息') : '预览指令';
       const label = action + ' · 回车发送，Shift + 回车换行';
       if (targets.hidden) onContacts(kind === 'block' || kind === 'create' ? [] : r.members);
       send.title = label;
@@ -370,12 +377,14 @@ export function createCommand({
       else if (kind === 'duty') caption = '修改 @' + r.addressed[0] + ' 的职责 · 本项目，下次调用生效';
       else if (kind === 'create') caption = '新建需求 · 先核对内容';
       else if (kind === 'block') caption = r.intent.error || r.err;
+      else if (r.lookup) caption = '查看当前需求的' + r.lookup + ' · 不调用模型';
+      else if (r.side && !r.err) caption = '临时任务 · 不改变主流程';
       else if (r.correction) caption = '保存为待复核经验';
       else if (!caption) caption = r.addressed.map((n) => '@' + n).join('、') + ' · ' + action;
       if (status.textContent !== caption) status.textContent = caption;
       status.title = caption;
-      route.classList.toggle('invalid', kind === 'block' || (chat && !!r.err));
-      dispatch.hidden = !chat || !r.canRun || !!r.err;
+      route.classList.toggle('invalid', kind === 'block' || (chat && !r.lookup && !!r.err));
+      dispatch.hidden = r.side || !!r.lookup || !chat || !r.canRun || !!r.err;
       dispatch.title = '按本条指令启动' + (titles[r.first] || '') + '，确认后执行';
       for (const button of view.querySelectorAll('button:not(.target)')) {
         button.disabled =
@@ -568,6 +577,13 @@ export function createCommand({
       if (Array.from(text).length > 900) return notice('给成员的消息最多 900 字。', true);
       if (r.err || !r.members.length) return notice(r.err || '请选择成员。', true);
       const address = { ...identity(t || getData().discussion), members: r.members, addressed: r.addressed };
+      if (r.side && !run) {
+        if (r.members.length !== 1) return notice('请 @ 一位成员承接临时任务。', true);
+        if (!r.message.replace(/^(临时任务|额外任务|临时交办)[：:\s]*/u,'')) return notice('请写下要交办的具体工作。', true);
+        return confirm({...address, op:'ask', side:true, confirmed:true, text},
+          text + '\n可补问其他节点一次，最多调用 3 次。结果单独保存，不改变主流程或项目文件。',
+          true, '超级节点交办 · @' + r.addressed[0]);
+      }
       if (run) {
         if (!r.canRun) return notice('当前节点尚未就绪，请先查看前置步骤。', true);
         confirm(
@@ -969,6 +985,11 @@ export function createCommand({
           '确认修改个人职责',
         );
       }
+      if (picked.active && picked.lookup) {
+        const reason = lookupDelivery(picked.first, picked.lookup);
+        if (reason) return notice(reason);
+        return clear();
+      }
       if (picked.active && intent.kind === 'chat') {
         if (
           picked.correction &&
@@ -1020,6 +1041,12 @@ export function createCommand({
           typeof reply.summary === 'string' &&
           reply.summary.trim()
         ) {
+          if (reply.body.op === 'create' && mode.projectMode) {
+            reply.body.projectMode = mode.projectMode;
+            const preset = [...mode.projectModes, ...mode.workflowPlugins].find(p => p.id === mode.projectMode.id);
+            const order = {parallel:'并行复核',serial:'串行复核'}[mode.projectMode.review];
+            reply.summary = [preset?.name, order, reply.summary].filter(Boolean).join(' · ');
+          }
           const calls = willInvokeCall(reply.body);
           if (reply.body.op === 'assign' && reply.body.id) {
             const current = getTask(),
@@ -1103,7 +1130,7 @@ export function createCommand({
       const { body, text } = pending;
       if (broker && body.op === 'delegate' && text === input.value.trim() && getData().writable &&
           getData().dispatchProject === data.dispatchProject && !getData().remote) return sendDelegation(body);
-      if (text !== input.value.trim() || !valid(body)) {
+      if (text !== input.value.trim() || !(valid(body) || (body.op === 'ask' && body.side && getData().writable))) {
         notice('内容已变化，请重新预览。', true);
         reflect();
         return;

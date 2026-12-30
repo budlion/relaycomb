@@ -477,6 +477,54 @@ printf "%s" '{"type":"result","result":"# 标题\\n\\n**正文**"}'
         for reason in ("已停止执行。", "账号权限不足", "登录失效", "服务商限流或余额不足"):
             self.assertFalse(fs_team.transient_failure(fs_team.ToolFailure(reason)))
 
+    def test_independent_side_task_and_consultation(self):
+        with self.assertRaises(ValueError):
+            self.send("ask", roles=["design"], side=True, text="画图")
+        calls = []
+
+        class Worker:
+            def call(self, tool, stage, ctx, key, started, stop):
+                started(42)
+                calls.append(ctx)
+                if ctx.get("asking_role"):
+                    return "保持离线可用", ""
+                if ctx.get("peer_reply"):
+                    return "已交付离线图", ""
+                return '{"ask_role":"pm","question":"断网怎么办？"}', ""
+
+        host = fs_team.Host(self.store, Worker())
+        host.start()
+        try:
+            self.send("ask", roles=["design"], side=True, confirmed=True, text="临时任务，画一张图")
+            host.wake.set()
+            for _ in range(100):
+                with self.store.lock:
+                    if not self.store.live(self.id):
+                        break
+                time.sleep(.05)
+        finally:
+            host.close()
+        t = self.t()
+        self.assertEqual(t["done"], {})
+        self.assertEqual(len(calls), 3)
+        self.assertEqual(calls[1]["asking_role"], "design")
+        self.assertNotIn("peer_roles", calls[1])
+        self.assertEqual(calls[2]["peer_reply"]["answer"], "保持离线可用")
+        self.assertEqual(t["messages"][0]["answer"], "已交付离线图")
+        self.assertEqual([f["label"] for f in t["flows"] if f["label"] != "执行中"],
+                         ["临时任务", "补问", "答复", "临时交付"])
+        self.send("ask", roles=["design"], text="继续")
+        r = self.store.reserve()
+        ctx = json.loads(r["input"])
+        self.assertEqual(ctx["prior_consultations"][0]["answer"], "保持离线可用")
+        self.assertEqual(ctx["history"][0]["answer"], "已交付离线图")
+        self.store.started(r["id"], 42)
+        self.store.finish(r["id"], "好的")
+        self.send("ask", roles=["pm"], text="你的记忆")
+        ctx = json.loads(self.store.reserve()["input"])
+        self.assertNotIn("prior_consultations", ctx)
+        self.assertNotIn("已交付离线图", str(ctx))
+
     def test_peer_exchange_returns_to_origin_without_private_chat(self):
         self.send("ask", roles=["design"], text="private")
         prior = self.store.reserve()
@@ -517,6 +565,16 @@ printf "%s" '{"type":"result","result":"# 标题\\n\\n**正文**"}'
         self.assertEqual([(f["from"],f["to"]) for f in t["flows"] if f["label"] in ("补问","答复")],
                          [("pm","design"),("design","pm")])
         self.assertEqual(t["messages"][-1]["peer"], "pm")
+
+    def test_chat_error_does_not_fail_workflow(self):
+        self.send("ask", roles=["design"], text="帮我解释视觉设计")
+        r = self.store.reserve()
+        self.store.started(r["id"], 42)
+        self.store.finish(r["id"], error="工具不可用，请检查登录。")
+        t = self.store.view()["tasks"][0]
+        self.assertEqual(t["messages"][-1]["error"], "工具不可用，请检查登录。")
+        self.assertNotIn("design", t["problems"])
+        self.assertNotIn("design", t["done"])
 
     def test_chat_reads_only_previous_same_thread_replies_on_claim(self):
         self.send("ask", roles=["design"], text="private")

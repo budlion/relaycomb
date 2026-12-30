@@ -9,7 +9,7 @@
   --cp-line-strong: light-dark(rgba(15, 23, 28, 0.17), rgba(255, 255, 255, 0.18));
   --cp-fg: light-dark(#15181b, #edf0f2);
   --cp-muted: light-dark(#5f6971, #9aa4ad);
-  --cp-accent: light-dark(#0f766e, #2dd4bf);
+  --cp-accent: var(--teal);
   --cp-accent-soft: light-dark(rgba(15, 118, 110, 0.1), rgba(45, 212, 191, 0.14));
   --cp-accent-fg: light-dark(#ffffff, #072220);
   --cp-shadow: light-dark(0 18px 48px rgba(15, 23, 28, 0.16), 0 24px 60px rgba(0, 0, 0, 0.56));

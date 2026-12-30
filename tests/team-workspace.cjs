@@ -116,6 +116,17 @@ async function main() {
     await page.keyboard.press('Escape');
     await page.click('#lens [data-desk=close]');
     assert.equal(await page.locator('#canvas .rc6g-action').count(), 0);
+    const lookup = page.locator('#dock textarea');
+    let asks = 0;
+    page.on('request', r => {
+      if (r.method() === 'POST' && r.url().endsWith('/command') && r.postDataJSON().op === 'ask') asks++;
+    });
+    await lookup.fill('@设计师 给我看一下设计图');
+    await lookup.press('Enter');
+    await page.locator('.viewer-is-image img').evaluate(img => img.decode());
+    assert.equal(asks,0);
+    await shot('design-lookup');
+    await page.locator('.viewer-tab [aria-label^="关闭"]').first().click();
     await page.click('#canvas [data-stage="design"]');
     await page.click('#lens .delivery > summary');
     await page.click('#lens [data-act="outputs:design"]');

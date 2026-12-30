@@ -233,7 +233,12 @@ def prompt(stage, context):
                   " material risk and proposed next step on separate short lines labeled 结论：, 风险：, 建议：."
                   " Omit unsupported fields. If your proposal contradicts supplied upstream material,"
                   " include a 分歧： line quoting both positions. Do not decide for the reviewer.")
-    if stage in ("design", "art") or (
+    if context.get("side_task"):
+        brief = ("Complete the coordinator's independent side task as this member. Return the actual requested "
+                 "deliverable in Markdown, not a promise. No workflow transition, file changes, tools or approval. "
+                 "Only shared project material may be used for peer questions. Never quote private chat history.")
+    if (context.get("side_task") and context.get("role") in ("design", "art")
+            and re.search(r"设计图|效果图|原型图|绘制|画一", context["question"])) or stage in ("design", "art") or (
         stage.startswith("role_") and context.get("role_skill", "").startswith("【美术资源】")
     ):
         brief += (

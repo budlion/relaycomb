@@ -48,6 +48,7 @@ export function createWorkspace({
   navigate,
   openSetup,
   openLibrary,
+  openPlugins,
   localOwner,
   executing, waitingForResource, runStatus, resourceSummary, resourceDetails,
   autoControl,
@@ -251,6 +252,7 @@ export function createWorkspace({
       },
       onAction(op) {
         if (op === 'initialize' && localOwner()) return openSetup();
+        if (op === 'plugins') return openPlugins();
         if (op === 'library') return openLibrary();
         if (op === 'recipe') {
           dismiss();
@@ -301,7 +303,7 @@ export function createWorkspace({
         const heading = !part && ['md','txt','html'].includes(ext) && documentTitle(text,value.title);
         const name = heading ? heading + suffix : (subject ? subject + suffix : label) + (part && (!image || part > 1) ? ' · ' + (part + 1) : '');
         docs.push({id: JSON.stringify([scope, archive, stage, suffix, revision, value.run || value.id, part++]),
-          stage, label: name, revision, title: name + ' · r' + revision + '.' + ext, ext, text,
+          stage, sourceId:value.id, label: name, revision, title: name + ' · r' + revision + '.' + ext, ext, text,
           kind: ({md:'md', svg:'md', html:'html'})[ext] || 'text', ...extra});
       }
       if (value.patch) return add('patch', value.patch);
@@ -341,6 +343,10 @@ export function createWorkspace({
       }
     }
     const accepted = docs.slice();
+    if (!archive) for (const m of t?.messages || []) {
+      if (m.side && m.answer && m.rev === t.rev)
+        collect(m.role, {id:m.id, text:m.answer, rev:m.rev}, ' · 临时任务 · '+m.speaker);
+    }
     for (const [k,choices] of Object.entries(t?.choices || {}))
       for (const c of choices) collect(k,c,' · ' + c.tool);
     for (const k of ['art','impact']) collect(k,t?.draft?.[k]);
@@ -484,7 +490,7 @@ export function createWorkspace({
                 '<span>' +
                 esc(who(member) || titles[k]) +
                 '</span><small>' +
-                esc(waitingForResource(r) ? r.resourceWait : titles[k] + ' · ' + (r.activity?.at(-1) || runStatus(r))) +
+                esc(waitingForResource(r) ? r.resourceWait : (m?.side ? '临时任务' : m?.peer ? '答复' + titles[m.peer] : titles[k]) + ' · ' + (r.activity?.at(-1) || runStatus(r))) +
                 '</small>',
             );
           })
@@ -549,6 +555,7 @@ export function createWorkspace({
       scope,
       d.people,
       current.seq,
+      d.runs.filter(r => r.task === current.id && r.stage === 'chat').map(r => [r.id,r.status]),
       stage,
       runs.map((r) => [r.id, r.status, r.resourceWait, r.activity]),
       d.discussion.seq,
@@ -607,10 +614,18 @@ export function createWorkspace({
       prior = m;
       const run = d.runs.find((r) => r.id === m.id);
       body +=
-        '<small>' + esc(m.speaker || who(m.member) || titles[m.role]) + ' · ' + esc(titles[m.role]) + '</small>';
+        '<small>' + esc(m.speaker || who(m.member) || titles[m.role]) + ' · ' + esc(titles[m.role]) + (m.side ? ' · 临时任务' : '') + '</small>';
       if (m.answer) {
         answers.push(m.answer);
         body += '<div class="desk-answer"></div>';
+        if (m.side && t && m.rev === t.rev) {
+          const index = artifacts.findIndex(doc => doc.sourceId === m.id);
+          if (index >= 0) body += action('doc:'+index, ic('page',14)+' 查看临时交付');
+        }
+      } else if (m.error || run?.status === 'failed') {
+        body += '<p class="desk-failure">' + esc(m.error || '回复失败，旧记录未保存具体原因。请核对成员工具后重新提问。') + '</p>';
+        if (t && m.rev === t.rev && artifacts.some(doc => doc.stage === m.role))
+          body += btn('outputs:' + m.role, ic('page', 14) + '查看已有交付物', 'desk-change');
       } else body += '<p>' + esc(runStatus(run) || '暂无回复') + '</p>';
     }
     if (t?.done.tech && !t.candidate && localOwner() && !t.draft)

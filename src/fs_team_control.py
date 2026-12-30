@@ -291,7 +291,8 @@ class Control:
                         if (
                             self.host.closed.is_set()
                             or self.engines.get(role) != tool
-                            or item not in learning.items(self.store.db)
+                            or not any(x["id"] == item["id"] and x["status"] == "pending"
+                                       for x in learning.items(self.store.db))
                         ):
                             return
                         learning.suggest(self.store.db, role, reply["text"], item["source"])

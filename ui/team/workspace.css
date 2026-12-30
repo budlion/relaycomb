@@ -6,12 +6,9 @@ body.modern {
   padding: 0;
   background: transparent;
 }
+.thread .desk-failure { color: var(--amber); }
 .shell.workbench {
-  --bg: light-dark(#fff, #191a1c);
-  --ink: light-dark(#202124, #efefef);
-  --dim: light-dark(#686a70, #abaeb6);
-  --line: light-dark(#00000017, #ffffff20);
-  --low: light-dark(#f4f4f5, #292b2f);
+  --bg: light-dark(#f8fcfb, #101c22);
   --split: clamp(390px, var(--talk), calc(100% - 420px));
   --ow: clamp(240px, 16vw, 300px);
   --gap: var(--panel-gap);
@@ -276,8 +273,8 @@ body.modern {
   color: var(--dim);
 }
 .workbench .command-editor [data-command='preview'] {
-  background: var(--ink);
-  color: var(--bg);
+  background: linear-gradient(150deg, #0e8a79, #00695e);
+  color: white;
 }
 .skill-options {
   display: flex;
@@ -399,7 +396,8 @@ body.modern {
   }
 }
 @media (max-width: 850px) {
-  .shell.workbench {
+  .thread .desk-failure { color: var(--amber); }
+.shell.workbench {
     --split: 100%;
     grid-template-columns: 100%;
     grid-template-areas: 'top' 'conversation' 'dock';
@@ -465,6 +463,7 @@ body.modern {
     display: none;
   }
 }
+.thread .desk-failure { color: var(--amber); }
 .shell.workbench {
   display: grid;
 }

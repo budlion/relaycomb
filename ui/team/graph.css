@@ -1017,3 +1017,13 @@ html.team-occluded *, html.team-occluded *::before, html.team-occluded *::after,
   gap: 3px;
 }
 .rc6g-narrow .rc6g-advisors .rc6g-person:only-child { max-width: 78px; }
+
+/* Keep the workflow label independent from the member's conversation. */
+.rc6g-person[data-activity] {
+  outline: 1px solid color-mix(in srgb, var(--rc6g-teal) 50%, transparent);
+  color: var(--rc6g-teal);
+}
+.rc6g-person[data-activity$="失败"] { color: var(--rc6g-amber); outline-color: currentColor; }
+.rc6g-message-state { font-size: 11px; font-weight: 500; white-space: nowrap; }
+.rc6g-compact .rc6g-advisors .rc6g-message-state,
+.rc6g-narrow .rc6g-message-state { display: none; }

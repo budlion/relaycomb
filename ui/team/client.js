@@ -399,6 +399,7 @@ const openPlugins = workflowPlugins({ api, refresh, openBox, modal, esc, ic, fla
 const reduced = () => document.documentElement.classList.contains('quiet') ||
   matchMedia('(prefers-reduced-motion: reduce)').matches;
 const { openCommand, syncCommand, importSuggestion, canImportSuggestion } = createCommand({
+  showDelivery,
   openDispatchDoc: doc => desk.openDocument(doc),
   openLocalDispatch: async key => {
     await window.relayCombReadPending();
@@ -954,6 +955,29 @@ function candidates(t, k) {
   );
 }
 
+function showDelivery(role, subject) {
+  const t = task();
+  if (!t) return '请先选择要查看的需求。';
+  const visual = /图|稿/.test(subject);
+  const stage = /需求/.test(subject) ? 'pm' : subject === '技术方案' ? 'tech' : role;
+  const docs = desk.documents(stage);
+  const files = docs.map((doc,index) => ({doc,index})).filter(({doc}) =>
+    !visual || doc.kind === 'image' || doc.ext === 'svg' || doc.sample === 2 || doc.kind === 'html' ||
+    (doc.kind === 'md' && /!\[[^\]]*\]\(data:image\//i.test(doc.text)));
+  if (files.length === 1) {
+    desk.openDocument(files[0].doc);
+    return;
+  }
+  const rows = files.length ? files : docs.map((doc,index) => ({doc,index}));
+  if (!rows.length) {
+    const status = state(t, stage);
+    return titles[stage] + ' · ' + status + '。当前需求还没有可查看的' + subject + '。' + (visual && stage === 'design' ? '可发送「@设计师 临时任务：补一张设计图」。' : '可在节点中查看进度。');
+  }
+  openBox(titles[stage] + ' · ' + subject,
+    (!files.length ? '<p>还没有独立的设计图。可先查看以下交付物，或发送「@设计师 临时任务：补一张设计图」。</p>' : '') +
+    rows.map(({doc,index}) => ctl('artifact:' + stage + '.' + index, doc.title, 'page')).join(''));
+}
+
 function state(t, k) {
   if (t.choices?.[k]?.length) return '待选用';
   if (t.draft?.[k]) return '已交付';
@@ -1007,7 +1031,7 @@ function resourceDetails() {
     '<br><small>' + esc(item.reason) + '</small></p>').join('');
 }
 function seats() {
-  return ['claude', 'agy', 'codex', 'chat', 'change']
+  return ['claude', 'agy', 'codex', 'chat', 'side', 'change']
     .map((k) => {
       const run = data.runs.find(
         (r) => r.seat === k && ['reserved', 'running', 'unknown', 'stopping'].includes(r.status),
@@ -1018,6 +1042,7 @@ function seats() {
           codex: 'Codex',
           claude: 'Claude Code',
           chat: '讨论席位',
+          side: '临时任务',
           change: '变更核对',
         }[k],
         run ? run.task + ' · ' + titles[run.stage] : data.execute ? '等待任务' : '执行未开启',
@@ -1254,7 +1279,7 @@ function railFooter(open = false) {
   const check = data.writable
     ? railTool('initialize', setupLabel, setupAttention ? 'warn' : 'inspect', setupAttention)
     : '';
-  return `<div class="railfoot"><details class="resource" ${open ? 'open' : ''}><summary>${esc(resourceSummary() || '执行席位 ' + count + '/5')}</summary>${resourceDetails()}${seats()}</details>
+  return `<div class="railfoot"><details class="resource" ${open ? 'open' : ''}><summary>${esc(resourceSummary() || '执行席位 ' + count + '/6')}</summary>${resourceDetails()}${seats()}</details>
  <div class="rail-tools">${check}${railTool('library', '角色库', 'memory')}</div></div>`;
 }
 
@@ -1394,10 +1419,10 @@ function inspect(t, k) {
   let body = nodeSummary(t, k, inline) +
     (exchanges.length ? ctl('peers:' + k, '节点沟通 · ' + exchanges.length, '', 'text') : '') +
     (t && k !== 'lead' ? execution(t, k, inline) : '');
-  const recent = (t || data.discussion).messages.filter((m) => !m.peer && m.role === k).slice(-2);
+  const recent = (t || data.discussion).messages.filter((m) => !m.peer && m.role === k).slice(-3);
   if (recent.length)
     context += detail(
-      '最近代问 · ' + recent.length,
+      '近期对话与临时任务 · ' + recent.length,
       recent
         .map(
           (m) =>
@@ -1405,7 +1430,7 @@ function inspect(t, k) {
             ' ' +
             m.question +
             '\n' +
-            (m.answer || runStatus(data.runs.find((r) => r.id === m.id)) || '等待回复'),
+            (m.answer || m.error || runStatus(data.runs.find((r) => r.id === m.id)) || '等待回复'),
         )
         .join('\n\n'),
     );
@@ -1639,7 +1664,7 @@ function history(t) {
                   who(m.member),
                 m.question +
                   '\n' +
-                  (m.answer || runStatus(data.runs.find((r) => r.id === m.id)) || '未回复'),
+                  (m.answer || m.error || runStatus(data.runs.find((r) => r.id === m.id)) || '未回复'),
                 m.answer && t.done.tech && !t.draft && !t.candidate && localOwner() && m.rev === t.rev
                   ? ctl('suggest:' + m.id, '提案', '', 'text')
                   : '',
@@ -1858,6 +1883,45 @@ function render({ resizeOnly = false } = {}) {
           members(t, step).every(tool => data.available.includes(tool)));
       if (started || retry) states.nodeActions[step] = { started, retry: !!retry };
     }
+    // Chat has its own lifecycle. Preserve the workflow status and approval gates.
+    const scope = t || data.discussion;
+    const byId = new Map(data.runs.filter(r => r.task === scope.id && r.rev === scope.rev).map(r => [r.id,r]));
+    states.conversations = [];
+    states.roleContext = {};
+    for (const entry of data.learning || []) {
+      if (entry.active) states.roleContext[entry.role] = (states.roleContext[entry.role] || 0) + 1;
+    }
+    states.memberActivity = {};
+    states.roleActivity = {};
+    const awaiting = new Set(scope.messages.filter(m => m.peer && pendingChat(m)).map(m => m.parentRun));
+    function pendingChat(m) {
+      const r = byId.get(m.id);
+      return r && pending(r);
+    }
+    const recent = new Set();
+    const priority = new Set();
+    for (const m of [...scope.messages].reverse()) {
+      if (m.rev !== scope.rev) continue;
+      const run = byId.get(m.id);
+      if (!run || (recent.has(m.member) && !pending(run))) continue;
+      recent.add(m.member);
+      const role = m.role;
+      const ongoing = executing(run);
+      const status = awaiting.has(run.id) ? '补问中' : ongoing ? (m.side ? '临时任务中' : m.peer ? '答复中' : '回复中')
+        : pending(run) ? (waitingForResource(run) || run.status === 'queued' ? (m.side ? '临时排队' : '消息排队') : runStatus(run))
+        : run.status === 'failed' ? (m.side ? '临时失败' : '回复失败') : '';
+      if (!status) continue;
+      const name = '@' + (m.speaker || who(m.member));
+      const sender = m.peer ? titles[m.peer] : titles.lead;
+      if (pending(run)) states.conversations.push(sender + ' → ' + name + ' · ' + status);
+      if (priority.has(m.member)) continue;
+      if (ongoing || awaiting.has(run.id)) priority.add(m.member);
+      if (!states.memberActivity[m.member] || priority.has(m.member)) {
+        states.memberActivity[m.member] = status;
+        states.memberStates[m.member] = [states[role], status].join(' · ');
+      }
+      if (!states.roleActivity[role] || ongoing) states.roleActivity[role] = status;
+    }
     states.flows = ((t || data.discussion).flows || [])
       .filter((f) => f.rev === (t?.rev || 1))
       .map((f) => ({
@@ -2015,7 +2079,7 @@ async function refresh(force = false) {
     data &&
     (data.discussion.seq !== next.discussion.seq ||
       data.queued !== next.queued ||
-      JSON.stringify(data.runs.map(r => r.resourceWait)) !== JSON.stringify(next.runs.map(r => r.resourceWait)) ||
+      JSON.stringify(data.runs.map(r => [r.id,r.status,r.resourceWait])) !== JSON.stringify(next.runs.map(r => [r.id,r.status,r.resourceWait])) ||
       JSON.stringify([data.people, data.duties, data.defaults, data.templates, data.learning]) !==
         JSON.stringify([next.people, next.duties, next.defaults, next.templates, next.learning]));
   const firstLoad = !data;
@@ -2226,7 +2290,7 @@ function dialogFor(op, k) {
   const checked = (name) => modal.querySelector('[name="' + name + '"]')?.checked === true;
   const items = () => lines(value('items'));
   const requirements = () => field('items', '验收要求 · 每行一项', t.items.join('\n'));
-  if (op === 'new') return brief({ plugins: data.workflowPlugins, api, submit, openBox, esc, ic, flow, remote: data.remote, execute: data.execute, sample: data.preview === 'sample' });
+  if (op === 'new') return brief({ plugins: [...(data.projectModes || []), ...(data.workflowPlugins || [])], setting: data.projectMode, api, submit, openBox, esc, ic, flow, remote: data.remote, execute: data.execute, sample: data.preview === 'sample' });
   if (op === 'addRole') return addRole(t);
   if (op === 'setup') return configure(t, k, false);
   if (op === 'duty' && localOwner()) {
@@ -2784,7 +2848,7 @@ document.addEventListener('click', async (e) => {
     updateReviewGuard();
   }
 });
-const desk = createWorkspace({ic,svg,esc,btn,tiny,autoControl,titles,task,active,who,focus,flash,explain,stepNow,taskProgress,peopleFor,memberStatus,openSetup,openLibrary,localOwner,executing,waitingForResource,runStatus,resourceSummary,resourceDetails,
+const desk = createWorkspace({ic,svg,esc,btn,tiny,autoControl,titles,task,active,who,focus,flash,explain,stepNow,taskProgress,peopleFor,memberStatus,openSetup,openLibrary,openPlugins,localOwner,executing,waitingForResource,runStatus,resourceSummary,resourceDetails,
  importSuggestion, loadArchive:key=>api(null,true,'/archive/'+key), getData:()=>data, getTab:()=>tab, navigate: (where)=>{tab=where;render()}, quickAsk});
 let timerForPoll,
   polling = false;

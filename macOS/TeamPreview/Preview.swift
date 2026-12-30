@@ -2,6 +2,17 @@ import SwiftUI
 import WebKit
 import CoreImage
 
+private extension Color {
+    static let teamAction = Color(red: 6/255, green: 110/255, blue: 99/255)
+    static var teamJade: Color {
+        Color(nsColor: NSColor(name: nil) { appearance in
+            appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+                ? NSColor(srgbRed: 99/255, green: 227/255, blue: 200/255, alpha: 1)
+                : NSColor(srgbRed: 6/255, green: 110/255, blue: 99/255, alpha: 1)
+        })
+    }
+}
+
 private let checkingSample = CommandLine.arguments.contains("--check-sample")
 
 // Only these four opaque identifiers can cross the local page's restoration bridge.
@@ -38,7 +49,7 @@ private struct SavedProject: Codable {
     var view: TeamViewState?
 
     // Capture once when opened. A later save must never adopt a replacement directory.
-    init?(_ root: URL) {
+    init?(_ root: URL, requireGit: Bool = true) {
         let fm = FileManager.default
         guard root.isFileURL, root.path == root.standardizedFileURL.resolvingSymlinksInPath().path,
               let attrs = try? fm.attributesOfItem(atPath: root.path),
@@ -46,7 +57,7 @@ private struct SavedProject: Codable {
               let number = attrs[.systemFileNumber] as? NSNumber,
               let values = try? root.resourceValues(forKeys: [.volumeUUIDStringKey, .volumeIsLocalKey]),
               values.volumeIsLocal == true, let uuid = values.volumeUUIDString, !uuid.isEmpty,
-              fm.fileExists(atPath: root.appendingPathComponent(".git").path) else { return nil }
+              !requireGit || fm.fileExists(atPath: root.appendingPathComponent(".git").path) else { return nil }
         path = root.path
         volume = uuid
         inode = number.uint64Value
@@ -442,7 +453,7 @@ private final class SummaryReader: NSObject, URLSessionTaskDelegate {
     init(project: URL?, remoteName: String? = nil, restoring saved: SavedProject? = nil) {
         self.project = project
         self.remoteName = remoteName
-        savedProject = saved ?? project.flatMap(SavedProject.init)
+        savedProject = saved ?? project.flatMap { SavedProject($0) }
         restored = saved != nil
     }
 
@@ -959,11 +970,15 @@ private final class SummaryReader: NSObject, URLSessionTaskDelegate {
         }
     }
 
-    static func projectArguments(_ project: URL?, enabled: Bool) -> [String] {
-        project.map { [$0.path, enabled ? "--execute" : "0"] } ?? []
+    static func projectArguments(_ project: URL?, enabled: Bool, selection: SavedProject? = nil) -> [String] {
+        guard let project else { return [] }
+        if !enabled, let selection, selection.path == project.path {
+            return [project.path, "--open:\(selection.inode)"]
+        }
+        return [project.path, enabled ? "--execute" : "0"]
     }
 
-    func open(enableCalls: Bool = false) {
+    func open(enableCalls: Bool = false, selected: Bool = false) {
         guard !remote, !enableCalls || project != nil, !checkingSample || project == nil else { return }
         if let project, let savedProject, !savedProject.matches(project) {
             relayNotice = "项目目录已移动或更换。请关闭项目并重新选择可信的 Git 根目录。"
@@ -986,7 +1001,11 @@ private final class SummaryReader: NSObject, URLSessionTaskDelegate {
         task.environment = env
         task.executableURL = URL(fileURLWithPath: "/usr/bin/env")
         let entry = Bundle.main.resourceURL!.appendingPathComponent("src/fs_team_preview.py")
-        task.arguments = ["python3", "-ISB", entry.path] + Self.projectArguments(project, enabled: enableCalls)
+        // Restore, retry and execution toggles must never recreate a missing repository.
+        let selection = selected && !enableCalls && savedProject == nil
+            ? project.flatMap { SavedProject($0, requireGit: false) } : nil
+        task.arguments = ["python3", "-ISB", entry.path] +
+            Self.projectArguments(project, enabled: enableCalls, selection: selection)
         task.currentDirectoryURL = Bundle.main.resourceURL!
         task.standardInput = parent
         task.standardOutput = answer
@@ -1006,6 +1025,15 @@ private final class SummaryReader: NSObject, URLSessionTaskDelegate {
                         if checkingSample { print("PASS · sample service ready") }
                         // The launcher emits its private endpoint only after Host.start()
                         // has validated the transport and recovered the project queue.
+                        if let selection, let project = self.project {
+                            guard selection.matches(project) else {
+                                self.stop()
+                                self.error = "项目目录已更换，请重新选择。"
+                                return
+                            }
+                            self.savedProject = selection
+                            self.workspace?.projectPrepared(self)
+                        }
                         self.callsEnabled = enableCalls
                         self.watch(SummaryReader(port: port, bearer: token))
                         self.browser = Workbench.Browser(endpoint: url, port: port, local: self.project == nil ? nil : self)
@@ -1013,7 +1041,9 @@ private final class SummaryReader: NSObject, URLSessionTaskDelegate {
                     } else {
                         self.error = [
                             "tools": "请安装并登录至少一款工具（Claude Code、Codex 或 Antigravity CLI），或关闭执行后重试。",
-                            "project": "请选择含有提交记录的 Git 根目录，并关闭该项目的其他工作台。",
+                            "nested": "所选目录位于已有 Git 仓库中，请直接打开仓库根目录。",
+                            "initialize": "无法初始化 Git。请检查文件夹权限和目录位置，关闭项目后重新选择。",
+                            "project": "请检查已有仓库是否有提交记录，并关闭该项目的其他工作台。",
                             "git": "请安装 Git 或 Xcode 命令行工具后重试。"
                         ][line] ?? "请检查 Python 3、Git 和本机目录权限后重试。"
                         try? self.parentPipe?.fileHandleForWriting.close()
@@ -1161,6 +1191,11 @@ private final class SummaryReader: NSObject, URLSessionTaskDelegate {
         save()
     }
 
+    func projectPrepared(_ session: Session) {
+        if lastVisited == session.id { lastLocal = session.savedProject?.path }
+        save()
+    }
+
     func open(_ directory: URL? = nil, secondSample: Bool = false) {
         guard !checkingSample || directory == nil else { return }
         let root = directory?.standardizedFileURL.resolvingSymlinksInPath()
@@ -1180,7 +1215,7 @@ private final class SummaryReader: NSObject, URLSessionTaskDelegate {
         session.workspace = self
         sessions.append(session)
         show(session)
-        session.open()
+        session.open(selected: root != nil)
     }
 
     func choose() {
@@ -1190,7 +1225,7 @@ private final class SummaryReader: NSObject, URLSessionTaskDelegate {
         panel.canChooseFiles = false
         panel.allowsMultipleSelection = true
         panel.prompt = "打开项目"
-        panel.message = "可选择多个可信的 Git 根目录。各项目独立运行，默认关闭模型调用，工作记录以明文保存在本机。"
+        panel.message = "可选择多个可信项目文件夹。无 Git 仓库时将自动创建本地空提交，不纳入已有文件，不上传。默认关闭模型调用，工作记录以明文保存在本机。"
         if panel.runModal() == .OK {
             for url in panel.urls { open(url) }
         }
@@ -2074,7 +2109,7 @@ private struct RelaySheet: View {
             Label(project == nil ? "连接远程开发" : "远程托管 · " + (project?.name ?? ""),
                   systemImage: "network").font(TeamType.heading).lineLimit(1).truncationMode(.middle)
             if let granted {
-                Label("邀请 #\(grantedNumber ?? 1) 已生成", systemImage: "checkmark.shield.fill").foregroundStyle(.teal)
+                Label("邀请 #\(grantedNumber ?? 1) 已生成", systemImage: "checkmark.shield.fill").foregroundStyle(Color.teamJade)
                 Text(allowRun ? "已授权查看、登记、执行和调整当前需求成员。" : "只允许查看和登记需求。")
                 if let end = project?.sharedUntil {
                     Text("\(target) · 到期 " + end.formatted(date: .abbreviated, time: .shortened))
@@ -2088,10 +2123,10 @@ private struct RelaySheet: View {
                     Spacer()
                     if copied {
                         Button("再次复制邀请") { copy(granted) }
-                        Button("完成") { dismiss() }.buttonStyle(.borderedProminent).tint(.teal)
+                        Button("完成") { dismiss() }.buttonStyle(.borderedProminent).tint(Color.teamAction)
                     } else {
                         Button("关闭") { confirmWithoutCopy = true }
-                        Button("复制邀请") { copy(granted) }.buttonStyle(.borderedProminent).tint(.teal)
+                        Button("复制邀请") { copy(granted) }.buttonStyle(.borderedProminent).tint(Color.teamAction)
                     }
                 }
             } else if adding, let project {
@@ -2108,7 +2143,7 @@ private struct RelaySheet: View {
                     Spacer()
                     Button("取消") { dismiss() }.disabled(busy)
                     Button("生成邀请") { addInvite(project) }
-                        .buttonStyle(.borderedProminent).tint(.teal).disabled(busy || !project.hosting)
+                        .buttonStyle(.borderedProminent).tint(Color.teamAction).disabled(busy || !project.hosting)
                 }
             } else {
                 settings.disabled(busy)
@@ -2117,7 +2152,7 @@ private struct RelaySheet: View {
                     Spacer()
                     Button("取消") { dismiss() }.keyboardShortcut(.cancelAction).disabled(busy)
                     Button(project == nil ? "连接" : "授权并托管", action: connect)
-                        .buttonStyle(.borderedProminent).tint(.teal).disabled(!valid)
+                        .buttonStyle(.borderedProminent).tint(Color.teamAction).disabled(!valid)
                 }
             }
         }
@@ -2203,7 +2238,7 @@ private struct ProjectRow: View {
         } else if session.unavailable {
             Text("正在重试…").foregroundStyle(.secondary)
         } else if let summary = session.summary {
-            counter(summary.running, "运行", .teal)
+            counter(summary.running, "运行", Color.teamJade)
             counter(summary.queued, "排队", .indigo)
             if !pending {
                 counter(summary.waiting, "待处理", .orange)
@@ -2235,19 +2270,19 @@ private struct ProjectRow: View {
             Button(action: choose) {
                 HStack(spacing: 12) {
                     Image(systemName: session.remote ? "network" : session.sample ? "play.rectangle.fill" : "folder.fill")
-                        .font(.title2).foregroundStyle(.teal.gradient)
+                        .font(.title2).foregroundStyle(Color.teamJade.gradient)
                         .frame(width: 38, height: 38)
-                        .background(.teal.opacity(0.10), in: RoundedRectangle(cornerRadius: 12))
+                        .background(Color.teamJade.opacity(0.10), in: RoundedRectangle(cornerRadius: 12))
                     VStack(alignment: .leading, spacing: 4) {
                         HStack(spacing: 6) {
                             Text(session.name).font(TeamType.body.weight(.semibold)).truncationMode(.middle).help(session.name)
                             if recent {
                                 Text("上次访问").font(TeamType.detail.weight(.medium))
                                     .padding(.horizontal, 8).padding(.vertical, 3)
-                                    .background(.teal.opacity(0.12), in: Capsule())
+                                    .background(Color.teamJade.opacity(0.12), in: Capsule())
                                     .fixedSize()
                             } else if selected {
-                                Image(systemName: "checkmark.circle.fill").foregroundStyle(.teal)
+                                Image(systemName: "checkmark.circle.fill").foregroundStyle(Color.teamJade)
                                     .accessibilityLabel("当前项目")
                             }
                         }
@@ -2282,7 +2317,7 @@ private struct ProjectRow: View {
                 .foregroundStyle(.secondary).help("关闭\(session.name)")
         }
         .padding(.horizontal, 12).padding(.vertical, 8)
-        .background(.teal.opacity(highlighted ? 0.14 : hovering ? 0.07 : 0), in: RoundedRectangle(cornerRadius: 14))
+        .background(Color.teamJade.opacity(highlighted ? 0.14 : hovering ? 0.07 : 0), in: RoundedRectangle(cornerRadius: 14))
         .task(id: session.browser.map { ObjectIdentifier($0.view) }) { await readPending() }
         .onHover { hovering = $0 }
         .alert("关闭「\(session.name)」？", isPresented: $confirming) {
@@ -2359,7 +2394,7 @@ private struct ProjectPicker: View {
                 Button("离线示例", systemImage: "play.rectangle") { workspace.open() }
                 Spacer()
                 Button("打开项目…", systemImage: "folder.badge.plus") { workspace.choose() }
-                    .buttonStyle(.borderedProminent).tint(.teal)
+                    .buttonStyle(.borderedProminent).tint(Color.teamAction)
             }
             .controlSize(.large).buttonBorderShape(.capsule)
         }
@@ -2400,14 +2435,14 @@ private struct HomeOrbit: View {
                 path.addLines(links)
                 path.closeSubpath()
             }
-            .stroke(.teal.opacity(0.28), style: StrokeStyle(lineWidth: 1.5, lineCap: .round, dash: [1, 6]))
+            .stroke(Color.teamJade.opacity(0.28), style: StrokeStyle(lineWidth: 1.5, lineCap: .round, dash: [1, 6]))
             Path { path in
                 for point in links {
                     path.move(to: point)
                     path.addLine(to: center)
                 }
             }
-            .stroke(.teal.opacity(0.32), lineWidth: 1.5)
+            .stroke(Color.teamJade.opacity(0.32), lineWidth: 1.5)
             ForEach(symbols.indices, id: \.self) { index in
                 Image(systemName: symbols[index])
                     .font(.system(size: 16, weight: .semibold))
@@ -2416,12 +2451,12 @@ private struct HomeOrbit: View {
                     .frame(width: 44, height: 44)
                     .background(.regularMaterial, in: Circle())
                     .overlay(Circle().strokeBorder(.white.opacity(scheme == .dark ? 0.20 : 0.85)))
-                    .shadow(color: .teal.opacity(0.13), radius: 8, y: 5)
+                    .shadow(color: Color.teamJade.opacity(0.13), radius: 8, y: 5)
                     .position(links[index])
             }
             Image(nsImage: NSApp.applicationIconImage)
                 .resizable().frame(width: 100, height: 100)
-                .shadow(color: .teal.opacity(0.18), radius: 14, y: 8)
+                .shadow(color: Color.teamJade.opacity(0.18), radius: 14, y: 8)
         }
         .frame(width: 288, height: 188)
         .allowsHitTesting(false)
@@ -2552,7 +2587,7 @@ private struct ProjectPortfolio: View {
                             HStack {
                                 Text("主机 \(i + 1)")
                                 ProgressView(value: Double(pool.busy), total: Double(pool.limit))
-                                    .frame(maxWidth: 144).tint(.teal)
+                                    .frame(maxWidth: 144).tint(Color.teamAction)
                                     .accessibilityLabel("主机 \(i + 1) 占用率")
                                 Text("\(pool.busy)/\(pool.limit) 占用 · \(pool.waiting) 排队")
                             }
@@ -2655,14 +2690,14 @@ private struct ProjectHome: View {
 
     private var entries: some View {
         HStack(spacing: 16) {
-            HomeEntry(symbol: "folder.badge.plus", title: "打开项目…", detail: "选择一个或多个 Git 仓库",
-                      accent: .teal, primary: true) { workspace.choose() }
+            HomeEntry(symbol: "folder.badge.plus", title: "打开项目…", detail: "选择文件夹，自动初始化 Git",
+                      accent: Color.teamJade, primary: true) { workspace.choose() }
                 .keyboardShortcut(TeamCommand.open.key)
             HomeEntry(symbol: "network", title: "连接远程开发", detail: "通过 SSH 或 TLS 中继加入",
                       accent: .indigo) { joining = true }
                 .disabled(checkingSample)
             HomeEntry(symbol: "play.fill", title: "离线示例", detail: "模拟团队协作，关闭后重置",
-                      accent: .teal) { workspace.open() }
+                      accent: Color.teamJade) { workspace.open() }
         }
         .fixedSize(horizontal: false, vertical: true)
     }
@@ -2672,7 +2707,7 @@ private struct ProjectHome: View {
             if let last = workspace.sessions.first(where: { $0.id == workspace.lastVisited }) {
                 Button("继续 · " + last.name, systemImage: "arrow.uturn.forward") { workspace.show(last) }
                     .lineLimit(1).truncationMode(.middle)
-                    .buttonStyle(.borderedProminent).tint(.teal)
+                    .buttonStyle(.borderedProminent).tint(Color.teamAction)
                     .help("返回「\(last.name)」")
             }
             Spacer()
@@ -2749,7 +2784,7 @@ private struct ProjectHome: View {
                 if !opaque && workspace.sessions.isEmpty {
                     LinearGradient(colors: [.mint.opacity(0.10), .clear, .indigo.opacity(0.07)],
                                    startPoint: .bottomLeading, endPoint: .topTrailing)
-                    RadialGradient(colors: [.teal.opacity(0.17), .clear],
+                    RadialGradient(colors: [Color.teamJade.opacity(0.17), .clear],
                                    center: UnitPoint(x: 0.74, y: 0.29), startRadius: 0, endRadius: 390)
                 }
             }.ignoresSafeArea()
@@ -2842,7 +2877,7 @@ private struct MobilePairingSheet: View {
             Button("取消配对") { Task { await session.stopMobile() } }
         case .connected, .disconnected:
             if case .connected = session.mobilePhase {
-                Label("设备已连接", systemImage: "checkmark.circle.fill").foregroundStyle(.teal)
+                Label("设备已连接", systemImage: "checkmark.circle.fill").foregroundStyle(Color.teamJade)
             } else {
                 Label("设备离线，等待重新连接", systemImage: "wifi.slash")
             }
@@ -2941,7 +2976,7 @@ private struct TeamSurface: View {
                 } label: {
                     Label(stopping ? "停止调用" : "开启调用", systemImage: stopping ? "stop.circle.fill" : "play.circle.fill")
                         .symbolRenderingMode(.hierarchical)
-                        .foregroundStyle(stopping ? Color.red : Color.teal)
+                        .foregroundStyle(stopping ? Color.red : Color.teamJade)
                 }
                 .labelStyle(.titleAndIcon)
                 .help(stopping ? "调用已开启，查看停止选项" : "查看待领取需求并开启模型调用")

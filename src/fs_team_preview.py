@@ -44,18 +44,59 @@ class Sample:
         return result, "sample"
 
 
-def sample_project(parent):
-    root = parent / "离线示例 · 书架"
-    root.mkdir()
-    for args in (["init", "-q", "--template="], ["commit", "--allow-empty", "-qm", "Sample"]):
+def empty_repository(root, name, message):
+    for args in (["init", "-q", "--template="], ["commit", "--allow-empty", "-qm", message]):
         subprocess.run(
-            [GIT, "-c", "core.hooksPath=/dev/null", "-c", "user.name=Sample",
-             "-c", "user.email=sample@example.invalid", *args],
-            cwd=root, env={"PATH": os.environ["PATH"], "HOME": str(parent),
+            [GIT, "-c", "core.hooksPath=/dev/null", "-c", "user.name=" + name,
+             "-c", "user.email=" + name.lower() + "@example.invalid", *args],
+            cwd=root, env={"PATH": os.environ["PATH"], "HOME": str(root),
                            "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull},
             stdin=subprocess.DEVNULL, capture_output=True, timeout=10, check=True,
         )
+
+
+def sample_project(parent):
+    root = parent / "离线示例 · 书架"
+    root.mkdir()
+    empty_repository(root, "Sample", "Sample")
     return root
+
+
+class ProjectOpenError(ValueError):
+    pass
+
+
+def marker(path):
+    # Treat broken symlinks and inaccessible metadata as occupied.
+    try:
+        path.lstat()
+    except FileNotFoundError:
+        return False
+    return True
+
+
+def initialize_selected(root, mode):
+    def validate():
+        if (not root.is_absolute() or root.resolve(strict=True) != root or
+                root in (Path(root.anchor), Path.home().resolve()) or
+                mode != "--open:" + str(root.stat().st_ino) or not root.is_dir()):
+            raise ProjectOpenError("initialize")
+        for directory in (root, *root.parents):
+            if (directory.name.lower() == ".git" or marker(directory / ".git") or
+                    all(marker(directory / key) for key in ("HEAD", "objects", "refs"))):
+                raise ProjectOpenError("nested" if directory != root else "initialize")
+
+    try:
+        validate()
+        # Stage metadata separately so no user file can enter the initial commit.
+        with tempfile.TemporaryDirectory(dir=root, prefix=".relaycomb-init-") as temp:
+            staging = Path(temp)
+            empty_repository(staging, "RelayComb", "RelayComb project baseline")
+            head(staging)
+            validate()
+            (staging / ".git").rename(root / ".git")
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise ProjectOpenError("initialize") from exc
 
 
 def seed(store):
@@ -70,6 +111,9 @@ def seed(store):
 def launch(project=None, mode="0"):
     if not GIT:
         raise FileNotFoundError
+    if project and mode.startswith("--open:"):
+        initialize_selected(Path(project), mode)
+        mode = "0"
     if mode not in ("0", "--execute") or (not project and mode != "0"):
         raise ValueError
     with contextlib.ExitStack() as stack:
@@ -111,6 +155,8 @@ if __name__ == "__main__":
         launch(*sys.argv[1:])
     except (FileNotFoundError, subprocess.SubprocessError):
         print("git", flush=True)
+    except ProjectOpenError as exc:
+        print(str(exc), flush=True)
     except ValueError:
         print("project", flush=True)
     except Exception:

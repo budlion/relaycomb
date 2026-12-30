@@ -227,6 +227,8 @@ class Store:
             INSERT OR IGNORE INTO delegation_identity VALUES(1,lower(hex(randomblob(16))));
             CREATE TABLE IF NOT EXISTS requests(id TEXT PRIMARY KEY, result TEXT);
             CREATE TABLE IF NOT EXISTS request_payloads(id TEXT PRIMARY KEY, digest TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS workflow_default(singleton INTEGER PRIMARY KEY, id TEXT, review TEXT);
+            CREATE TABLE IF NOT EXISTS workflow_history(seq INTEGER PRIMARY KEY, plugin TEXT, digest TEXT, manifest TEXT, UNIQUE(plugin,digest));
             CREATE TABLE IF NOT EXISTS workflow_plugins(id TEXT PRIMARY KEY, manifest TEXT);
             CREATE TABLE IF NOT EXISTS agents(step TEXT PRIMARY KEY, tools TEXT NOT NULL);
         """)
@@ -539,7 +541,7 @@ class Store:
         self._archive_flow(t["id"], dict(event, text=text))
         t["flows"] = (t.get("flows", []) + [event])[-60:]
 
-    def queue(self, t, stage, role=None, question=None, tool=None, directive=None, peer=None):
+    def queue(self, t, stage, role=None, question=None, tool=None, directive=None, peer=None, side=False):
         ctx = snapshot(t, stage, role, question)
         if stage == "chat":
             # Freeze the role's progress at send time, even if the reply lands in a later revision.
@@ -562,8 +564,26 @@ class Store:
         if directive:
             ctx["task_instruction"] = directive
             self.flow(t, "lead", stage, "派发", directive, member)
+        # Reuse this member's own public work and consultation results within the revision.
+        # Personal chats and unrelated requirements never become another role's context.
+        if not peer:
+            notes = []
+            for m in reversed(t["messages"]):
+                if m.get("rev") != t["rev"] or not m.get("answer"):
+                    continue
+                if m.get("peer") == (role or stage) and m.get("parentRun"):
+                    source = self.db.execute("SELECT tool FROM runs WHERE id=?", (m["parentRun"],)).fetchone()
+                    if source and source[0] == tool:
+                        notes.append({"from":m["role"], "answer":m["answer"][:600]})
+                if len(notes) == 3:
+                    break
+            if notes:
+                ctx["prior_consultations"] = notes[::-1]
         if stage == "chat":
-            self.flow(t, peer or "lead", role, "补问" if peer else "代问", question, member)
+            if side:
+                ctx["side_task"] = True
+            label = "补问" if peer else "临时任务" if side else "代问"
+            self.flow(t, peer or "lead", role, label, question, member)
             if peer:
                 ctx["asking_role"] = peer
         else:
@@ -589,6 +609,9 @@ class Store:
             ctx["reviewed_practices"] = guidance
         ctx["node_template"] = prof.instructions(t, role or stage, tool)
         seat = "chat" if stage == "chat" else "change" if stage in ("impact", "art") and not paired else tool
+        # Keep the chat seat free for a single non-recursive consultation.
+        if side:
+            seat = "side"
         run = uuid.uuid4().hex
         self.db.execute(
             """INSERT INTO runs(id,task,stage,rev,base,tool,seat,status,queued,input)
@@ -601,9 +624,12 @@ class Store:
         """The coordinator routes a bounded question through the normal chat seat."""
         with self.tx():
             t = self.get(run["task"])
-            stage = run["stage"]
+            side = run["stage"] == "chat"
+            stage = json.loads(run["input"])["role"] if side else run["stage"]
             require(self.current_call(t, run) and stage != target
-                    and (target in TOOLS or any(x["id"] == target for x in t.get("extra", []))))
+                    and (target in TOOLS or (side and target in prof.GUIDES)
+                         or any(x["id"] == target for x in t.get("extra", []))))
+            require(not any(m.get("parentRun") == run["id"] for m in t["messages"]))
             tool = assigned(t, target)[0]
             require(tool in self.available)
             member = target + "." + tool
@@ -615,8 +641,10 @@ class Store:
             return child
 
     def current_call(self, t, run):
+        side = (run["stage"] == "chat" and run["seat"] == "side"
+                and any(m["id"] == run["id"] and m.get("side") for m in t["messages"]))
         return (run["rev"] == t["rev"] and run["base"] == t["base"]
-                and run["stage"] in allowed(t) and self.on_baseline(run["base"])
+                and (side or run["stage"] in allowed(t)) and self.on_baseline(run["base"])
                 and self.db.execute("SELECT status FROM runs WHERE id=?", (run["id"],)).fetchone()[0] == "running")
 
     def continue_call(self, run, child, pid):
@@ -645,8 +673,12 @@ class Store:
         key = "T-" + str(int(fingerprint(request)[:12], 16))
         return plan(self.root, base, key, goal)
 
-    def create(self, p):
+    def create(self, p, *, local=True):
         preset = p.get("developmentTemplate", "default")
+        setting = plugins.default_mode(self.db) if local and preset == "default" else None
+        if setting:
+            require(p.get("projectMode", setting) == setting, "项目默认配置已变化，请重新确认")
+            preset = setting["id"]
         plugin = None if preset == "default" else plugins.resolve(self.db, preset, p.get("templateDigest"))
         godot = bool(plugin and plugin["scope"] == "godot")
         policy = self.policy()
@@ -719,7 +751,17 @@ class Store:
                 if t["templates"][node] == prof.template(node):
                     t["templates"][node]["skill"] = chosen
         if plugin:
+            if preset.startswith("mode:"):
+                # Specialize deliverables without discarding project or platform skills.
+                skills_by_node = {k: v["skill"] for k,v in t["templates"].items() if v.get("skill")}
+                plugin = dict(plugin, nodes={k: dict(v) for k,v in plugin["nodes"].items()})
             plugins.apply(t, plugin)
+            if preset.startswith("mode:"):
+                t["developmentTemplate"] = preset
+                for k, skill in skills_by_node.items():
+                    t["templates"][k].setdefault("skill", skill)
+        if setting and setting["review"] != "project":
+            t["mode"] = setting["review"]
         self.schedule(t)
         self.log(t, "超级节点已登记需求", dict(items=t["items"], base=base, flow=t["flow"]))
         return t["id"]
@@ -823,7 +865,7 @@ class Store:
         self.schedule(t)
         return t
 
-    def change(self, p, execute, *, delegated=False):
+    def change(self, p, execute, *, delegated=False, remote=False):
         op = p.get("op")
         request = clean(p.get("request"), 80)
         require(delegated == request.startswith("delegate:"), "委派回执标识不可复用")
@@ -892,7 +934,7 @@ class Store:
                 require(not execute or not p.get("autoOnEnable"), "已开启执行，请直接选择是否自动领取")
                 if delegated:
                     p = dict(p, flow=self.policy()["version"])
-                result = self.create(p)
+                result = self.create(p, local=not (remote or delegated))
             elif op == "policy":
                 words = clean(p.get("text"), 240)
                 mode = parse_policy(words)
@@ -903,6 +945,7 @@ class Store:
                     "请先试跑本次规则",
                 )
                 self.db.execute("INSERT INTO policy VALUES(?,?,?)", (current["version"] + 1, mode, words))
+                self.db.execute("UPDATE workflow_default SET review=? WHERE singleton=1", (mode,))
                 result = "policy"
             elif op == "agents" and p.get("id") is None:
                 step, names = team(p, prof.config(self.db)["templates"])
@@ -981,6 +1024,10 @@ class Store:
             question = clean(p.get("text"), 900)
             group = uuid.uuid4().hex
             independent = p.get("parallel") is True
+            side = p.get("side") is True
+            if side:
+                require(not independent and len(members) == 1 and p.get("confirmed") is True,
+                        "请确认一位成员承接临时任务")
             if independent:
                 require(2 <= len(members) <= len(SUPPORTED) and len({m.split(".")[0] for m in members}) == 1,
                         "并行征询需要同一节点的两至三名不同成员")
@@ -990,13 +1037,13 @@ class Store:
             for member in members:
                 role, tool = member.split(".")
                 require(tool in self.available, "未找到所选成员的工具")
-                run = self.queue(t, "chat", role, question, tool)
+                run = self.queue(t, "chat", role, question, tool, side=side)
                 if independent:
                     self.db.execute("UPDATE runs SET seat=? WHERE id=?", (tool, run))
                 t["messages"].append(
                     dict(
                         group=uuid.uuid4().hex if independent else group,
-                        parallel=independent,
+                        parallel=independent, side=side,
                         meeting=len(members) > 1,
                         role=role,
                         member=member,
@@ -1356,12 +1403,17 @@ class Store:
             if state == "returned":
                 if stage == "chat":
                     msg = next(m for m in t["messages"] if m["id"] == run)
-                    self.flow(t, msg["role"], msg.get("peer", "lead"), "答复" if msg.get("peer") else "回复",
+                    label = "答复" if msg.get("peer") else "临时交付" if msg.get("side") else "回复"
+                    self.flow(t, msg["role"], msg.get("peer", "lead"), label,
                               result["text"], msg.get("member"))
                 else:
                     self.flow(t, stage, "lead", "候选返回" if member else "已返回", result["text"], stage + "." + r["tool"])
             elif stage == "chat":
                 msg = next(m for m in t["messages"] if m["id"] == run)
+                if state == "failed":
+                    msg["error"] = error or "本次未收到有效回复，请检查成员工具后重试。"
+                if msg.get("side"):
+                    self.flow(t, msg["role"], "lead", "临时任务中断", error or "已停止", msg["member"])
                 if msg.get("peer"):
                     self.flow(t, msg["role"], msg["peer"], "补问中断", error or "已停止", msg["member"])
             elif stage != "chat" and state in ("failed", "cancelled") and r["rev"] == t["rev"]:

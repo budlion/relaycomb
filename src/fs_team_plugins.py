@@ -6,6 +6,8 @@ from pathlib import Path
 import re
 
 import fs_team_profiles as profiles
+import fs_team_modes as modes
+from functools import lru_cache
 
 
 def _version(value):
@@ -93,8 +95,52 @@ def catalog(db):
     return result
 
 
+@lru_cache(maxsize=1)
+def _modes():
+    return {"mode:" + m["id"]: _validate(m) for m in modes.modes()}
+
+
+def mode_catalog():
+    examples = modes.examples()
+    return [dict(id=k, name=m["name"], installed=True, version=m["version"], count=len(m["nodes"]),
+                 review=m["review"], digest=_digest(m), example=examples[m["id"]],
+                 roles=[n["name"] for n in m["nodes"].values()])
+            for k, m in _modes().items()]
+
+
+def default_mode(db):
+    row = db.execute("SELECT id, review FROM workflow_default WHERE singleton=1").fetchone()
+    key, review = row or ("default", "project")
+    digest = None if key == "default" else _digest(resolve(db, key, None))
+    return dict(id=key, review=review, digest=digest)
+
+
+def _remember(db, key, manifest):
+    if not manifest or key == "godot":
+        return
+    db.execute("INSERT OR REPLACE INTO workflow_history(plugin,digest,manifest) VALUES(?,?,?)",
+               (key, _digest(manifest), _encode(manifest)))
+    db.execute("DELETE FROM workflow_history WHERE plugin=? AND seq NOT IN "
+               "(SELECT seq FROM workflow_history WHERE plugin=? ORDER BY seq DESC LIMIT 5)", (key, key))
+
+
+def history(db):
+    rows = db.execute("SELECT plugin,digest,manifest FROM workflow_history ORDER BY seq DESC")
+    return [dict(id=k, digest=d, name=m["name"], version=m["version"])
+            for k,d,s in rows for m in [json.loads(s)]]
+
+
+def _historical(db, key, digest):
+    row = db.execute("SELECT manifest FROM workflow_history WHERE plugin=? AND digest=?", (_slug(key), digest)).fetchone()
+    if row:
+        manifest = _validate(json.loads(row[0]))
+        if manifest["id"] == key and _digest(manifest) == digest:
+            return manifest
+    raise ValueError("历史版本已变化，请重新选择")
+
+
 def resolve(db, key, digest):
-    manifest = _installed(db, key)
+    manifest = _modes()[key] if isinstance(key, str) and key in _modes() else _installed(db, key)
     if not manifest:
         raise ValueError("该工作流模板未安装，请重新选择")
     if digest is not None and digest != _digest(manifest):
@@ -132,8 +178,23 @@ def command(store, p):
     if op == "pluginExport":
         with store.lock:
             return dict(manifest=resolve(store.db, p.get("pluginId"), None))
-    if op not in ("pluginInstall", "pluginRemove") or p.get("confirmed") is not True or "previous" not in p:
+    if op == "pluginHistory":
+        with store.lock:
+            return dict(manifest=_historical(store.db, p.get("pluginId"), p.get("digest")))
+    if op not in ("pluginInstall", "pluginRemove", "pluginDefault", "pluginRollback") or p.get("confirmed") is not True or "previous" not in p:
         raise ValueError("请先预览并确认工作流模板变更")
+    if op == "pluginDefault":
+        key, review = p.get("pluginId"), p.get("review")
+        with store.tx():
+            db = store.db
+            if p["previous"] != default_mode(db) or review not in ("project", "serial", "parallel"):
+                raise ValueError("项目配置已变化，请重新确认复核顺序")
+            if key != "default" and not p.get("digest"):
+                raise ValueError("请先核对模板版本")
+            if key != "default":
+                resolve(db, key, p["digest"])
+            db.execute("INSERT OR REPLACE INTO workflow_default VALUES(1,?,?)", (key, review))
+            return default_mode(db)
     if op == "pluginInstall":
         manifest = _preview(p)
         key = manifest["id"]
@@ -146,6 +207,11 @@ def command(store, p):
         old = _installed(db, key)
         if p["previous"] != (_digest(old) if old else None):
             raise ValueError("已安装的模板已变化，请重新核对")
+        if op == "pluginRollback":
+            manifest = _historical(db, key, p.get("digest"))
+            db.execute("DELETE FROM workflow_history WHERE plugin=? AND digest=?", (key,p["digest"]))
+        _remember(db, key, old)
+        db.execute("DELETE FROM workflow_default WHERE id=?", (key,))
         if op == "pluginRemove":
             if not old:
                 raise ValueError("模板未安装")
@@ -153,7 +219,7 @@ def command(store, p):
                 db.execute("INSERT INTO workflow_plugins VALUES('godot', NULL)")
             else:
                 db.execute("DELETE FROM workflow_plugins WHERE id=?", (key,))
-        elif old and _version(manifest["version"]) <= _version(old["version"]):
+        elif op != "pluginRollback" and old and _version(manifest["version"]) <= _version(old["version"]):
             raise ValueError("更新模板请使用更高版本")
         elif key == "godot":
             db.execute("DELETE FROM workflow_plugins WHERE id='godot'")

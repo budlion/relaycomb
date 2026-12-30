@@ -13,6 +13,7 @@ const THEMES = [
 
 const ROLE_ACTIONS = [
   ['library', '角色库', '查看角色职责、技能与工具', '打开'],
+  ['plugins', '开发模式与插件', '选择默认工作流、导入或恢复模板', '管理'],
   ['recipe', '流程编排', '仅设置新需求的复核顺序', '管理'],
 ];
 
@@ -412,7 +413,7 @@ export function openPreferences({
     el(
       'div',
       { className: 'cp-card' },
-      ROLE_ACTIONS.map(([act, title, desc, btnText]) =>
+      ROLE_ACTIONS.filter(([act]) => act !== 'plugins' || (writable && Array.isArray(getDiagnostics?.().projectModes))).map(([act, title, desc, btnText]) =>
         row(
           title,
           desc,

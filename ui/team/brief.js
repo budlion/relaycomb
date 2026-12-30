@@ -1,6 +1,7 @@
 // The default brief never requests a catalogue or sends existing file paths.
-export function brief({ plugins = [], api, submit, openBox, esc, ic, flow, remote = false, execute = false, sample = false }) {
+export function brief({ plugins = [], setting, api, submit, openBox, esc, ic, flow, remote = false, execute = false, sample = false }) {
   const installed = plugins.filter(p => p.installed);
+  const active = installed.find(p => p.id === setting?.id);
   const selected = new Map();
   let base;
   const section = (name, icon, title, hint, body) => `
@@ -13,7 +14,7 @@ export function brief({ plugins = [], api, submit, openBox, esc, ic, flow, remot
     `<div class="brief">
       <label class="brief-template" ${installed.length ? '' : 'hidden'}>开发模板
         <select name="developmentTemplate">
-          <option value="default">项目默认</option>
+          <option value="default">项目默认${active ? ' · '+esc(active.name) : ''}</option>
            ${installed.map(p => `<option value="${esc(p.id)}">${esc(p.name)} · ${esc(p.version)}</option>`).join('')}
         </select>
       </label>
@@ -66,7 +67,7 @@ export function brief({ plugins = [], api, submit, openBox, esc, ic, flow, remot
       }
       const picks = { core: [], ui: [] };
       for (const [file, lane] of selected) picks[lane].push(file);
-      return submit({ op: 'create', goal, items, ...(preset.value !== 'default' ? { developmentTemplate: preset.value, templateDigest: installed.find(p => p.id === preset.value).digest } : {}), ...(execute ? { auto: true } : remote ? {} : { autoOnEnable: true }), ...(selected.size ? { picks, base } : {}), flow });
+      return submit({ op: 'create', goal, items, ...(preset.value !== 'default' ? { developmentTemplate: preset.value, templateDigest: installed.find(p => p.id === preset.value).digest } : {projectMode:setting}), ...(execute ? { auto: true } : remote ? {} : { autoOnEnable: true }), ...(selected.size ? { picks, base } : {}), flow });
     },
   );
 
@@ -77,13 +78,14 @@ export function brief({ plugins = [], api, submit, openBox, esc, ic, flow, remot
   const preset = find('[name=developmentTemplate]');
   const placeholder = target.placeholder;
   preset.addEventListener('change', () => {
-    const plugin = installed.find(p => p.id === preset.value);
+    const plugin = preset.value === 'default' ? active : installed.find(p => p.id === preset.value);
     const game = plugin?.scope === 'godot';
     const note = find('.brief-preset-note');
     note.hidden = !plugin;
-    if (plugin) note.textContent = `本次需求 · 覆盖 ${plugin.count} 个节点 · ${{project:'沿用项目复核顺序',parallel:'并行复核',serial:'串行复核'}[plugin.review]}`;
-    target.placeholder = game ? '例如，修复风车后叶片旋转，读档后保留修复状态' : placeholder;
+    if (plugin) note.textContent = `本次需求 · 覆盖 ${plugin.count} 个节点 · ${{project:'沿用项目复核顺序',parallel:'并行复核',serial:'串行复核'}[preset.value === 'default' && setting?.review !== 'project' ? setting.review : plugin.review]}`;
+    target.placeholder = game ? '例如，修复风车后叶片旋转，读档后保留修复状态' : plugin?.example || placeholder;
   });
+  preset.dispatchEvent(new Event('change'));
   const acceptance = find('.brief-criteria');
   const input = find('[name=items]');
   const criteria = () =>

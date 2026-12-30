@@ -164,11 +164,16 @@ class Host:
 
             ctx = json.loads(run["input"])
             stage = run["stage"]
-            if (stage in TOOLS or stage.startswith("role_")) and "peer_reply" not in ctx:
+            side = stage == "chat" and ctx.get("side_task")
+            if (side or stage in TOOLS or stage.startswith("role_")) and "peer_reply" not in ctx:
                 with self.store.lock:
                     t = self.store.get(run["task"])
-                    ctx["peer_roles"] = [k for k in TOOLS if k != stage and k not in ("art", "impact")]
-                    ctx["peer_roles"].extend(x["id"] for x in t.get("extra", []) if x["id"] != stage)
+                    origin = ctx["role"] if side else stage
+                    targets = t.get("agents", {}) if side else TOOLS
+                    ctx["peer_roles"] = [k for k in targets if k != origin and (side or k not in ("art", "impact"))]
+                    for x in t.get("extra", []):
+                        if x["id"] != origin and x["id"] not in ctx["peer_roles"]:
+                            ctx["peer_roles"].append(x["id"])
             attempt = run.get("attempt")
             def before_start():
                 with self.store.lock:
@@ -362,7 +367,7 @@ class Host:
         if remote:
             require(remote_allowed(p, self.control.allow_run),"请在项目主机执行这项操作")
             require(p.get("developmentTemplate", "default") == "default", "请在项目主机选择模板")
-        if p["op"] in ("pluginPreview", "pluginInstall", "pluginRemove", "pluginExport"):
+        if p["op"] in ("pluginPreview", "pluginInstall", "pluginRemove", "pluginExport", "pluginDefault", "pluginHistory", "pluginRollback"):
             require(not remote and not self.closed.is_set(), "请在项目主机管理模板")
             return plugins.command(self.store, p)
         if p["op"] in ("releasePlan", "releaseStart", "releaseStatus", "releaseBundle"):
@@ -404,7 +409,7 @@ class Host:
             if observe:
                 from fs_team_learning import items
                 known = {x["id"] for x in items(self.store.db)}
-            result = self.store.change(p, self.transport is not None)
+            result = self.store.change(p, self.transport is not None, remote=remote)
             if p["op"] == "stop":
                 active = self.events.get(p["run"])
                 if active:
@@ -576,6 +581,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
                         result["draftStore"] = True
                     if owner and not remote:
                         result["workflowPlugins"] = plugins.catalog(host.store.db)
+                        result["projectModes"] = plugins.mode_catalog()
+                        result["projectMode"] = plugins.default_mode(host.store.db)
+                        result["workflowHistory"] = plugins.history(host.store.db)
                         if result.get("preview") == "project" and not host.transport:
                             result["pendingCalls"] = host.store.call_plan(False, reversed(result["tasks"]))["count"]
                         result["engines"]=dict(host.control.engines)

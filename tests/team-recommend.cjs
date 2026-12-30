@@ -36,6 +36,9 @@ async function main() {
     assert.deepEqual(await selected(),['claude','agy']);
     assert.deepEqual(await page.locator('li').allTextContents(),['<img id="injected">','准则5','准则4','准则3','准则2']);
     assert.equal(await page.locator('#injected').count(),0);
+    await page.evaluate(()=>{data.learning[0].rank=1;data.learning[0].active=true;
+      data.learning.slice(1).forEach((item,i)=>{item.rank=i+2;item.active=i<4});redraw()});
+    assert.deepEqual(await page.locator('li').allTextContents(),['准则0','准则1','准则2','准则3','准则4']);
     await page.evaluate(()=>{data.resources.providers.codex = {reason:'登录失败'};});
     await apply.click();
     assert.deepEqual(await selected(),['claude','agy']);
