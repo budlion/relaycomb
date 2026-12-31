@@ -1,5 +1,7 @@
 # RelayComb
 
+**[RelayComb 7.0.0 Beta 3 · Mac](https://github.com/budlion/relaycomb/releases/tag/v7.0.0-beta.3)** · Apple silicon · macOS 14+. RelayComb Team is now RelayComb. The app keeps its workspace identity. If RelayComb.app already exists, keep this beta in a separate folder. Automatic updates for stable installations are unchanged.
+
 **[Team · Mac 6.0.0](https://github.com/budlion/relaycomb/releases/tag/team-v6.0.0)** · [Try the offline sample](docs/Team.md#english) or use `./relaycomb team --project .` from source. In the source workbench, model calls require explicit opt-in. Once enabled, they have no call-count limit and may incur charges. Switch between the original monitor and active projects inside the Mac workbench. Address a node, role or individual in the persistent composer. Review Chinese commands, project checks and role practices on the Mac. Connect two Macs through a trusted SSH host or a standalone TLS relay.
 
 **[Download Android](https://github.com/budlion/relaycomb/releases/download/v5.9.0/RelayComb-5.9.0-android.apk)** · [Automatic updates](android/README.md#automatic-updates) · [Scan to sign in](android/README.md#scan-to-sign-in) · [Try the offline foldable map](https://github.com/budlion/relaycomb/releases/download/v5.9.0/Foldable.html). Open the screen during replay to see more nodes without losing the selected task or playback position.

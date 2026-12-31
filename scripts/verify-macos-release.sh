@@ -3,6 +3,12 @@
 set -euo pipefail
 preview=0
 team=0
+beta=0
+if [[ ${1:-} == --workbench-beta ]]; then
+  beta=1
+  preview=1
+  shift
+fi
 if [[ ${1:-} == --team ]]; then
   team=1
   preview=1
@@ -13,7 +19,7 @@ if [[ ${1:-} == --team-preview ]]; then
   shift
 fi
 if [[ $# != 1 || ! -d "$1" ]]; then
-  echo "Usage: $0 [--team|--team-preview] /path/to/release-directory-or-app" >&2
+  echo "Usage: $0 [--workbench-beta|--team|--team-preview] /path/to/release-directory-or-app" >&2
   exit 2
 fi
 app="$(cd "$1" && pwd -P)"
@@ -45,7 +51,7 @@ if [[ ! -d "$app/Contents" ]]; then
   hdiutil attach -quiet -readonly -nobrowse -mountpoint "$scratch" "$archive"
   [[ $(readlink "$scratch/Applications") == /Applications ]]
   app="$scratch/RelayComb.app"
-  if [[ $preview == 1 ]]; then app="$scratch/RelayComb Team Preview.app"; fi
+  if [[ $preview == 1 && $beta == 0 ]]; then app="$scratch/RelayComb Team Preview.app"; fi
   if [[ $team == 1 ]]; then app="$scratch/RelayComb Team.app"; fi
   [[ -d "$app" && ! -L "$app" ]]
 fi
@@ -67,7 +73,12 @@ build=$(/usr/libexec/PlistBuddy -c 'Print CFBundleVersion' "$app/Contents/Info.p
 if [[ $preview == 1 ]]; then
   [[ ! -d "$app/Contents/Frameworks/Sparkle.framework" ]]
   if /usr/libexec/PlistBuddy -c 'Print SUFeedURL' "$app/Contents/Info.plist" &>/dev/null; then exit 1; fi
-  if [[ $team == 1 ]]; then
+  if [[ $beta == 1 ]]; then
+    [[ $version == 7.0.0 && $build == 15 ]]
+    [[ $(/usr/libexec/PlistBuddy -c 'Print CFBundleName' "$app/Contents/Info.plist") == RelayComb ]]
+    [[ -z ${archive:-} || $archive == "RelayComb-$version-beta.3-macos-arm64-notarized.dmg" ]]
+    [[ -x "$app/Contents/MacOS/RelayTeamSSH" && -f "$app/Contents/Resources/src/fs_team_semantic.py" ]]
+  elif [[ $team == 1 ]]; then
     [[ -z ${archive:-} || $archive == "RelayComb-Team-$version-macos-arm64-notarized.dmg" ]]
     [[ -f "$app/Contents/Resources/ui/team/review-insights.js" ]]
   else

@@ -1,4 +1,4 @@
-# Godot 4 游戏开发与交付 · RelayComb Team v1
+# Godot 4 游戏开发与交付 · RelayComb v1
 
 [English](README.en.md) · [中文模板](templates.zh.json) · [English templates](templates.en.json) · [验收表](acceptance.md)
 

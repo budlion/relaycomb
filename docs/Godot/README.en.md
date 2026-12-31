@@ -1,4 +1,4 @@
-# Godot 4 delivery for RelayComb Team · v1
+# Godot 4 delivery for RelayComb · v1
 
 [Chinese guide](README.md) · [Node templates](templates.en.json) · [Acceptance record](acceptance.md)
 

@@ -239,7 +239,7 @@ struct RelayBookmark: Codable {
         let id = UUID()
         var item = Self.query(id)
         item[kSecValueData as String] = data
-        item[kSecAttrLabel as String] = "RelayComb Team · 远程项目"
+        item[kSecAttrLabel as String] = "RelayComb · 远程项目"
         return SecItemAdd(item as CFDictionary, nil) == errSecSuccess ? id : nil
     }
 

@@ -1124,7 +1124,7 @@ private final class SummaryReader: NSObject, URLSessionTaskDelegate {
                                       current: current?.savedProject?.path, lastVisited: lastLocal,
                                       remoteIDs: sessions.compactMap(\.bookmarkID), currentRemote: current?.bookmarkID)
         do { try state.write(snapshot) }
-        catch { NSLog("RelayComb Team could not save the workspace for next launch.") }
+        catch { NSLog("RelayComb could not save the workspace for next launch.") }
     }
 
     var exitDetails: String? {
@@ -1156,7 +1156,7 @@ private final class SummaryReader: NSObject, URLSessionTaskDelegate {
         confirmingClose = true
         defer { confirmingClose = false }
         let alert = NSAlert()
-        alert.messageText = quitting ? "退出 RelayComb Team？" : "关闭整个工作台窗口？"
+        alert.messageText = quitting ? "退出 RelayComb？" : "关闭整个工作台窗口？"
         alert.informativeText = details
         alert.addButton(withTitle: "取消").keyEquivalent = "\r"
         alert.addButton(withTitle: quitting ? "停止并退出" : "停止并关闭").hasDestructiveAction = true
@@ -2790,7 +2790,7 @@ private struct ProjectHome: View {
             }.ignoresSafeArea()
         }
         .frame(minWidth: 820, minHeight: 580)
-        .navigationTitle("RelayComb Team")
+        .navigationTitle("RelayComb")
         .sheet(isPresented: $joining) { RelaySheet(workspace: workspace, project: nil) }
         .toolbarBackground(.hidden, for: .windowToolbar)
         .toolbar {
@@ -2940,7 +2940,7 @@ private struct TeamSurface: View {
             if case .disconnected = session.mobilePhase { return "移动设备离线 · 等待重新连接" }
             return session.mobilePhase.paired ? "移动设备已连接" : "正在连接移动设备…"
         }
-        if session.hosting { return "RelayComb Team · 远程托管中" }
+        if session.hosting { return "RelayComb · 远程托管中" }
         if session.sample { return requirement.isEmpty ? "关闭后重置" : requirement + " · 关闭后重置" }
         if session.browser == nil { return session.error.isEmpty ? "正在连接本机服务…" : "本机服务未启动" }
         if session.unavailable { return "本机服务暂不可用，正在重试…" }
@@ -3712,7 +3712,7 @@ private struct TeamWindow: View {
     @State private var monitoring = false
     @NSApplicationDelegateAdaptor(TeamTermination.self) private var termination
     var body: some Scene {
-        Window("RelayComb Team", id: "workbench") { TeamWindow(termination: termination, monitoring: $monitoring) }
+        Window("RelayComb", id: "workbench") { TeamWindow(termination: termination, monitoring: $monitoring) }
             .defaultSize(width: 1320, height: 840)
             .windowToolbarStyle(.unified)
             .commands {

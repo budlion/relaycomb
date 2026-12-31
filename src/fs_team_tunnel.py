@@ -1,4 +1,4 @@
-"""RelayComb Team's paired HTTP transport. Both TLS connections terminate on a trusted relay."""
+"""RelayComb's paired HTTP transport. Both TLS connections terminate on a trusted relay."""
 
 import argparse
 import asyncio
@@ -348,7 +348,7 @@ async def serve(args):
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Trusted RelayComb Team TLS relay")
+    parser = argparse.ArgumentParser(description="Trusted RelayComb TLS relay")
     modes = parser.add_subparsers(dest="mode", required=True)
     for role in ("host", "join"):
         cmd = modes.add_parser(role)

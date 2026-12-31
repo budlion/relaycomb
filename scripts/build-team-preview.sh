@@ -4,7 +4,7 @@ set -euo pipefail
 umask 022
 cd "$(dirname "$0")/.."
 out=$(cd "${1:?Supply an empty output directory}" && pwd)
-app="$out/RelayComb Team.app"
+app="$out/RelayComb.app"
 [[ ! -e "$app" ]]
 res="$app/Contents/Resources"
 mkdir -p "$app/Contents/MacOS" "$res/src" "$res/ui/team"
