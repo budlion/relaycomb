@@ -1,8 +1,9 @@
 import { bindDelivery } from './delivery.js';
 
 const LIMIT = 16 * 1024 * 1024;
-const ACCEPT = '.md,.markdown,.txt,.png,.jpg,.jpeg,.webp,.pdf,.html,.htm';
+const ACCEPT = '.md,.markdown,.txt,.svg,.png,.jpg,.jpeg,.webp,.pdf,.html,.htm';
 const KINDS = {
+  svg: 'md',
   md: 'md',
   markdown: 'md',
   txt: 'text',

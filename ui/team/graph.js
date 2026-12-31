@@ -37,7 +37,7 @@ const TOOLS = new Map([
 // The dependency map, its labels and the roster use one coordinate system.
 // Space below each stage belongs to the people assigned to it, including idle
 // advisors on human gates. Extra stages grow the canvas, not the node size.
-function layout(st, compact) {
+function layout(st, compact, narrow) {
   const mid = CANVAS_W / 2,
     left = compact ? 284 : 236,
     right = CANVAS_W - left;
@@ -52,8 +52,8 @@ function layout(st, compact) {
   const releaseY = qaY + (atRelease ? 192 : 152);
   const positions = {
     lead: [mid, 66],
-    impact: [compact ? 250 : 175, 66],
-    art: [compact ? 510 : 585, 66],
+    impact: [narrow ? mid - 100 : compact ? 250 : 175, 66],
+    art: [narrow ? mid + 100 : compact ? 510 : 585, 66],
     pm: [left, 252],
     design: [right, 252],
     approve: [mid, 402],
@@ -274,7 +274,7 @@ function roundedRoute(points) {
 
 const URGENT_RE = /待核对|需核对|待核实|需返工|返工|失败|驳回|阻断|阻塞|异常|冲突|待你|待确认|待签收|等回执|待决定/;
 const ACTIVE_RE =
-  /构建中|发布中|回执重连中|等待发布回执|等待外部执行|进行中|开发中|执行中|处理中|评审中|复核中|验收中|测试中|运行中|监听中|工作中|已就绪|可集成/;
+  /构建中|发布中|回执重连中|等待发布回执|等待外部执行|临时任务中|补问中|答复中|回复中|进行中|开发中|执行中|处理中|评审中|复核中|验收中|测试中|运行中|监听中|工作中|已就绪|可集成/;
 const DONE_RE =
   /已通过|已批准|已完成|已交付|已确认|已签收|已发布|已合并|已集成|已定义|已归档|方案|Codex|通过|完成/;
 const LATER_RE =
@@ -452,7 +452,11 @@ function buildEdgeState(edge, tones, selectedStage, impactedSet) {
 }
 
 // Persist offsets from the centered, top-aligned view across layout changes.
+// A narrow chat hides the graph. Defer positioning until layout provides
+// real dimensions, even if the first redraw precedes ResizeObserver.
+const pendingOffsets = new WeakMap();
 export function graphOffset(port) {
+  if (pendingOffsets.has(port)) return pendingOffsets.get(port);
   return {
     x: port.scrollLeft - port.querySelector('.rc6g-canvas').offsetWidth / 2,
     y: port.scrollTop - (parseFloat(port.firstElementChild.style.paddingBlock) || 0),
@@ -460,6 +464,11 @@ export function graphOffset(port) {
 }
 
 export function positionGraph(port, { x = 0, y = 0 } = {}) {
+  if (!port.clientWidth || !port.clientHeight) {
+    pendingOffsets.set(port, {x,y});
+    return;
+  }
+  pendingOffsets.delete(port);
   const space = port.firstElementChild;
   const margin = Math.round(port.clientHeight / 2);
   space.style.paddingBlock = margin + 'px';
@@ -469,7 +478,8 @@ export function positionGraph(port, { x = 0, y = 0 } = {}) {
 
 const portResize = new ResizeObserver((entries) => {
   for (const { target } of entries) {
-    if (target.clientHeight && parseFloat(target.firstElementChild.style.paddingBlock) !== Math.round(target.clientHeight / 2))
+    if (target.clientWidth && target.clientHeight && (pendingOffsets.has(target) ||
+        parseFloat(target.firstElementChild.style.paddingBlock) !== Math.round(target.clientHeight / 2)))
       positionGraph(target, graphOffset(target));
   }
 });
@@ -589,7 +599,8 @@ function contacts(doc, svg, stages, compact, selected) {
   for (const stage of stages) {
     if (stage.id === 'lead') continue;
     const side = stage.x > mid ? 1 : -1;
-    const edge = stage.kind === 'slot' ? (compact ? 52 : 76) : 46;
+    const advisor = stage.id === 'impact' || stage.id === 'art';
+    const edge = advisor && Math.abs(stage.x - mid) === 100 ? 38 : stage.kind === 'slot' ? (compact ? 52 : 76) : 46;
     const outside = stage.id.startsWith('role_') || stage.y === 66;
     const end = stage.x + (outside ? -side : side) * edge;
     const y = stage.y === 66 ? 66 : stage.y - 12;
@@ -698,8 +709,13 @@ function roster(doc, canvas, stage, tools, st, onMember, onSelect) {
     member.title = summary;
     member.setAttribute('aria-label', summary);
     member.append(makeSymbolIcon(doc, 'r6-' + tool, 14), el(doc, 'b', '', name));
+    const activity = st.memberActivity?.[key];
+    if (activity) {
+      member.dataset.activity = activity;
+      if (tools.length === 1) member.append(el(doc, 'small', 'rc6g-message-state', activity));
+    }
     if (state) {
-      const tone = /待命|已取消/.test(state)
+      const tone = activity ? classifyStatus(activity) : /待命|已取消/.test(state)
         ? 'later'
         : /已返回/.test(state)
           ? 'done'
@@ -734,7 +750,8 @@ export function drawGraph(host, states, selected, impacted, select, onMember) {
   const hostId = getHostId(host);
 
   const compact = host.clientWidth < 680;
-  const { stages, links, gutter, height } = layout(st, compact);
+  const narrow = host.clientWidth < 380;
+  const { stages, links, gutter, height } = layout(st, compact, narrow);
   const names = new Map(stages.map((stage) => [stage.id, stage.title]));
   const flows = messages(host, st, names);
   const prevPort = host.querySelector('.rc6g-port');
@@ -775,6 +792,7 @@ export function drawGraph(host, states, selected, impacted, select, onMember) {
   canvas.style.width = CANVAS_W + gutter * 2 + 'px';
   canvas.style.setProperty('--rail-offset', gutter + 'px');
   root.classList.toggle('rc6g-compact', compact);
+  root.classList.toggle('rc6g-narrow', narrow);
 
   const wireSvg = svgEl(doc, 'svg', {
     class: 'rc6g-wires',
@@ -845,6 +863,8 @@ export function drawGraph(host, states, selected, impacted, select, onMember) {
       prevPort && prevPort.querySelector('[data-stage="' + stage.id + '"]')?.dataset.status !== statusText;
     function markProgress(button) {
       button.dataset.status = statusText;
+      if (st.roleActivity?.[stage.id]) button.dataset.activity = st.roleActivity[stage.id];
+      if (st.roleActivity?.[stage.id] || st.roleContext?.[stage.id]) button.title = summaryText;
       const info = st.nodeActions?.[stage.id];
       const live = info?.started || ['执行中','并行中','构建中','自动化测试中','发布中'].includes(statusText);
       if (live) {
@@ -859,7 +879,7 @@ export function drawGraph(host, states, selected, impacted, select, onMember) {
         chip.dataset.focusKey = chip.dataset.act;
         chip.title = stage.title + ' · 重试失败的任务';
         chip.setAttribute('aria-label', chip.title);
-        locate(chip, { x:stage.x + (slot ? (compact ? 40 : 63) : 34), y:stage.y - (slot ? 29 : 39) });
+        locate(chip, { x:stage.x + (narrow && stage.y === 66 ? 0 : slot ? (compact ? 40 : 63) : 34), y:stage.y - (slot ? 29 : 39) });
         canvas.appendChild(chip);
       }
       if (changed) button.classList.add('rc6g-updated');
@@ -875,6 +895,8 @@ export function drawGraph(host, states, selected, impacted, select, onMember) {
     const tools = Array.isArray(assigned) ? [...new Set(assigned.filter((tool) => TOOLS.has(tool)))] : [];
     const ariaParts = [stage.title, ...tools.map((tool) => TOOLS.get(tool))];
     if (statusText) ariaParts.push(statusText);
+    if (st.roleActivity?.[stage.id]) ariaParts.push(st.roleActivity[stage.id]);
+    if (st.roleContext?.[stage.id]) ariaParts.push('已采用 ' + st.roleContext[stage.id] + ' 条角色经验');
     if (isImpacted) ariaParts.push('受变更影响');
     const summaryText = ariaParts.join('，');
 
@@ -1056,7 +1078,7 @@ function messages(host, st, names) {
     const items = (st.flows || []).filter(f => f && names.has(f.from) && names.has(f.to) && f.text);
     const bar = el(doc, 'details', 'rc6g-activity');
     const toggle = el(doc, 'summary');
-    const count = Object.keys(tones).filter(k => /构建中|发布中|执行中|进行中|运行中|处理中|开发中|评审中|复核中|测试中|验收中/.test(st[k])).length;
+    const count = Object.keys(tones).filter(k => /临时任务中|补问中|回复中|答复中|构建中|发布中|执行中|进行中|运行中|处理中|开发中|评审中|复核中|测试中|验收中/.test(st[k])).length;
     const urgent = Object.values(tones).filter(t => t === 'urgent').length;
     const label = [count && count + ' 运行中', urgent && urgent + ' 待处理'].filter(Boolean).join(' · ');
     const state = el(doc, 'b', urgent ? 'attention' : '', label || '动态');
@@ -1064,6 +1086,7 @@ function messages(host, st, names) {
     summary.setAttribute('role', 'status');
     const describe = f => names.get(f.from) + ' → ' + names.get(f.to) + '　' + (f.label || '') + ' · ' + deliveryPreview(f.text);
     latest = items.length ? describe(items.at(-1)) : [names.get(selected), st[selected]].filter(Boolean).join(' · ') || '等待任务';
+    if (st.conversations?.length) latest = st.conversations.join('　·　');
     summary.textContent = latest;
     toggle.append(state, summary, makeStrokeIcon(doc, 'next', 13));
     if (items.length && host.closest('.shell')) {

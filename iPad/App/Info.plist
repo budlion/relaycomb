@@ -20,10 +20,6 @@
 	<string>$(MARKETING_VERSION)</string>
 	<key>CFBundleVersion</key>
 	<string>$(CURRENT_PROJECT_VERSION)</string>
-	<key>RelayCombCloudDiscovery</key>
-	<string>$(RELAYCOMB_CLOUD_DISCOVERY)</string>
-	<key>RelayCombRemotePush</key>
-	<string>$(RELAYCOMB_REMOTE_PUSH)</string>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
 	<key>NSAppTransportSecurity</key>
@@ -34,9 +30,13 @@
 	<key>NSCameraUsageDescription</key>
 	<string>扫描管理设备显示的 RelayComb 临时配对二维码。</string>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>连接你指定的局域网 RelayComb 服务器，查看已上报的任务。</string>
+	<string>通过 SSH 连接局域网工作台或查看服务器已上报的任务。</string>
 	<key>NSSupportsLiveActivities</key>
 	<true/>
+	<key>RelayCombCloudDiscovery</key>
+	<string>$(RELAYCOMB_CLOUD_DISCOVERY)</string>
+	<key>RelayCombRemotePush</key>
+	<string>$(RELAYCOMB_REMOTE_PUSH)</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>

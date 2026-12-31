@@ -16,7 +16,7 @@
             buildForAnalyzing = "YES">
             <BuildableReference
                BuildableIdentifier = "primary"
-               BlueprintIdentifier = "B11D3E44A9BB3DF19FCE1F0E"
+               BlueprintIdentifier = "25AF78F878FF7892F76E077B"
                BuildableName = "RelayComb.app"
                BlueprintName = "RelayComb"
                ReferencedContainer = "container:RelayComb.xcodeproj">
@@ -33,7 +33,7 @@
       <MacroExpansion>
          <BuildableReference
             BuildableIdentifier = "primary"
-            BlueprintIdentifier = "B11D3E44A9BB3DF19FCE1F0E"
+            BlueprintIdentifier = "25AF78F878FF7892F76E077B"
             BuildableName = "RelayComb.app"
             BlueprintName = "RelayComb"
             ReferencedContainer = "container:RelayComb.xcodeproj">
@@ -56,7 +56,7 @@
          runnableDebuggingMode = "0">
          <BuildableReference
             BuildableIdentifier = "primary"
-            BlueprintIdentifier = "B11D3E44A9BB3DF19FCE1F0E"
+            BlueprintIdentifier = "25AF78F878FF7892F76E077B"
             BuildableName = "RelayComb.app"
             BlueprintName = "RelayComb"
             ReferencedContainer = "container:RelayComb.xcodeproj">
@@ -73,7 +73,7 @@
          runnableDebuggingMode = "0">
          <BuildableReference
             BuildableIdentifier = "primary"
-            BlueprintIdentifier = "B11D3E44A9BB3DF19FCE1F0E"
+            BlueprintIdentifier = "25AF78F878FF7892F76E077B"
             BuildableName = "RelayComb.app"
             BlueprintName = "RelayComb"
             ReferencedContainer = "container:RelayComb.xcodeproj">

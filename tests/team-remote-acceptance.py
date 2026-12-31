@@ -21,7 +21,8 @@ import asyncssh
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 import fs_team_tunnel as tunnel
-from fs_team import Host, Store, serve
+from fs_team import Host, Store, serve, Transport
+from fs_team_resources import price
 
 IP = "127.0.0.1"
 
@@ -165,12 +166,16 @@ async def verify(folder, server, transport):
         for name in ("host", "id"):
             asyncssh.generate_private_key("ssh-ed25519").write_private_key(folder / name)
             (folder / name).chmod(0o600)
-    token = (await request(project, server.owner, op="shareStart"))["token"]
+    token = (await request(project, server.owner, op="shareStart", sharePool=True))["token"]
     original = await request(project, server.owner)
     command = dict(op="create", goal=f"合成测试 {transport.__name__}", flow=1, request=uuid.uuid4().hex)
     async with transport(folder, project, token, endpoint) as local:
         state = await request(local, token)
         assert state["remote"] and not state["allowRun"] and not state["execute"]
+        metrics = (await request(local, token, "/summary"))["portfolio"]
+        assert metrics["limit"] == 3 and "estimate" not in metrics
+        assert (await request(project, server.owner, "/summary"))["portfolio"]["host"] == metrics["host"]
+        await request(local, token, op="setRate", rate=1, status=403)
         await request(local, token, op="approve", status=400)
         task = (await request(local, token, **command))["id"]
         assert task in {t["id"] for t in (await request(local, token))["tasks"]}
@@ -187,6 +192,43 @@ async def verify(folder, server, transport):
         assert await request(local, token, "/review-insights.js")
         await request(project, server.owner, op="shareStop")
         await request(local, token, status=403)
+    # Use a fresh execution grant. No worker thread is started in this fixture.
+    token = (await request(project, server.owner, op="shareStart", allowRun=True))["token"]
+    async with transport(folder, project, token, endpoint) as local:
+        info = await request(local, token, "/summary")
+        assert info["dispatchReady"]
+        receipt = dict(key=str(uuid.uuid4()), project=info["dispatchProject"])
+        send = dict(op="delegate", base=info["dispatchBase"], goal="合成委派", **receipt)
+        delegated = await request(local, token, **send)
+    async with transport(folder, project, token, endpoint) as local:
+        result = await request(local, token, op="delegateStatus", **receipt)
+        assert result["id"] == delegated["id"] and result["state"] == "running"
+        assert await request(local, token, **send) == delegated
+        await request(local, token, op="coreStart", **receipt, status=400)
+        # Exercise the actual tunnel with synthetic outputs, never a model.
+        from test_team import demo_transport
+        store = server.host.store
+        def drain():
+            while run := store.reserve():
+                store.started(run["id"], 1234)
+                text = demo_transport(run["stage"], json.loads(run["input"]))
+                assert store.finish(run["id"], text) == "returned"
+        drain()
+        t = store.get(delegated["id"])
+        await request(project, server.owner, op="approve", id=t["id"], rev=t["rev"], seq=t["seq"])
+        drain()
+        t = store.get(t["id"])
+        await request(project, server.owner, op="integrate", id=t["id"], rev=t["rev"], seq=t["seq"])
+        report = await request(local, token, op="delegateDelivery", **receipt)
+        assert report["id"] == t["id"] and report["patch"] and report["docs"]["design"]
+        assert report["check"] is None and report["stamp"]
+        subprocess.run(["git", "apply", "--check", "-"], input=report["patch"].encode(),
+                       cwd=store.root, check=True)
+        assert not subprocess.check_output(["git","status","--porcelain"], cwd=store.root)
+        print("PASS", transport.__name__, "returned design, applicable diff, no fabricated check")
+        await request(project, server.owner, op="shareStop")
+        await request(local, token, **send, status=403)
+    print(f"PASS {transport.__name__}: delegation, reconnect, replay, revoke")
     print(f"PASS {transport.__name__}: {task}, disconnect/rejoin, replay once, private history denied, JS, revoke")
 
 
@@ -203,9 +245,15 @@ async def main(folder):
     subprocess.run(["git", "-c", "user.name=Fixture", "-c", "user.email=test@example.invalid",
                     "commit", "--allow-empty", "-qm", "Base"], cwd=source, check=True)
     store = Store(source, folder / "private")
-    host = Host(store)
+    class Synthetic(Transport):
+        def call(self,*args,**kwargs):
+            raise AssertionError("No provider calls allowed")
+    os.environ["RELAYCOMB_CONFIG_DIR"] = str(folder / "isolated")
+    host = Host(store, Synthetic())
+    store.available = {"claude"}  # Synthetic seats only.
+    price(25)
     host.preview = "project"
-    host.start()
+    host.store.recover(execute=True)
     server = serve(host)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     try:

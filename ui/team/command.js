@@ -1,4 +1,4 @@
-import { draftMap } from './drafts.js';
+import { draftMap, flushDrafts } from './drafts.js';
 import {
   matchMembers,
   mentionIndex,
@@ -96,6 +96,8 @@ function willInvokeCall(body) {
 }
 
 function confirmButtonLabel(body, calls) {
+  if (body.side) return '确认交办';
+  if (body.op === 'delegate') return '确认委派';
   if (body.op === 'create') return calls ? '确认创建并调用' : '确认创建（不调用）';
   if (body.op === 'auto') return calls ? '确认开启并调用' : '确认暂停（不调用）';
   if (body.op === 'run') return '确认启动并调用';
@@ -106,6 +108,9 @@ function confirmButtonLabel(body, calls) {
 export function createCommand({
   reduced,
   openPlugins,
+  openDispatchDoc,
+  showDelivery: lookupDelivery,
+  openLocalDispatch,
   openTemplate,
   api,
   svg,
@@ -135,6 +140,7 @@ export function createCommand({
 
   const dock = document.querySelector('#dock');
   const drafts = draftMap('main');
+  const delegations = draftMap('delegation');
   // Only a boolean crosses the native boundary. Include drafts on other tasks.
   window.relayCombHasDrafts = () => Boolean(
     drafts.size || mounted?.input.value || window.relayCombHasAskDrafts?.() || window.relayCombHasFormDrafts?.()
@@ -151,7 +157,9 @@ export function createCommand({
     dock.hidden = !data.writable;
     if (dock.hidden) return;
     const key = scope();
-    const signature = JSON.stringify([key, data.remote, data.allowRun, data.execute, available()]);
+    const broker = !data.remote && data.preview === 'project' && data.dispatchProject &&
+      window.webkit?.messageHandlers?.teamDispatch;
+    const signature = JSON.stringify([key, data.dispatchProject, Boolean(broker), data.remote, data.allowRun, data.execute, available()]);
     if (mounted?.signature === signature) {
       mounted.update();
       return;
@@ -296,6 +304,9 @@ export function createCommand({
         : match.mentions
             .reduce((s, m) => s.replace(m.raw, ''), text.normalize('NFKC').replace(/\s+/g, ' '))
             .trim();
+      // Only a standalone read request may bypass model dispatch and its tool checks.
+      const lookup = single && !ambiguous && !match.unknown.length && intent.kind === 'chat' &&
+        message.replace(/\s+/g,'').match(/^(?:请|麻烦)?(?:你)?(?:给我|帮我|让我|我想|我要)?(?:看一下|看下|看看|看一看|看|查看|打开|显示|展示|发一下|发下|预览)(?:一下|下)?(?:给我)?(?:当前|本次|最新的?|已经交付的|你的)?(设计图|设计稿|效果图|视觉稿|原型图|图片|交付物|交付文档|需求文档|需求说明|技术方案)(?:给我|吧|吗)?[。!?？！]?$/u);
       const canRun =
         single &&
         providers[first] &&
@@ -318,7 +329,11 @@ export function createCommand({
         ...match,
         intent,
         first,
+        lookup: lookup?.[1],
+        side: intent.kind === 'chat' && /^(?:(?:请|帮我|请帮我)?(?:重新|再次|再)?(?:生成|绘制|画|制作|导出)(?:一张|一份|一个)?(?:设计图|设计稿|效果图|原型图|PNG|png)|临时任务|额外任务|临时交办|帮我另外|另外帮我|单独帮我|请单独|请另外|另做|请补画|补一张|再画一张|(?:请|帮我)?(?:画|设计|绘制|补充|生成|做)(?:一张|一份|一个)|(?:请)?(?:找|向|跟).{1,12}(?:确认|请教|问一下|讨论|核对))/u.test(message),
         canRun: canRun && !spoken,
+        memoryMember: members.length === 1 && match.mentions[0]?.raw.slice(1).toLowerCase() === addressed[0]?.toLowerCase() ? members[0] : '',
+        memoryQuery: single && !ambiguous && !match.unknown.length && message.match(/^(?:搜索|检索|查询|查找)(?:个人)?(?:记忆|知识库|经验)[：: ]*(.+)$/u)?.[1],
         correction,
         addressed,
         message,
@@ -338,7 +353,7 @@ export function createCommand({
             { failed: '调用失败', cancelled: '已取消', paused: '已暂停', stale: '已过期', unknown: '需核对' }[
               state
             ] || '正在回复…';
-          return '@' + (m.speaker || known.people[m.member]) + '　' + (m.answer || pending);
+          return '@' + (m.speaker || known.people[m.member]) + '　' + (m.answer || m.error || pending);
         })
         .join('　·　');
       const link = area.firstElementChild;
@@ -352,7 +367,7 @@ export function createCommand({
       const r = recipients();
       const { kind } = r.intent;
       const chat = r.active && !r.correction && kind === 'chat';
-      const action = chat ? (r.members.length > 1 ? '发送讨论' : '发消息') : '预览指令';
+      const action = r.lookup ? '查看交付物' : r.side ? '预览临时任务' : chat ? (r.members.length > 1 ? '发送讨论' : '发消息') : '预览指令';
       const label = action + ' · 回车发送，Shift + 回车换行';
       if (targets.hidden) onContacts(kind === 'block' || kind === 'create' ? [] : r.members);
       send.title = label;
@@ -364,12 +379,14 @@ export function createCommand({
       else if (kind === 'duty') caption = '修改 @' + r.addressed[0] + ' 的职责 · 本项目，下次调用生效';
       else if (kind === 'create') caption = '新建需求 · 先核对内容';
       else if (kind === 'block') caption = r.intent.error || r.err;
+      else if (r.lookup) caption = '查看当前需求的' + r.lookup + ' · 不调用模型';
+      else if (r.side && !r.err) caption = '临时任务 · 不改变主流程';
       else if (r.correction) caption = '保存为待复核经验';
       else if (!caption) caption = r.addressed.map((n) => '@' + n).join('、') + ' · ' + action;
       if (status.textContent !== caption) status.textContent = caption;
       status.title = caption;
-      route.classList.toggle('invalid', kind === 'block' || (chat && !!r.err));
-      dispatch.hidden = !chat || !r.canRun || !!r.err;
+      route.classList.toggle('invalid', kind === 'block' || (chat && !r.lookup && !!r.err));
+      dispatch.hidden = r.side || !!r.lookup || !chat || !r.canRun || !!r.err;
       dispatch.title = '按本条指令启动' + (titles[r.first] || '') + '，确认后执行';
       for (const button of view.querySelectorAll('button:not(.target)')) {
         button.disabled =
@@ -562,6 +579,13 @@ export function createCommand({
       if (Array.from(text).length > 900) return notice('给成员的消息最多 900 字。', true);
       if (r.err || !r.members.length) return notice(r.err || '请选择成员。', true);
       const address = { ...identity(t || getData().discussion), members: r.members, addressed: r.addressed };
+      if (r.side && !run) {
+        if (r.members.length !== 1) return notice('请 @ 一位成员承接临时任务。', true);
+        if (!r.message.replace(/^(临时任务|额外任务|临时交办)[：:\s]*/u,'')) return notice('请写下要交办的具体工作。', true);
+        return confirm({...address, op:'ask', side:true, confirmed:true, text},
+          text + '\n可补问其他节点一次，最多调用 3 次。结果单独保存，不改变主流程或项目文件。',
+          true, '超级节点交办 · @' + r.addressed[0]);
+      }
       if (run) {
         if (!r.canRun) return notice('当前节点尚未就绪，请先查看前置步骤。', true);
         confirm(
@@ -591,9 +615,285 @@ export function createCommand({
         getData().writable !== false
       );
     }
+    // The local journal is scoped to this project and survives loopback port changes.
+    // Only a fingerprint and routing metadata go here. A lost reply is read back,
+    // never retried as a new task (including after a WebView reload).
+    async function delegationKey(goal) {
+      const bytes = new TextEncoder().encode(JSON.stringify([data.dispatchProject, goal]));
+      const hash = await crypto.subtle.digest('SHA-256', bytes);
+      return Array.from(new Uint8Array(hash), b => b.toString(16).padStart(2, '0')).join('');
+    }
+    function receiptButton(container, label, action) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'ctrl';
+      button.textContent = label;
+      button.onclick = action;
+      container.append(button);
+      return button;
+    }
+    function receiptSurface() {
+      notice('');
+      const content = document.createElement('div');
+      content.className = 'confirm-summary';
+      const controls = document.createElement('div');
+      controls.className = 'command-confirm';
+      result.append(content, controls);
+      return {content, controls};
+    }
+    function receiptRequest(row, op) {
+      return {op, host:row.host, project:row.project, key:row.key, task:row.id || '', split:!!row.split};
+    }
+    function updateReceipt(row, report) {
+      if ((row.id && row.id !== report?.id) ||
+          (row.localId && report?.localId && row.localId !== report.localId)) return;
+      if (report?.id) row.id = report.id;
+      if (row.split && report?.localId) row.localId = report.localId;
+      delegations.set(row.digest, JSON.stringify(row));
+      return report;
+    }
+    function showDelivery(row, report) {
+      const {content, controls} = receiptSurface();
+      receiptButton(controls, '返回进度', () => readReceipt(row, 'status'));
+      const hint = document.createElement('small');
+      hint.setAttribute('role','status');
+      content.append(hint);
+      if (!report || report.id !== row.id || !report.stamp ||
+          (report.localId && row.localId && report.localId !== row.localId)) {
+        hint.textContent = '暂时无法核对交付版本，请在远端任务查看。';
+        return;
+      }
+      const verified = report.check?.status === 'passed';
+      hint.textContent = [row.name, row.id, 'r' + report.rev,
+        !report.check ? '未验证' : verified ? '验证通过' : '验证未通过'].join(' · ');
+      const docs = document.createElement('div');
+      content.append(docs);
+      function addDoc(name, title, text, kind='md') {
+        if (typeof text !== 'string' || !text.trim()) return;
+        receiptButton(docs, title, async () => {
+          if (busy || !current()) return;
+          const id = JSON.stringify([row.key, report.stamp, name]);
+          try {
+            if (await openDispatchDoc({id, title:row.id+' · '+title+' r'+report.rev, text, kind}) === false) throw Error();
+          } catch {
+            hint.textContent = '无法打开这份交付，请在远端任务查看。';
+            return;
+          }
+          if (name === 'patch' && row.split && row.localId && Object.keys(report.files || {}).length &&
+              current() && controls.isConnected && !controls.querySelector('[data-combine]')) {
+            const button = receiptButton(controls, '合并为候选', async () => {
+              if (busy || !current() || !controls.isConnected) return;
+              busy = true;
+              reflect();
+              try {
+                const reply = await broker.postMessage({op:'combine', host:row.host, project:row.project,
+                  key:row.key, stamp:report.stamp});
+                if (!current()) return;
+                if (!reply?.candidate || reply.id !== row.localId) throw Error();
+                button.remove();
+                hint.textContent = '已生成本机候选，请用 /验证 检查。';
+                openLocalDispatch(reply.id);
+              } catch {
+                button.remove();
+                hint.textContent = '未确认合并，请核对本机进度和交付版本后重新预览。';
+              } finally { busy = false; reflect(); }
+            });
+            button.dataset.combine = 'true';
+            button.title = '仅生成本机候选，仍需验证与批准';
+          }
+        });
+      }
+      for (const [key,label] of [['pm','需求说明'],['design','设计稿'],['tech','技术方案']])
+        addDoc(key,label,report.docs?.[key]);
+      addDoc('patch','查看差异',report.patch,'text');
+      if (report.check) addDoc('check','验证记录',JSON.stringify(report.check,null,2),'text');
+      if (!docs.childElementCount) hint.textContent = '还没有可查看的交付。';
+    }
+    function showReceipt(row, report) {
+      const {content, controls} = receiptSurface();
+      function summaries(info) {
+        const reason = '连接中断，请重连后刷新状态。';
+        const lines = [dispatchSummary({
+          host:row.split ? row.name+' · 界面' : row.name, project:data.project, task:row.id,
+          state:info?.state || 'unknown', reason:info?.reason || (!info ? reason : ''),
+        })];
+        if (row.split) lines.unshift(dispatchSummary({
+          host:'本机 · 核心', project:data.project, task:row.localId,
+          state:info?.localState || 'unknown', reason:info?.localReason || '请在本机核对进度。',
+        }));
+        return lines;
+      }
+      const lines = summaries(report);
+      content.append(...lines);
+      receiptButton(controls, '刷新状态', () => readReceipt(row, 'status'));
+      if (row.localId) receiptButton(controls, '本机任务', () => openLocalDispatch(row.localId));
+      if (row.id) {
+        receiptButton(controls, row.split ? '远端任务' : '查看任务', () => readReceipt(row, 'open'));
+        receiptButton(controls, '查看交付', () => readReceipt(row, 'delivery'));
+      }
+      // Refresh in place so a reviewer keeps both keyboard focus and open disclosures.
+      const running = info => info?.state === 'running' || info?.localState === 'running';
+      if (running(report)) {
+        const visible = () => current() && controls.isConnected;
+        async function check() {
+          if (!visible()) return;
+          if (!document.hidden && !busy) {
+            let latest;
+            const ids = [row.id,row.localId];
+            try {
+              const reply = await broker.postMessage(receiptRequest(row,'status'));
+              if (!visible()) return;
+              latest = updateReceipt(row,reply);
+            } catch { /* Keep the original key. A read is never a request to start again. */ }
+            if (!visible()) return;
+            if (ids[0] !== row.id || ids[1] !== row.localId) return showReceipt(row, latest);
+            summaries(latest).forEach((fresh, index) => {
+              for (const tag of ['strong','p']) {
+                const element = lines[index].querySelector(tag);
+                const value = fresh.querySelector(tag).textContent;
+                if (element.textContent !== value) element.textContent = value;
+              }
+            });
+            if (!running(latest)) return;
+          }
+          setTimeout(check, 5000);
+        }
+        setTimeout(check, 5000);
+      }
+    }
+    async function readReceipt(row, op) {
+      if (busy || !current()) return;
+      busy = true;
+      reflect();
+      try {
+        const reply = await broker.postMessage(receiptRequest(row,op));
+        if (!current() || op === 'open') return;
+        if (op === 'delivery') return showDelivery(row,reply);
+        showReceipt(row, updateReceipt(row,reply));
+      } catch {
+        if (!current()) return;
+        if (op === 'delivery') showDelivery(row);
+        else showReceipt(row);
+      } finally { busy = false; reflect(); }
+    }
+    async function previewDelegation(text) {
+      if (!broker) return notice('请从 Mac 本机项目发起委派。', true);
+      const goal = text.replace(/^(?:\/委派|委派给远程主机|交给远程主机|委派到主机)[：: ]*/, '').trim();
+      if (!goal) {
+        notice('在 /委派 后写下需求。');
+        for (const value of [...delegations.values()].reverse()) {
+          const row = JSON.parse(value);
+          if (row.source !== data.dispatchProject) continue;
+          const button = document.createElement('button');
+          button.type = 'button';
+          button.className = 'ctrl';
+          button.textContent = row.name + ' · ' + (row.id || '待核对 ' + row.key.slice(0,6));
+          button.onclick = () => readReceipt(row, 'status');
+          result.append(button);
+        }
+        return;
+      }
+      if (Array.from(goal).length > 1200) return notice('请将委派内容缩短到 1200 字以内。', true);
+      busy = true;
+      showMore(false);
+      suggest(false);
+      notice('正在查找已连接的主机…');
+      reflect();
+      let restored;
+      try {
+        const digest = await delegationKey(goal);
+        if (delegations.has(digest)) {
+          restored = JSON.parse(delegations.get(digest));
+          return;
+        }
+        const { hosts } = await broker.postMessage({op:'list'});
+        if (!current() || text !== input.value.trim()) return;
+        const ready = hosts.filter(h => h.ready);
+        if (!ready.length) return notice('请连接相同 Git 版本的项目，并在目标主机授权执行、开启调用。', true);
+        const key = crypto.randomUUID();
+        const scope = data.execute && api && ready.some(h => h.split)
+          ? await api({op:'splitScope', key, goal}).catch(() => null) : null;
+        if (!current() || text !== input.value.trim()) return;
+        const body = {op:'delegate', goal, digest, key, target: ready[0]};
+        confirm(body, goal, true, '委派到已连接的主机');
+        const selector = document.createElement('select');
+        selector.setAttribute('aria-label','执行主机与版本');
+        ready.forEach((h, i) => selector.add(new Option(h.name + ' · ' + h.base.slice(0, 8), String(i))));
+
+        const label = document.createElement('label');
+        label.className = 'lane-choice';
+        label.append('执行主机', selector);
+        result.querySelector('.confirm-summary h4').after(label);
+        const option = document.createElement('label');
+        const split = document.createElement('input');
+        split.type = 'checkbox';
+        option.className = 'check';
+        option.append(split, '本机核心 · 远端界面');
+        label.after(option);
+        const scopeNote = document.createElement('small');
+        scopeNote.style.overflowWrap = 'anywhere';
+        option.after(scopeNote);
+        function configureSplit() {
+          body.target = ready[selector.selectedIndex];
+          option.hidden = !data.execute || body.target.split !== true || (api && scope?.base !== body.target.base);
+          if (option.hidden) split.checked = false;
+          body.split = split.checked;
+          scopeNote.hidden = !body.split;
+          if (body.split && scope) {
+            scopeNote.style.whiteSpace = 'pre-line';
+            scopeNote.textContent = '本机 · '+body.target.core+' · '+scope.paths.core.join(', ')+'\n'+
+              body.target.name+' · '+body.target.ui+' · '+scope.paths.ui.join(', ');
+          }
+          result.querySelector('.command-impact span').textContent = body.split
+            ? '两端分别规划、审批和调用工具，均可能产生费用。合并前请核对差异。'
+            : '发送上述需求，在所选主机创建任务并调用工具，可能产生费用。';
+        }
+        selector.onchange = configureSplit;
+        split.onchange = configureSplit;
+        configureSplit();
+      } catch {
+        if (current()) notice('暂时无法核对主机，请检查连接后重试。', true);
+      } finally {
+        busy = false;
+        reflect();
+        if (restored && current()) await readReceipt(restored, 'status');
+      }
+    }
+    async function sendDelegation({target, goal, digest, split, key}) {
+      if (delegations.has(digest)) return readReceipt(JSON.parse(delegations.get(digest)), 'status');
+      const row = {digest, source:data.dispatchProject, key,
+        host: target.id, project:target.project, name:target.name, split};
+      busy = true;
+      notice('正在委派…');
+      reflect();
+      delegations.set(digest, JSON.stringify(row));
+      try {
+        if (!await flushDrafts() || !current()) {
+          delegations.delete(digest);
+          if (current()) notice('无法保存委派编号，本次未发送。请检查项目连接。', true);
+          return;
+        }
+        const reply = await broker.postMessage({op:'send', host:row.host, project:row.project,
+          key:row.key, base:target.base, goal, split});
+        if (reply?.notSent) {
+          delegations.delete(digest);
+          if (current()) notice('本次未发送，请核对项目版本与主机执行权限后重新预览。', true);
+          return;
+        }
+        updateReceipt(row,reply);
+        if (!current()) return;
+        if (!row.id) return showReceipt(row,reply);
+        clear();
+        busy = false;
+        await readReceipt(row, 'status');
+      } catch {
+        if (current()) showReceipt(row);
+      } finally { busy = false; reflect(); }
+    }
     async function preview(tool) {
       const text = input.value.trim();
       if (!text || busy || pending || composing || !current()) return;
+      if (/^(?:\/委派(?:\s|$)|委派给远程主机|交给远程主机|委派到主机)/.test(text)) return previewDelegation(text);
       // Explicit role edits take precedence over imported workflow templates.
       // Keep the original draft until the user has reviewed the existing instructions.
       const phrase = text.split(/[，,。；;\n]/, 1)[0].trim().replace(/^(?:请帮我|请|帮我)?\s*(?:给|为|把|将)?\s*/, '');
@@ -620,14 +920,19 @@ export function createCommand({
         if (getData().remote || getData().preview === 'sample' || !getData().execute)
           return notice('请在本机 Git 项目开启调用后验证。', true);
         const parallel = text.startsWith('/并行');
-        const goal = text.slice(3).trim();
+        const candidate = !parallel && getTask()?.ownedLane && getTask().candidate;
+        const goal = text.slice(3).trim() || (candidate ? '验证合并候选 ' + candidate.slice(0, 10) : '');
         if (!goal) return notice('在指令后描述要修改和测试的内容。', true);
         busy = true;
         reflect();
         try {
-          const plan = await api({ op: 'planCheck', goal, parallel, ...identity(getTask()) });
+          const plan = await api({ op: 'planCheck', goal, parallel, ...identity(getTask()), ...(candidate ? {candidate} : {}) });
           if (!current() || !sameTask() || text !== input.value.trim()) return;
           const body = { op: 'startCheck', token: plan.token };
+          if (candidate) {
+            confirm(body, goal + '\n仅在隔离副本测试，不调用模型。\n' + plan.commands.map(x=>x.join(' ')).join(' · '), false, '验证合并候选');
+            return;
+          }
           confirm(body, goal + '\n' + describePlan(plan, true), true, '核对本地验证范围');
           if (plan.native && plan.choices?.length) {
             body.owners = plan.owners;
@@ -682,12 +987,19 @@ export function createCommand({
           '确认修改个人职责',
         );
       }
+      if (picked.active && picked.memoryQuery &&
+          rememberAdvice(picked.first, '', picked.memoryMember, picked.memoryQuery)) return;
+      if (picked.active && picked.lookup) {
+        const reason = lookupDelivery(picked.first, picked.lookup);
+        if (reason) return notice(reason);
+        return clear();
+      }
       if (picked.active && intent.kind === 'chat') {
         if (
           picked.correction &&
           !picked.unknown.length &&
           picked.first &&
-          rememberAdvice(picked.first, picked.message)
+          rememberAdvice(picked.first, picked.message, picked.memoryMember)
         )
           return;
         return direct(picked);
@@ -733,6 +1045,12 @@ export function createCommand({
           typeof reply.summary === 'string' &&
           reply.summary.trim()
         ) {
+          if (reply.body.op === 'create' && mode.projectMode) {
+            reply.body.projectMode = mode.projectMode;
+            const preset = [...mode.projectModes, ...mode.workflowPlugins].find(p => p.id === mode.projectMode.id);
+            const order = {parallel:'并行复核',serial:'串行复核'}[mode.projectMode.review];
+            reply.summary = [preset?.name, order, reply.summary].filter(Boolean).join(' · ');
+          }
           const calls = willInvokeCall(reply.body);
           if (reply.body.op === 'assign' && reply.body.id) {
             const current = getTask(),
@@ -814,7 +1132,9 @@ export function createCommand({
     function apply() {
       if (!pending || busy || !current()) return;
       const { body, text } = pending;
-      if (text !== input.value.trim() || !valid(body)) {
+      if (broker && body.op === 'delegate' && text === input.value.trim() && getData().writable &&
+          getData().dispatchProject === data.dispatchProject && !getData().remote) return sendDelegation(body);
+      if (text !== input.value.trim() || !(valid(body) || (body.op === 'ask' && body.side && getData().writable))) {
         notice('内容已变化，请重新预览。', true);
         reflect();
         return;
@@ -822,6 +1142,13 @@ export function createCommand({
       return commit(body);
     }
     const skills=view.querySelector('.skill-options');
+    if (broker) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.dataset.skill = 'delegate';
+      button.textContent = '委派到主机';
+      skills.append(button);
+    }
     input.oninput = (event) => {
       skills.hidden=event.isComposing||input.value!=='/'||!view.closest('.workbench');
       edit();
@@ -885,7 +1212,7 @@ export function createCommand({
         if(input.value==='/') input.value='';
         if(skill==='plugins'){edit();return openPlugins()}
         if(skill==='library'){edit();return openLibrary()}
-        const snippet={parallel:'/并行 ',verify:'/验证 ',review:'@设计师 请评审以下内容并提出修改建议：',setup:'给界面开发配置 iOS 开发者，用 Claude 和 Antigravity 并行',status:'查看测试进度'}[skill];
+        const snippet={delegate:'/委派 ',parallel:'/并行 ',verify:'/验证 ',review:'@设计师 请评审以下内容并提出修改建议：',setup:'给界面开发配置 iOS 开发者，用 Claude 和 Antigravity 并行',status:'查看测试进度'}[skill];
         input.value=snippet+(input.value?' '+input.value:'');edit();input.focus();return;
       }
       if (pick != null) return insert(choices[Number(pick)].label);
@@ -935,13 +1262,14 @@ export function createCommand({
       else if (command === 'preview' || engine) preview(engine);
     };
     // Only stage text. Never interrupt a draft, composition or unconfirmed command.
+    const canImportSuggestion = () => current() && !busy && !pending && !composing && !input.value && !getData().remote;
     function importSuggestion(text) {
-      if (!current() || busy || pending || composing || input.value || getData().remote) return false;
+      if (!canImportSuggestion()) return false;
       input.value = text;
       edit();
       return true;
     }
-    mounted = { signature, key, input, update, insert, listen, importSuggestion };
+    mounted = { signature, key, input, update, insert, listen, importSuggestion, canImportSuggestion };
     update();
     resize();
     if (cursor != null) {
@@ -956,7 +1284,8 @@ export function createCommand({
     if (k && !mounted.input.readOnly) mounted.insert(getData().people[k] || titles[k], false);
     else mounted.input.focus();
   }
-  return { openCommand, syncCommand, importSuggestion: (text) => mounted?.importSuggestion(text) };
+  return { openCommand, syncCommand, canImportSuggestion: () => mounted?.canImportSuggestion(),
+    importSuggestion: (text) => mounted?.importSuggestion(text) };
 }
 
 
@@ -972,3 +1301,28 @@ export function describePlan(plan, editable = false) {
     ...(plan.commands || []).map(argv => argv.join(' ')),
     '仅在隔离副本验证，不修改原项目。', plan.paths.join(' · ')].join('\n');
 }
+
+// Native disclosure keeps task details out of the main conversation until requested.
+const dispatchSummary = ({host, project, task, state, reason}) => {
+  const root = document.createElement('details');
+  root.className = 'dispatch-summary';
+  const title = document.createElement('summary');
+  const label = document.createElement('span');
+  label.textContent = host;
+  const status = document.createElement('strong');
+  status.setAttribute('role', 'status');
+  status.textContent = ({ready:'已就绪',running:'进行中',unknown:'待核对',done:'已完成',
+    review:'待评审',blocked:'需处理'})[state] || '待核对';
+  title.append(label, status);
+  const detail = document.createElement('p');
+  detail.textContent = [project, task, reason].filter(Boolean).join(' · ');
+  root.append(title, detail);
+  root.onkeydown = e => {
+    if (e.key === 'Escape' && root.open) {
+      e.stopPropagation();
+      root.open = false;
+      title.focus();
+    }
+  };
+  return root;
+};

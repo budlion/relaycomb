@@ -52,6 +52,11 @@ def encode(data):
     return json.dumps(data, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
 
 
+def report_stamp(value):
+    canonical = json.dumps(value, sort_keys=True, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
+    return hashlib.sha256(canonical.encode()).hexdigest()
+
+
 def fingerprint(value):
     return hashlib.sha256(encode(value).encode()).hexdigest()
 
@@ -181,7 +186,8 @@ def allowed(t):
     for x in t.get("extra", []):
         if x["id"] not in t["done"]:
             pending.setdefault(x["before"], []).append(x["id"])
-    return [node for step in steps for node in pending.get(step, [step])]
+    foreign = {"core": "ui", "ui": "core"}.get(t.get("ownedLane"))
+    return [node for step in steps for node in pending.get(step, [step]) if node != foreign]
 
 
 class Store:
@@ -212,7 +218,17 @@ class Store:
             CREATE INDEX IF NOT EXISTS by_task ON runs(task,status);
             CREATE UNIQUE INDEX IF NOT EXISTS seats ON runs(seat)
                 WHERE status IN ('reserved','running','stopping','unknown');
+            CREATE TABLE IF NOT EXISTS dispatch_attempts(
+                token TEXT PRIMARY KEY, run TEXT NOT NULL, at INTEGER NOT NULL, state TEXT NOT NULL);
+            CREATE INDEX IF NOT EXISTS dispatch_by_run ON dispatch_attempts(run,state);
+            CREATE UNIQUE INDEX IF NOT EXISTS waiting_dispatch ON dispatch_attempts(run) WHERE state='waiting';
+            CREATE TABLE IF NOT EXISTS delegation_identity(
+                singleton INTEGER PRIMARY KEY CHECK(singleton=1), value TEXT NOT NULL);
+            INSERT OR IGNORE INTO delegation_identity VALUES(1,lower(hex(randomblob(16))));
             CREATE TABLE IF NOT EXISTS requests(id TEXT PRIMARY KEY, result TEXT);
+            CREATE TABLE IF NOT EXISTS request_payloads(id TEXT PRIMARY KEY, digest TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS workflow_default(singleton INTEGER PRIMARY KEY, id TEXT, review TEXT);
+            CREATE TABLE IF NOT EXISTS workflow_history(seq INTEGER PRIMARY KEY, plugin TEXT, digest TEXT, manifest TEXT, UNIQUE(plugin,digest));
             CREATE TABLE IF NOT EXISTS workflow_plugins(id TEXT PRIMARY KEY, manifest TEXT);
             CREATE TABLE IF NOT EXISTS agents(step TEXT PRIMARY KEY, tools TEXT NOT NULL);
         """)
@@ -254,11 +270,61 @@ class Store:
             for item in entries:
                 require(isinstance(item, list) and len(item) == 3 and
                         all(isinstance(x, str) for x in item) and
-                        item[0] in ("main", "form", "ask", "review", "snooze") and len(item[1]) <= 4096)
+                        item[0] in ("main", "form", "ask", "review", "snooze", "delegation") and len(item[1]) <= 4096)
             content = encode(entries)
             require(len(content.encode()) <= 2 * 1024 * 1024)
             self.db.execute("INSERT OR REPLACE INTO private_drafts VALUES(?,?,?)", (project, version + 1, content))
             return dict(version=version + 1)
+
+    def _wait_for_resource(self, run):
+        # A durable positive record is necessary. Missing PID alone cannot prove
+        # non-delivery between a subprocess launch and its started callback.
+        token = uuid.uuid4().hex
+        self.db.execute("INSERT INTO dispatch_attempts VALUES(?,?,?,'waiting')", (token, run, int(time.time())))
+        return token
+
+    def _end_wait(self, run, state):
+        return self.db.execute(
+            "UPDATE dispatch_attempts SET state=? WHERE run=? AND state='waiting'", (state, run)
+        ).rowcount
+
+    def authorize_attempt(self, run, token):
+        """Fence abandoned workers and commit the point of no safe replay before launch."""
+        with self.tx():
+            row = self.db.execute("SELECT * FROM runs WHERE id=?", (run["id"],)).fetchone()
+            require(row and row["status"] == "reserved" and row["tool"] in self.available,
+                    "任务已停止或工具不可用")
+            if row["stage"] != "chat":
+                t = self.get(row["task"])
+                kept = row["stage"] == "core" and (t["carry"] == row["id"] or row["id"] in t.get("carried", []))
+                require((row["rev"] == t["rev"] or kept) and row["base"] == t["base"]
+                        and row["stage"] in allowed(t) and self.on_baseline(row["base"])
+                        and (row["stage"] not in REVIEW or json.loads(row["input"])["candidate"] == t["candidate"]),
+                        "需求版本或基线已变化")
+            require(self.db.execute(
+                "UPDATE dispatch_attempts SET state='dispatching' WHERE run=? AND token=? AND state='waiting'",
+                (row["id"], token),
+            ).rowcount, "领取已失效")
+
+    def retry_unlaunched(self, run, token):
+        """Only LaunchBusy before process creation qualifies, never a peer continuation."""
+        with self.tx():
+            require(self.db.execute(
+                "SELECT 1 FROM runs WHERE id=? AND status='reserved' AND started IS NULL", (run,)
+            ).fetchone())
+            require(self.db.execute(
+                "UPDATE dispatch_attempts SET state='busy' WHERE token=? AND run=? AND state='dispatching'",
+                (token, run),
+            ).rowcount)
+            return self._wait_for_resource(run)
+
+    def _checkpoint_wait(self, run):
+        if (run["status"] != "reserved" or run["started"] is not None or run["pid"] is not None
+                or not self._end_wait(run["id"], "paused")):
+            return False
+        self.db.execute("UPDATE runs SET status='paused' WHERE id=?", (run["id"],))
+        self.log(self.get(run["task"]), "资源等待已保存，尚未调用工具", run["id"])
+        return True
 
     def _hold(self, r):
         # Old / manually stopping runs remain reconcilable, never silently restart them.
@@ -270,6 +336,8 @@ class Store:
         """Checkpoint a node interrupted by host shutdown, distinct from an explicit stop."""
         with self.tx():
             run = self.db.execute("SELECT * FROM runs WHERE id=?", (key,)).fetchone()
+            if run and self._checkpoint_wait(run):
+                return True
             if not run or run["stage"] == "chat" or run["status"] not in ("reserved", "running"):
                 return False
             self._hold(run)
@@ -321,7 +389,8 @@ class Store:
             for r in self.db.execute(
                 "SELECT * FROM runs WHERE status IN ('reserved','running','stopping')"
             ).fetchall():
-                self._hold(r)
+                if not self._checkpoint_wait(r):
+                    self._hold(r)
             self.db.execute("UPDATE runs SET status='paused' WHERE status='queued'")
             for row in self.db.execute("SELECT data FROM tasks").fetchall():
                 t = json.loads(row[0])
@@ -472,7 +541,7 @@ class Store:
         self._archive_flow(t["id"], dict(event, text=text))
         t["flows"] = (t.get("flows", []) + [event])[-60:]
 
-    def queue(self, t, stage, role=None, question=None, tool=None, directive=None, peer=None):
+    def queue(self, t, stage, role=None, question=None, tool=None, directive=None, peer=None, side=False):
         ctx = snapshot(t, stage, role, question)
         if stage == "chat":
             # Freeze the role's progress at send time, even if the reply lands in a later revision.
@@ -495,8 +564,26 @@ class Store:
         if directive:
             ctx["task_instruction"] = directive
             self.flow(t, "lead", stage, "派发", directive, member)
+        # Reuse this member's own public work and consultation results within the revision.
+        # Personal chats and unrelated requirements never become another role's context.
+        if not peer:
+            notes = []
+            for m in reversed(t["messages"]):
+                if m.get("rev") != t["rev"] or not m.get("answer"):
+                    continue
+                if m.get("peer") == (role or stage) and m.get("parentRun"):
+                    source = self.db.execute("SELECT tool FROM runs WHERE id=?", (m["parentRun"],)).fetchone()
+                    if source and source[0] == tool:
+                        notes.append({"from":m["role"], "answer":m["answer"][:600]})
+                if len(notes) == 3:
+                    break
+            if notes:
+                ctx["prior_consultations"] = notes[::-1]
         if stage == "chat":
-            self.flow(t, peer or "lead", role, "补问" if peer else "代问", question, member)
+            if side:
+                ctx["side_task"] = True
+            label = "补问" if peer else "临时任务" if side else "代问"
+            self.flow(t, peer or "lead", role, label, question, member)
             if peer:
                 ctx["asking_role"] = peer
         else:
@@ -517,11 +604,13 @@ class Store:
         target = role or stage
         template = t.get("templates", {}).get(target, {})
         ctx["role_skill"] = skills.briefing(skills.for_role(target,template))
-        guidance = learning.active(self.db,target)
-        if guidance:
-            ctx["reviewed_practices"] = guidance
+        query = " ".join(str(v) for v in (question, directive, t.get("goal"), t.get("title"), *t.get("items", [])) if v)
+        ctx.update(learning.recall(self.db, target, "" if peer else member, query))
         ctx["node_template"] = prof.instructions(t, role or stage, tool)
         seat = "chat" if stage == "chat" else "change" if stage in ("impact", "art") and not paired else tool
+        # Keep the chat seat free for a single non-recursive consultation.
+        if side:
+            seat = "side"
         run = uuid.uuid4().hex
         self.db.execute(
             """INSERT INTO runs(id,task,stage,rev,base,tool,seat,status,queued,input)
@@ -534,9 +623,12 @@ class Store:
         """The coordinator routes a bounded question through the normal chat seat."""
         with self.tx():
             t = self.get(run["task"])
-            stage = run["stage"]
+            side = run["stage"] == "chat"
+            stage = json.loads(run["input"])["role"] if side else run["stage"]
             require(self.current_call(t, run) and stage != target
-                    and (target in TOOLS or any(x["id"] == target for x in t.get("extra", []))))
+                    and (target in TOOLS or (side and target in prof.GUIDES)
+                         or any(x["id"] == target for x in t.get("extra", []))))
+            require(not any(m.get("parentRun") == run["id"] for m in t["messages"]))
             tool = assigned(t, target)[0]
             require(tool in self.available)
             member = target + "." + tool
@@ -548,8 +640,10 @@ class Store:
             return child
 
     def current_call(self, t, run):
+        side = (run["stage"] == "chat" and run["seat"] == "side"
+                and any(m["id"] == run["id"] and m.get("side") for m in t["messages"]))
         return (run["rev"] == t["rev"] and run["base"] == t["base"]
-                and run["stage"] in allowed(t) and self.on_baseline(run["base"])
+                and (side or run["stage"] in allowed(t)) and self.on_baseline(run["base"])
                 and self.db.execute("SELECT status FROM runs WHERE id=?", (run["id"],)).fetchone()[0] == "running")
 
     def continue_call(self, run, child, pid):
@@ -574,14 +668,24 @@ class Store:
                 else:
                     t["problems"][step] = "未找到所选工具，请调整节点成员。"
 
-    def create(self, p):
+    def split_scope(self, base, request, goal):
+        key = "T-" + str(int(fingerprint(request)[:12], 16))
+        return plan(self.root, base, key, goal)
+
+    def create(self, p, *, local=True):
         preset = p.get("developmentTemplate", "default")
+        setting = plugins.default_mode(self.db) if local and preset == "default" else None
+        if setting:
+            require(p.get("projectMode", setting) == setting, "项目默认配置已变化，请重新确认")
+            preset = setting["id"]
         plugin = None if preset == "default" else plugins.resolve(self.db, preset, p.get("templateDigest"))
         godot = bool(plugin and plugin["scope"] == "godot")
         policy = self.policy()
         require(p.get("flow") == policy["version"])
         n = self.db.execute("SELECT COUNT(*) FROM tasks WHERE id!=?", (prof.TEAM,)).fetchone()[0] + 1
         base = head(self.root)
+        if p.get("request", "").startswith("delegate:"):
+            require(p["base"] == base, "主机代码已变化，请先同步版本")
         paths = {k: p.get(k) for k in DEVELOPMENT}
         if "goal" in p:
             goal = clean(p["goal"])
@@ -589,7 +693,14 @@ class Store:
             require(isinstance(p.get("picks", {}), dict))
             if p.get("picks") and any(p["picks"].values()):
                 require(p.get("base") == base, "项目提交已变化，请重新选择文件")
-            paths = plan(self.root, base, "T-" + str(n), goal, p.get("picks"), godot=godot)
+            # Both hosts derive the same file scope without accepting remote paths.
+            lane = p.get("ownedLane")
+            key = "T-" + str(n)
+            if lane:
+                require(lane in DEVELOPMENT and p["request"].startswith("delegate:"))
+                paths = self.split_scope(base, p["request"], goal)
+            else:
+                paths = plan(self.root, base, key, goal, p.get("picks"), godot=godot)
             p = dict(p, title=goal.splitlines()[0][:60], items=p.get("items") or [goal[:300]])
         require(
             all(
@@ -628,6 +739,9 @@ class Store:
             batch={},
             choices={},
         )
+        if p.get("ownedLane"):
+            require("goal" in p and p["request"].startswith("delegate:"))
+            t.update(ownedLane=p["ownedLane"], delegation=p["request"], partner=p["partner"])
         if p.get("autoOnEnable") is True:
             t["resumeAuto"] = True
         platform = None if godot else skills.infer_platform(t["goal"])
@@ -636,7 +750,17 @@ class Store:
                 if t["templates"][node] == prof.template(node):
                     t["templates"][node]["skill"] = chosen
         if plugin:
+            if preset.startswith("mode:"):
+                # Specialize deliverables without discarding project or platform skills.
+                skills_by_node = {k: v["skill"] for k,v in t["templates"].items() if v.get("skill")}
+                plugin = dict(plugin, nodes={k: dict(v) for k,v in plugin["nodes"].items()})
             plugins.apply(t, plugin)
+            if preset.startswith("mode:"):
+                t["developmentTemplate"] = preset
+                for k, skill in skills_by_node.items():
+                    t["templates"][k].setdefault("skill", skill)
+        if setting and setting["review"] != "project":
+            t["mode"] = setting["review"]
         self.schedule(t)
         self.log(t, "超级节点已登记需求", dict(items=t["items"], base=base, flow=t["flow"]))
         return t["id"]
@@ -650,13 +774,111 @@ class Store:
         settings = prof.config(self.db)
         return dict(t, agents=self.defaults(), templates=settings["templates"], extra=settings.get("extra", []))
 
-    def change(self, p, execute):
+    def dispatch_project(self):
+        with self.lock:
+            return self.db.execute("SELECT value FROM delegation_identity WHERE singleton=1").fetchone()[0]
+
+    def dispatch_status(self, request):
+        with self.lock:
+            row = self.db.execute("SELECT result FROM requests WHERE id=?", (request,)).fetchone()
+            if not row:
+                return dict(id="", state="unknown", reason="未查到回执，请在主机核对后再决定")
+            t = self.get(json.loads(row[0]))
+            receipt = t["done"].get("release", {}).get("receipt", {})
+            active = self.db.execute("SELECT status FROM runs WHERE task=? AND ended IS NULL",
+                                     (t["id"],)).fetchall()
+            statuses = {r[0] for r in active}
+            if "unknown" in statuses or receipt.get("state") in ("unknown", "unverified"):
+                state, reason = "unknown", "执行结果待核对"
+            elif t["problems"] or "paused" in statuses or receipt.get("state") == "failed":
+                state, reason = "blocked", "请打开需求处理异常"
+            elif receipt.get("state") in ("checking", "waiting"):
+                state, reason = "running", "正在等待发布回执"
+            elif "release" in t["done"]:
+                state, reason = "done", "已记录交付决定"
+            elif t.get("ownedLane") == "ui" and "ui" in t["done"]:
+                state, reason = "review", "界面已交付，回到本机核对合并"
+            elif t.get("choices") or set(allowed(t)) & {"approve", "release", "integrate", "qa", "review"}:
+                state, reason = "review", "打开需求查看交付物"
+            elif active or t["auto"]:
+                state, reason = "running", "执行中" if "running" in statuses else "已进入主机队列"
+            else:
+                state, reason = "blocked", "请在主机查看当前进度"
+            return dict(id=t["id"], state=state, reason=reason)
+
+    def check_evidence(self, t):
+        if not t["candidate"] or not self.db.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='local_checks'").fetchone():
+            return None
+        for row in self.db.execute("SELECT data FROM local_checks ORDER BY rowid DESC"):
+            check = json.loads(row[0])
+            if all(check.get(k) == v for k, v in dict(task=t["id"], rev=t["rev"],
+                    base=t["base"], candidate=t["candidate"]).items()):
+                return {k: check[k] for k in ("status", "exitCode", "sourceSha256", "updated") if k in check}
+
+    def dispatch_delivery(self, request):
+        with self.lock:
+            status = self.dispatch_status(request)
+            require(status["id"], "尚未收到交付")
+            t = self.get(status["id"])
+            require(self.on_baseline(t["base"]) and not t["draft"], "基线或需求已变化")
+            done = t["done"]
+            docs = {k: done[k]["text"] for k in ("pm", "design", "tech") if k in done}
+            files = {}
+            patch = done.get("integrate", {}).get("patch", "")
+            if t.get("ownedLane") == "ui" and "ui" in done:
+                files = done["ui"]["files"]
+                patch = checked_diff(t["before"], files)
+            report = dict(id=t["id"], base=t["base"], rev=t["rev"], seq=t["seq"],
+                          docs=docs, patch=patch, files=files, candidate=t["candidate"],
+                          check=self.check_evidence(t), requestDigest=fingerprint(request), goalDigest=fingerprint(t["goal"]))
+            require(len(encode(report).encode()) < 1500000, "交付较大，请在远程项目查看")
+            return report
+
+    def combine(self, p):
+        # Import data only. Validate exact local paths and reconstruct the patch locally.
+        request = p["request"]
+        prior = self.dispatch_status(request)
+        require(prior["id"], "未找到本机分工")
+        t = self.get(prior["id"])
+        report = p["report"]
+        require(t.get("ownedLane") == "core" and t["delegation"] == request and
+                p["partner"] == t["partner"] and isinstance(report, dict) and
+                t["base"] == report.get("base") and self.on_baseline(t["base"]) and
+                t["rev"] == report.get("rev") == 1 and not t["draft"] and
+                report.get("requestDigest") == fingerprint(request) and
+                fingerprint(t["goal"]) == report.get("goalDigest"), "版本或分工已变化")
+        stamp = report_stamp(report)
+        if t.get("imported") == stamp and t["candidate"]:
+            return t
+        require("handoff" in t["done"] and "core" in t["done"] and "ui" not in t["done"]
+                and not self.live(t["id"], "ui"), "请先完成本机核心开发和界面交接")
+        files = report.get("files")
+        ctx = snapshot(t, "ui")
+        result = output_for("ui", encode(dict(files=files, summary="远程界面交付")), ctx)
+        require(checked_diff(t["before"], files) == report.get("patch"), "界面差异不一致")
+        t["done"]["ui"] = result
+        t["imported"] = stamp
+        self.flow(t, "ui", "integrate", "远程交付", result["text"])
+        self.edit(t, dict(op="integrate"), False)
+        self.schedule(t)
+        return t
+
+    def change(self, p, execute, *, delegated=False, remote=False, assessment=None):
         op = p.get("op")
         request = clean(p.get("request"), 80)
+        require(delegated == request.startswith("delegate:"), "委派回执标识不可复用")
+        # Bind a retry to its original command, including task revision and member.
+        # Keep the two-column receipt format readable by earlier app versions.
+        canonical = json.dumps(p, sort_keys=True, separators=(",", ":"), allow_nan=False)
+        digest = hashlib.sha256(canonical.encode()).hexdigest()
         with self.tx():
-            prior = self.db.execute("SELECT result FROM requests WHERE id=?", (request,)).fetchone()
+            prior = self.db.execute("""SELECT result,digest FROM requests
+                LEFT JOIN request_payloads USING(id) WHERE id=?""", (request,)).fetchone()
             if prior:
-                return json.loads(prior[0])
+                require(prior["digest"], "旧版请求已处理，请核对任务记录，不要重复提交")
+                require(prior["digest"] == digest, "同一请求的内容已变化，请核对原操作结果")
+                return json.loads(prior["result"])
             require(execute or not p.get("auto"), "请在本机明确开启执行")
             if execute and op in ("agents", "assign", "addRole") and p.get("tools"):
                 require(isinstance(p["tools"], list) and all(
@@ -666,11 +888,20 @@ class Store:
                 role, src = clean(p.get("role"), 50), clean(p.get("source"), 40)
                 scope = self.get(src) if src != prof.TEAM else prof.config(self.db)
                 require(role in prof.GUIDES or role in scope.get("templates", {}))
-                require(learning.suggest(self.db, role, clean(p.get("text"),160),src),
-                        "请填写 4–160 字不重复的做法，移除敏感信息、链接与命令。每个角色最多 30 条。")
+                member, kind = p.get("member",""), p.get("kind","practice")
+                require(not remote and isinstance(member,str) and (not member or
+                        member in prof.config(self.db)["people"] and member.startswith(role+".")))
+                conflicts = []
+                if assessment is not None:
+                    snapshot_ids, conflicts = assessment
+                    require(snapshot_ids == {x["id"] for x in learning.approved(self.db,role,member)},
+                            "知识库已更新，请重新检查")
+                require(learning.suggest(self.db, role, clean(p.get("text"),1200),src,
+                                         member=member, kind=kind, manual=True, conflicts=conflicts),
+                        "请检查字数、敏感信息或已归档记录。每个角色或成员最多 30 条。")
                 result = "learn"
             elif op == "learnReview":
-                require(learning.decide(self.db,p.get("key"),p.get("action")), "这条经验已发生变化")
+                require(not remote and learning.decide(self.db,p.get("key"),p.get("action"),p.get("previous")), "记录或冲突已变化，请刷新后核对")
                 result = "learnReview"
             elif op == "assign" and p.get("id") is None:
                 self.assign(None,p)
@@ -709,7 +940,9 @@ class Store:
                 result = "template"
             elif op == "create":
                 require(not execute or not p.get("autoOnEnable"), "已开启执行，请直接选择是否自动领取")
-                result = self.create(p)
+                if delegated:
+                    p = dict(p, flow=self.policy()["version"])
+                result = self.create(p, local=not (remote or delegated))
             elif op == "policy":
                 words = clean(p.get("text"), 240)
                 mode = parse_policy(words)
@@ -720,6 +953,7 @@ class Store:
                     "请先试跑本次规则",
                 )
                 self.db.execute("INSERT INTO policy VALUES(?,?,?)", (current["version"] + 1, mode, words))
+                self.db.execute("UPDATE workflow_default SET review=? WHERE singleton=1", (mode,))
                 result = "policy"
             elif op == "agents" and p.get("id") is None:
                 step, names = team(p, prof.config(self.db)["templates"])
@@ -737,12 +971,13 @@ class Store:
                 )
                 if t["id"] != prof.TEAM:
                     t.setdefault("templates", {k: prof.template(k) for k in prof.GUIDES})
-                self.edit(t, p, execute)
+                self.edit(t, p, execute, local=not (remote or delegated))
                 if execute:
                     self.schedule(t)
                 self.db.execute("UPDATE tasks SET data=? WHERE id=?", (encode(t), t["id"]))
                 result = t["id"]
             self.db.execute("INSERT INTO requests VALUES(?,?)", (request, encode(result)))
+            self.db.execute("INSERT INTO request_payloads VALUES(?,?)", (request, digest))
             return result
 
     def assign(self, t, p):
@@ -762,7 +997,7 @@ class Store:
             else:
                 self.db.execute("INSERT OR REPLACE INTO agents VALUES(?,?)", (node, encode(tools)))
 
-    def edit(self, t, p, execute):
+    def edit(self, t, p, execute, *, local=True):
         op, step = p.get("op"), p.get("step")
         if step is not None:
             require(isinstance(step, str))
@@ -797,22 +1032,30 @@ class Store:
             question = clean(p.get("text"), 900)
             group = uuid.uuid4().hex
             independent = p.get("parallel") is True
+            side = p.get("side") is True
+            if side:
+                require(not independent and len(members) == 1 and p.get("confirmed") is True,
+                        "请确认一位成员承接临时任务")
             if independent:
                 require(2 <= len(members) <= len(SUPPORTED) and len({m.split(".")[0] for m in members}) == 1,
                         "并行征询需要同一节点的两至三名不同成员")
             addressed = {m.split(".")[0] for m in members}
-            if len(addressed) == 1:
-                learning.observe(self.db, next(iter(addressed)), re.sub(r"^[@＠][\w-]+\s*", "", question), key)
+            if local and len(addressed) == 1:
+                mention = re.match(r"^[@＠]([\w-]+)\s*", question)
+                name = prof.config(self.db)["people"][members[0]]
+                personal = len(members) == 1 and mention and prof.name_key(mention[1]) == prof.name_key(name)
+                learning.observe(self.db, next(iter(addressed)), question[mention.end():] if mention else question,
+                                 key, members[0] if personal else "")
             for member in members:
                 role, tool = member.split(".")
                 require(tool in self.available, "未找到所选成员的工具")
-                run = self.queue(t, "chat", role, question, tool)
+                run = self.queue(t, "chat", role, question, tool, side=side)
                 if independent:
                     self.db.execute("UPDATE runs SET seat=? WHERE id=?", (tool, run))
                 t["messages"].append(
                     dict(
                         group=uuid.uuid4().hex if independent else group,
-                        parallel=independent,
+                        parallel=independent, side=side,
                         meeting=len(members) > 1,
                         role=role,
                         member=member,
@@ -967,6 +1210,9 @@ class Store:
                 text=clean(p.get("text")), candidate=t["candidate"], reviewer=clean(p.get("reviewer"), 80)
             )
             if op == "pass":
+                if t.get("ownedLane"):
+                    require((self.check_evidence(t) or {}).get("status") == "passed",
+                            "请先在本机验证本次合并候选")
                 other = "qa" if step == "review" else "review"
                 require(
                     prof.name_key(done.get(other, {}).get("reviewer", "")) != prof.name_key(evidence["reviewer"]),
@@ -978,7 +1224,8 @@ class Store:
             else:
                 lane = p.get("lane")
                 require(lane in DEVELOPMENT and all(r["stage"] == "chat" for r in self.live(key)))
-                learning.observe(self.db, lane, clean(p.get("instruction")),key)
+                if local:
+                    learning.observe(self.db, lane, clean(p.get("instruction")),key)
                 self.flow(t, step, lane, "退回", clean(p.get("instruction")))
                 self.log(t, "退回 " + lane, dict(evidence=evidence, done=done))
                 t.setdefault("rework", {})[lane] = dict(
@@ -986,8 +1233,14 @@ class Store:
                     candidate=t["candidate"],
                     feedback=clean(p.get("instruction")),
                 )
+                if lane == "ui" and t.get("ownedLane") == "core":
+                    # Explicit rework happens on the owner after the remote lane has settled.
+                    t["ownedLane"] = "rework"
                 invalidate(t, [lane, "integrate", "qa", "review"])
         elif op == "decision":
+            if t.get("ownedLane"):
+                require((self.check_evidence(t) or {}).get("status") == "passed",
+                        "请先在本机验证本次合并候选")
             require(
                 "release" in options
                 and p.get("candidate") == t["candidate"]
@@ -1032,7 +1285,8 @@ class Store:
                 state = "queued"
             else:
                 require(state in ("queued", "paused", "running", "reserved"))
-                state = "stopping" if state in ACTIVE else "cancelled"
+                waiting = state == "reserved" and self._end_wait(r["id"], "cancelled")
+                state = "stopping" if state in ACTIVE and not waiting else "cancelled"
             self.db.execute(
                 "UPDATE runs SET status=?,ended=? WHERE id=?",
                 (state, int(time.time()) if state == "cancelled" else None, r["id"]),
@@ -1045,14 +1299,19 @@ class Store:
         else:
             raise ValueError("未知操作")
 
-    def reserve(self):
+    def reserve(self, *, resource_wait=False):
         with self.lock:
-            item = self.db.execute("""SELECT * FROM runs WHERE status='queued' AND seat NOT IN
+            # Skip idle writes, but never act on a read made before BEGIN IMMEDIATE.
+            # Another connection may reserve, pause or cancel the row in between.
+            eligible = """ FROM runs WHERE status='queued' AND seat NOT IN
                 (SELECT seat FROM runs WHERE status IN ('reserved','running','stopping','unknown'))
-                ORDER BY rowid LIMIT 1""").fetchone()
-            if not item:
+                ORDER BY rowid LIMIT 1"""
+            if not self.db.execute("SELECT 1" + eligible).fetchone():
                 return None
             with self.tx():
+                item = self.db.execute("SELECT *" + eligible).fetchone()
+                if not item:
+                    return None
                 t = self.get(item["task"])
                 item = dict(item)
                 if item["stage"] == "chat":
@@ -1062,6 +1321,11 @@ class Store:
                 self.db.execute(
                     "UPDATE runs SET status='reserved',input=? WHERE id=?", (item["input"], item["id"])
                 )
+                if resource_wait:
+                    item["attempt"] = self._wait_for_resource(item["id"])
+                    item["retried"] = bool(self.db.execute(
+                        "SELECT 1 FROM dispatch_attempts WHERE run=? AND state='busy'", (item["id"],)
+                    ).fetchone())
                 self.log(t, "已领取，等待启动记录 · " + item["stage"], item["id"])
                 return dict(item)
 
@@ -1078,6 +1342,7 @@ class Store:
             self.db.execute(
                 "UPDATE runs SET status='running',pid=?,started=? WHERE id=?", (pid, int(time.time()), run)
             )
+            self.db.execute("UPDATE dispatch_attempts SET state='started' WHERE run=? AND state='dispatching'", (run,))
             task = self.get(r["task"])
             if r["stage"] != "chat" and task["rev"] == r["rev"]:
                 stage = r["stage"]
@@ -1096,6 +1361,7 @@ class Store:
             r = self.db.execute("SELECT * FROM runs WHERE id=?", (run,)).fetchone()
             if not r or r["status"] not in ("running", "reserved", "stopping"):
                 return False
+            self._end_wait(run, "aborted")
             t = self.get(r["task"])
             stage = r["stage"]
             ctx = json.loads(r["input"])
@@ -1150,12 +1416,17 @@ class Store:
             if state == "returned":
                 if stage == "chat":
                     msg = next(m for m in t["messages"] if m["id"] == run)
-                    self.flow(t, msg["role"], msg.get("peer", "lead"), "答复" if msg.get("peer") else "回复",
+                    label = "答复" if msg.get("peer") else "临时交付" if msg.get("side") else "回复"
+                    self.flow(t, msg["role"], msg.get("peer", "lead"), label,
                               result["text"], msg.get("member"))
                 else:
                     self.flow(t, stage, "lead", "候选返回" if member else "已返回", result["text"], stage + "." + r["tool"])
             elif stage == "chat":
                 msg = next(m for m in t["messages"] if m["id"] == run)
+                if state == "failed":
+                    msg["error"] = error or "本次未收到有效回复，请检查成员工具后重试。"
+                if msg.get("side"):
+                    self.flow(t, msg["role"], "lead", "临时任务中断", error or "已停止", msg["member"])
                 if msg.get("peer"):
                     self.flow(t, msg["role"], msg["peer"], "补问中断", error or "已停止", msg["member"])
             elif stage != "chat" and state in ("failed", "cancelled") and r["rev"] == t["rev"]:
@@ -1278,6 +1549,8 @@ class Store:
                 t["ready"] = allowed(t)
                 t["templates"] = {**{k: prof.template(k) for k in prof.GUIDES}, **t.get("templates", {})}
                 t.pop("before")
+                for private in ("delegation", "partner", "imported"):
+                    t.pop(private, None)
                 t["agents"] = {**{k: [TOOLS.get(k, "claude")] for k in prof.GUIDES}, **t.get("agents", {})}
                 t["choices"] = {
                     k: [dict(id=c["id"], tool=c["tool"], text=c["text"]) for c in v]
@@ -1311,6 +1584,27 @@ class Store:
                             event["archived"] = archived["text"]
                     t["events"].append(event)
                 tasks.append(t)
+            if local_files and any(t.get("candidate") for t in tasks) and self.db.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='local_checks'"
+            ).fetchone():
+                # Check runs are append-only and serialized. Revisit the mutable tail,
+                # not every historical source bundle and log on every UI refresh.
+                cursor, index = getattr(self, "_candidate_checks", (0, {}))
+                keys = ("task", "rev", "base", "candidate")
+                fields = keys + ("status", "commands", "exitCode", "sourceSha256", "updated")
+                for rowid, data in self.db.execute(
+                    "SELECT rowid,data FROM local_checks WHERE rowid>=? ORDER BY rowid", (cursor,)
+                ):
+                    check = json.loads(data)
+                    cursor = rowid if check.get("status") == "running" else rowid + 1
+                    if check.get("candidate"):
+                        key = tuple(check.get(k) for k in keys)
+                        index[key] = {k: check[k] for k in fields if k in check}
+                self._candidate_checks = cursor, index
+                for t in tasks:
+                    key = (t["id"], t["rev"], t["base"], t["candidate"])
+                    if key in index:
+                        t["candidateCheck"] = dict(index[key])
             runs = [
                 dict(r)
                 for r in self.db.execute("""SELECT id,task,rev,stage,tool,seat,status,queued,

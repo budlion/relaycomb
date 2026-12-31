@@ -146,7 +146,7 @@ def agent(tool, folder, goal, paths, stop):
         args=[binary,"--mode","accept-edits","--sandbox","--disable-slash-commands",
               "--input-format","stream-json","--output-format","stream-json","--print-timeout",f"{MODEL_TIMEOUT}s","-p",""]
         data=(json.dumps(dict(event="user",message=dict(role="user",content=prompt)))+"\n").encode()
-    code, text=invoke(args,folder,stop,MODEL_TIMEOUT,env,data)
+    code, text=invoke(args,folder,stop,MODEL_TIMEOUT,env,data,model=tool)
     if code or tool=="agy" and not re.search(r'"status"\s*:\s*"SUCCESS"',text):
         if re.search("401|unauthorized|not logged|sign in|login required",text,re.I):
             raise ValueError("工具未登录")
@@ -266,6 +266,8 @@ def develop(root, spec, stop, update):
                         agent(tool,work,spec["goal"],assigned,stop)
                         break
                     except ValueError as error:
+                        if str(error).startswith(("运行超时", "网络连接失败", "服务暂不可用")):
+                            raise ValueError("调用结果未知，请核实后再重试，可能重复计费。") from error
                         if attempt == 2 or not transient_failure(error):
                             raise
                         record(tool,"running",message=f"{error}，{RETRY_DELAY} 秒后自动重试")
@@ -306,6 +308,12 @@ def develop(root, spec, stop, update):
             isolated(check,"apply","-",data=patch.encode())
         except ValueError:
             raise ValueError("集成冲突，未交付") from None
+        # Only explicit, server-derived split candidate additions may extend this manifest.
+        if spec.get("inputPatch") and not owners:
+            for name in spec.get("additions", []):
+                if name in before or not writable(name) or not NAME.fullmatch(name) or name not in spec["paths"]:
+                    raise ValueError("新增文件未获分配")
+                before[name] = None
         validate(check,before,flat if owners else [n for n in before if Path(n).suffix in SOURCE
                                                  and not TEST.search(n) and Path(n).name not in PROTECTED])
         update(stage="独立复测",patch=patch,sha256=hashlib.sha256(patch.encode()).hexdigest())

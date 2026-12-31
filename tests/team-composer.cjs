@@ -396,6 +396,28 @@ async function check(page) {
     calls.filter((p) => p.op === 'ask').map((p) => p.members),
     [['pm.agy'], ['design.agy']],
   );
+  await enter('@IvyQA 记住断网时保存阅读位置');
+  await get('textarea[name=experience]').waitFor();
+  await get('[data-learn=save]').click();
+  await get('[data-learn=approve]').click();
+  await get('[data-learn=pause]').waitFor();
+  assert.equal(calls.find(p => p.op === 'learn').member, 'pm.agy');
+  await get('dialog[open] [data-act=close]').click();
+  await get('dialog[open]').waitFor({state:'hidden'});
+  await enter('@IvyQA 搜索记忆 离线');
+  await get('.learning-entry').waitFor();
+  assert.equal(await get('[name=memoryScope]').inputValue(), 'pm.agy');
+  assert.equal(calls.filter(p => p.op === 'memorySearch').at(-1).member, 'pm.agy');
+  await capture('personal-recall');
+  await get('dialog[open] [data-act=close]').click();
+  await get('dialog[open]').waitFor({state:'hidden'});
+  await enter('@产品经理 搜索知识库 离线');
+  await get('.learning-feedback').waitFor({state:'attached'});
+  await page.waitForFunction(() => document.querySelector('.role-learning')?.textContent.includes('没有匹配'));
+  assert.equal(await get('[name=memoryScope]').inputValue(), '');
+  await get('dialog[open] [data-act=close]').click();
+  await get('dialog[open]').waitFor({state:'hidden'});
+  console.log('PASS personal correction, approval, retrieval and role isolation through composer');
   await enter('@UnknownQA 想请教一下');
   assert((await command.inputValue()).includes('UnknownQA'));
   assert.equal(count('ask'), 2);

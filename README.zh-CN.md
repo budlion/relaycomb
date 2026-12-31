@@ -1,5 +1,7 @@
 # RelayComb
 
+**[RelayComb 7.0.0 Beta 3 · Mac](https://github.com/budlion/relaycomb/releases/tag/v7.0.0-beta.3)** · 适用于 Apple 芯片、macOS 14 及以上。RelayComb Team 已更名为 RelayComb，沿用原工作台数据。如果已有同名 RelayComb.app，请将测试版放在单独的文件夹中。正式版更新渠道不变。
+
 **[团队工作台 · Mac 6.0.0](https://github.com/budlion/relaycomb/releases/tag/team-v6.0.0)** · [体验离线示例](docs/Team.md)，或在源码目录执行 `./relaycomb team --project .`。源码版需手动开启模型调用，开启后不限次数，可能产生费用。Mac 工作台中可随时切换至原监控。在常驻对话框直接 @节点、角色或成员。支持中文与系统听写、项目检查、角色库和经验复核。两台 Mac 可通过可信 SSH 主机或独立 TLS 中继协作。
 
 **[下载 Android 正式版](https://github.com/budlion/relaycomb/releases/download/v5.9.0/RelayComb-5.9.0-android.apk)** · [自动更新](android/README.md#自动更新) · [扫码登录](android/README.md#扫码登录) · [离线体验折叠屏](https://github.com/budlion/relaycomb/releases/download/v5.9.0/Foldable.html)。展开后原画布延伸到内屏，保留当前任务和回放位置。

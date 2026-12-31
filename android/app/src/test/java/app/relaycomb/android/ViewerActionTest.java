@@ -4,12 +4,12 @@ import static org.junit.Assert.assertEquals;
 import org.junit.Test;
 
 public final class ViewerActionTest {
-    private static final String[] VALID_URLS = {"relaycomb://viewer/switch", "relaycomb://viewer/updates", "relaycomb://viewer/theme"};
+    private static final String[] VALID_URLS = {"relaycomb://viewer/switch", "relaycomb://viewer/updates", "relaycomb://viewer/theme","relaycomb://viewer/team"};
 
     @Test
     public void resolvesExactUrlsAndUpdateGate() {
-        ViewerAction[] withUpdate = {ViewerAction.SWITCH, ViewerAction.UPDATES, ViewerAction.THEME};
-        ViewerAction[] noUpdate = {ViewerAction.SWITCH, ViewerAction.NONE, ViewerAction.THEME};
+        ViewerAction[] withUpdate = {ViewerAction.SWITCH, ViewerAction.UPDATES, ViewerAction.THEME, ViewerAction.TEAM};
+        ViewerAction[] noUpdate = {ViewerAction.SWITCH, ViewerAction.NONE, ViewerAction.THEME, ViewerAction.TEAM};
         for (int i = 0; i < VALID_URLS.length; i++) {
             assertEquals(VALID_URLS[i], withUpdate[i], ViewerAction.resolve(VALID_URLS[i], true, true, true, false, true));
             assertEquals(VALID_URLS[i], noUpdate[i], ViewerAction.resolve(VALID_URLS[i], true, true, true, false, false));
@@ -33,7 +33,7 @@ public final class ViewerActionTest {
     @Test
     public void returnsNoneForNullAndVariants() {
         String[] invalid = {
-            null, "", " ", "relaycomb://viewer", "relaycomb://viewer/", "relaycomb://viewer/other",
+            null, "", " ", "relaycomb://viewer/team?host=example", "relaycomb://viewer", "relaycomb://viewer/", "relaycomb://viewer/other",
             "relaycomb://viewer/switch/", "relaycomb://viewer/switch?a=1", "relaycomb://viewer/switch#h",
             "relaycomb://viewer/SWITCH", "relaycomb://VIEWER/updates", "RELAYCOMB://viewer/theme",
             " relaycomb://viewer/updates", "relaycomb://viewer/theme ", "https://viewer/switch", "relaycomb://other/switch"

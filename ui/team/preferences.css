@@ -9,7 +9,7 @@
   --cp-line-strong: light-dark(rgba(15, 23, 28, 0.17), rgba(255, 255, 255, 0.18));
   --cp-fg: light-dark(#15181b, #edf0f2);
   --cp-muted: light-dark(#5f6971, #9aa4ad);
-  --cp-accent: light-dark(#0f766e, #2dd4bf);
+  --cp-accent: var(--teal);
   --cp-accent-soft: light-dark(rgba(15, 118, 110, 0.1), rgba(45, 212, 191, 0.14));
   --cp-accent-fg: light-dark(#ffffff, #072220);
   --cp-shadow: light-dark(0 18px 48px rgba(15, 23, 28, 0.16), 0 24px 60px rgba(0, 0, 0, 0.56));
@@ -465,15 +465,26 @@
     border-right: 0;
     border-bottom: 1px solid var(--cp-line);
   }
+  .cp-dialog .cp-header {
+    position: absolute;
+    top: 6px;
+    right: 10px;
+    border: 0;
+    padding: 0;
+  }
+  .cp-dialog .cp-header-project { display: none; }
   .cp-dialog .cp-nav {
-    flex-direction: row;
-    overflow-x: auto;
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0,1fr)) auto;
     gap: 4px;
   }
   .cp-dialog .cp-tab {
     width: auto;
     flex: none;
-    padding: 6px 10px;
+    padding: 6px 4px;
+    justify-content: center;
+    text-align: center;
+    white-space: nowrap;
   }
   .cp-dialog .cp-body {
     padding: var(--panel-gap);
@@ -490,3 +501,8 @@
 
 /* Keep keyboard focus inside the scrolling strip. */
 .cp-dialog .cp-tab:focus-visible { outline-offset: -2px; }
+
+.cp-dialog:has(#cp-tab-project[aria-selected=true]) .cp-header-project { visibility: hidden; }
+@media (max-width: 370px) {
+  .cp-dialog .cp-nav { grid-template-columns: repeat(2,minmax(0,1fr)); }
+}

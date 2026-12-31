@@ -66,6 +66,62 @@ class T(unittest.TestCase):
             self.assertEqual([x["status"] for x in tl.items(db)], ["approved", "pending"])
             db.close()
 
+    def test_evidence_review_and_forget_across_projects(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "first.db")
+            db = sqlite3.connect(path)
+            phrase = "以后优先使用原生控件"
+            key = tl.observe(db, "design", phrase, "T-1")
+            self.assertFalse(tl.decide(db, key, "pin"))
+            self.assertIsNone(tl.observe(db, "design", phrase + "。", "T-2"))
+            self.assertIsNone(tl.suggest(db, "design", phrase + ".", "T-3"))
+            self.assertEqual(tl.active(db, "design"), [])
+            self.assertTrue(tl.decide(db, key, "approve"))
+            db.commit()
+            db.close()
+            db = sqlite3.connect(path)
+            item, = tl.items(db)
+            self.assertEqual((item["mentions"], item["source"], item["last_source"]), (2, "T-1", "T-2"))
+            self.assertEqual(tl.active(db, "design"), [phrase])
+            self.assertEqual(tl.active(db, "pm"), [])
+            self.assertEqual(tl.active(self.db, "design"), [])
+            self.assertTrue(tl.decide(db, key, "pin"))
+            tl.observe(db, "design", phrase, "T-3")
+            self.assertEqual(tl.items(db)[0]["mentions"], 3)
+            self.assertTrue(tl.decide(db, key, "pause"))
+            self.assertFalse(tl.items(db)[0]["pinned"])
+            self.assertFalse(tl.decide(db, key, "pause"))
+            tl.observe(db, "design", phrase, "T-4")
+            self.assertEqual(tl.active(db, "design"), [])
+            self.assertTrue(tl.decide(db, key, "delete"))
+            self.assertEqual(tl.items(db), [])
+            self.assertEqual(db.execute("SELECT * FROM team_learning_signals").fetchall(), [])
+            self.assertNotEqual(tl.observe(db, "design", phrase, "T-5"), key)
+            self.assertEqual(tl.items(db)[0]["mentions"], 1)
+            db.close()
+
+    def test_old_approvals_ranked_consistently_and_bounded(self):
+        db = self.db
+        db.execute("CREATE TABLE team_learning(id TEXT PRIMARY KEY, role TEXT, text TEXT,"
+                   " source TEXT, status TEXT, created INTEGER)")
+        for n in range(7):
+            db.execute("INSERT INTO team_learning VALUES(?, 'dev', ?, 'T-1', 'approved', ?)",
+                       (str(n), f"每次检查规则{n}", n))
+        self.assertNotIn("每次检查规则0", tl.active(db, "dev"))
+        tl.observe(db, "dev", "每次检查规则０", "T-2")
+        self.assertEqual(tl.active(db, "dev")[0], "每次检查规则0")
+        self.assertTrue(tl.decide(db, "1", "pin"))
+        self.assertEqual(tl.active(db, "dev")[0], "每次检查规则1")
+        self.assertTrue(tl.decide(db, "1", "unpin"))
+        for n in range(1, 6):
+            self.assertTrue(tl.decide(db, str(n), "pin"))
+        self.assertFalse(tl.decide(db, "0", "pin"))
+        projected = sorted((x for x in tl.items(db) if x["active"]), key=lambda x: x["rank"])
+        self.assertEqual(tl.active(db, "dev"), [x["text"] for x in projected])
+        self.assertEqual(len(projected), 5)
+        self.assertIsNotNone(tl.observe(db, "dev", "每次不要检查规则0", "T-3"))
+        self.assertIsNone(tl.observe(db, "dev", "记住 to\u200bken 是 x", "T-4"))
+
     def test_bound_newest(self):
         db = self.db
         ids = [tl.suggest(db, "dev", "规则编号%d保持简短" % n, "@team") for n in range(31)]

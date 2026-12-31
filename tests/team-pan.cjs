@@ -54,6 +54,24 @@ async function main() {
     const page = await browser.newPage({ reducedMotion: 'reduce', viewport: { width: 2500, height: 1080 } });
     page.setDefaultTimeout(20000);
     await checkPan(page, url);
+    const fold = await browser.newPage({viewport:{width:360,height:800},hasTouch:true,isMobile:true});
+    await fold.goto(url);
+    await fold.fill('#dock textarea','保留未发草稿');
+    for (const width of [884,360,1024]) {
+      await fold.setViewportSize({width,height:884});
+      if (width === 360) await fold.tap('[data-desk=work]');
+      await fold.waitForFunction(() => {
+        const port = document.querySelector('#canvas .rc6g-port');
+        if (!port?.clientWidth) return false;
+        const frame = port.getBoundingClientRect();
+        const node = port.querySelector('[data-stage=lead]').getBoundingClientRect();
+        return node.left >= frame.left && node.right <= frame.right &&
+          node.top >= frame.top && node.bottom <= frame.bottom;
+      }, null, {timeout:5000});
+      if (width === 360) await fold.tap('[data-desk=chat]');
+      assert.equal(await fold.inputValue('#dock textarea'),'保留未发草稿');
+    }
+    await fold.close();
     const activity = page.locator('#canvas .rc6g-activity');
     await page.click('#lens [data-desk=close]');
     await activity.locator('summary').click();

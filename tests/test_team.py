@@ -60,6 +60,9 @@ class Team(unittest.TestCase):
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
+        env = patch.dict(os.environ, RELAYCOMB_CONFIG_DIR=str(Path(folder.name) / "config"))
+        env.start()
+        self.addCleanup(env.stop)
         self.root = Path(folder.name) / "fixture"
         self.root.mkdir()
         git(self.root, "init", "-q")
@@ -155,6 +158,9 @@ class Team(unittest.TestCase):
         for part in ("Claude Code", "登录", "退出码 1"):
             self.assertIn(part, reason)
         self.assertNotIn("private-marker", json.dumps(self.t()))
+        from fs_team_resources import snapshot, control
+        self.assertIn("登录", snapshot()["providers"]["claude"]["reason"])
+        control("claude", False)
         cli.write_text("""#!/bin/sh
 case "$*" in *--model*|*--effort*) exit 2;; esac
 echo '{"result":"ready"}'
@@ -214,7 +220,7 @@ printf "%s" '{"type":"result","result":"# 标题\\n\\n**正文**"}'
 
     def test_design_errors_are_specific_and_retryable(self):
         self.do("pm")
-        for reply, reason in ((" \n\t", "为空"), ("设" * 22000, "66000.*65536")):
+        for reply, reason in ((" \n\t", "为空"), ("设" * 666667, "2000001.*2000000")):
             r = self.launch("design")
             self.assertEqual("failed", self.store.finish(r["id"], reply))
             task = self.store.view()["tasks"][0]
@@ -226,14 +232,12 @@ printf "%s" '{"type":"result","result":"# 标题\\n\\n**正文**"}'
         self.assertNotIn("design", self.t()["problems"])
 
     def test_output_limits_are_stage_specific_utf8_bytes(self):
-        document = "设" * 21845 + "x"
-        for stage in ("pm", "design", "tech", "art"):
+        report = "验" * 5185 + "x"
+        self.assertEqual(len(report.encode()), 15556)
+        self.assertEqual(output_for("qa", report, {})["text"], report)
+        document = "设" * 24000
+        for stage in ("pm", "design", "tech", "art", "qa", "review", "chat", "role_custom"):
             self.assertEqual(document, output_for(stage, document, {})["text"])
-            with self.assertRaisesRegex(StageOutputError, "65537.*65536"):
-                output_for(stage, document + "x", {})
-        for stage in ("chat", "role_custom", "qa", "review", "handoff", "impact"):
-            with self.assertRaisesRegex(StageOutputError, "12001.*12000"):
-                output_for(stage, "设" * 4000 + "x", {})
         for stage in ("core", "ui"):
             ctx = dict(files={"a.py": "old"})
             with self.assertRaisesRegex(StageOutputError, "144001.*144000"):
@@ -323,6 +327,19 @@ printf "%s" '{"type":"result","result":"# 标题\\n\\n**正文**"}'
         self.send("reconcile", run=a["id"], confirmed=True)
         self.assertIsNone(self.store.reserve())
         self.do("pm")
+
+    def test_long_member_reply_and_side_delivery(self):
+        from fs_team_worker import prompt
+        text = "图" * 6674 + "!"
+        self.assertEqual(len(text.encode()), 20023)
+        for side in (False, True):
+            self.send("ask", roles=["design"], text="重新生成设计图，交付 png", side=side, confirmed=side)
+            run = self.store.reserve()
+            self.store.started(run["id"], 10)
+            if side:
+                self.assertIn("exports this SVG to PNG", prompt("chat", json.loads(run["input"])))
+            self.assertEqual(self.store.finish(run["id"], text), "returned")
+            self.assertEqual(self.t()["messages"][-1]["answer"], text)
 
     def test_late_chat_and_change(self):
         self.plan()
@@ -454,7 +471,7 @@ printf "%s" '{"type":"result","result":"# 标题\\n\\n**正文**"}'
         self.assertIn("+revised data", self.t()["done"]["integrate"]["patch"])
 
     @patch.object(fs_team, "RETRY_DELAY", 0)
-    def test_auto_retry_timeout_only_once(self):
+    def test_timeout_does_not_replay_accepted_work(self):
         self.assertEqual(Transport().timeout, 7200)
         calls = []
         class Worker:
@@ -465,10 +482,59 @@ printf "%s" '{"type":"result","result":"# 标题\\n\\n**正文**"}'
         self.send("run", step="pm")
         run = self.store.reserve()
         fs_team.Host(self.store, Worker()).process(run, threading.Event())
-        self.assertEqual(len(set(calls)), 2)
+        self.assertEqual(len(calls), 1)
+        self.assertIn("结果未知", self.t()["problems"]["pm"])
         self.assertIn("7200", self.t()["problems"]["pm"])
         for reason in ("已停止执行。", "账号权限不足", "登录失效", "服务商限流或余额不足"):
             self.assertFalse(fs_team.transient_failure(fs_team.ToolFailure(reason)))
+
+    def test_independent_side_task_and_consultation(self):
+        with self.assertRaises(ValueError):
+            self.send("ask", roles=["design"], side=True, text="画图")
+        calls = []
+
+        class Worker:
+            def call(self, tool, stage, ctx, key, started, stop):
+                started(42)
+                calls.append(ctx)
+                if ctx.get("asking_role"):
+                    return "保持离线可用", ""
+                if ctx.get("peer_reply"):
+                    return "已交付离线图", ""
+                return '{"ask_role":"pm","question":"断网怎么办？"}', ""
+
+        host = fs_team.Host(self.store, Worker())
+        host.start()
+        try:
+            self.send("ask", roles=["design"], side=True, confirmed=True, text="临时任务，画一张图")
+            host.wake.set()
+            for _ in range(100):
+                with self.store.lock:
+                    if not self.store.live(self.id):
+                        break
+                time.sleep(.05)
+        finally:
+            host.close()
+        t = self.t()
+        self.assertEqual(t["done"], {})
+        self.assertEqual(len(calls), 3)
+        self.assertEqual(calls[1]["asking_role"], "design")
+        self.assertNotIn("peer_roles", calls[1])
+        self.assertEqual(calls[2]["peer_reply"]["answer"], "保持离线可用")
+        self.assertEqual(t["messages"][0]["answer"], "已交付离线图")
+        self.assertEqual([f["label"] for f in t["flows"] if f["label"] != "执行中"],
+                         ["临时任务", "补问", "答复", "临时交付"])
+        self.send("ask", roles=["design"], text="继续")
+        r = self.store.reserve()
+        ctx = json.loads(r["input"])
+        self.assertEqual(ctx["prior_consultations"][0]["answer"], "保持离线可用")
+        self.assertEqual(ctx["history"][0]["answer"], "已交付离线图")
+        self.store.started(r["id"], 42)
+        self.store.finish(r["id"], "好的")
+        self.send("ask", roles=["pm"], text="你的记忆")
+        ctx = json.loads(self.store.reserve()["input"])
+        self.assertNotIn("prior_consultations", ctx)
+        self.assertNotIn("已交付离线图", str(ctx))
 
     def test_peer_exchange_returns_to_origin_without_private_chat(self):
         self.send("ask", roles=["design"], text="private")
@@ -510,6 +576,16 @@ printf "%s" '{"type":"result","result":"# 标题\\n\\n**正文**"}'
         self.assertEqual([(f["from"],f["to"]) for f in t["flows"] if f["label"] in ("补问","答复")],
                          [("pm","design"),("design","pm")])
         self.assertEqual(t["messages"][-1]["peer"], "pm")
+
+    def test_chat_error_does_not_fail_workflow(self):
+        self.send("ask", roles=["design"], text="帮我解释视觉设计")
+        r = self.store.reserve()
+        self.store.started(r["id"], 42)
+        self.store.finish(r["id"], error="工具不可用，请检查登录。")
+        t = self.store.view()["tasks"][0]
+        self.assertEqual(t["messages"][-1]["error"], "工具不可用，请检查登录。")
+        self.assertNotIn("design", t["problems"])
+        self.assertNotIn("design", t["done"])
 
     def test_chat_reads_only_previous_same_thread_replies_on_claim(self):
         self.send("ask", roles=["design"], text="private")

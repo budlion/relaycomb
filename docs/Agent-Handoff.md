@@ -102,3 +102,24 @@ Base b451b31. Local implementation and isolated verification only. No external p
 Codex selected versioned, project-local JSON overlays after independent Claude Code and Antigravity reviews of synthetic examples. Both called for strict fields, confirmation and immutable request snapshots. Keeping host scheduling and approval gates avoids giving imported files executable privileges. Arbitrary graph code and automatic remote installation are out of scope.
 
 Registry owns validation, persistence and task snapshots. UI owns the template manager. Codex integrates host access, chat routing, request selection, packaging and release. Acceptance covers offline import, update conflict, removal, restart, project isolation, remote denial, queued role instructions and built-in Godot restoration in test_team_plugins.py and team-plugins.cjs. Release remains an independent preview.
+
+### Team 6.1 mobile workspace
+
+Scope is remote Team access on iPad and Android, including foldables. Codex owns the contract, browser layout and integration. Native owners cover the Mac pairing sheet and each mobile client. Claude Code recommended a restricted embedded SSH host with fingerprint pinning instead of requiring a system account. Antigravity recommended one-minute invitations, reconnection and posture-aware layout. Codex retained both constraints and chose a random per-grant device secret over persistent client key enrollment for consistent mobile support. No project bearer in the invitation. No general SSH shell. Public routing and concurrent device sharing are out of scope.
+
+- M1. From a trusted host project scan an invitation and approve. Reject a changed fingerprint, a declined request or an expired code.
+- M2. Register one task, reconnect and repeat its request ID. Expect one task. Reject approval from the guest and invalidate the bearer on revocation.
+- M3. Type a draft, fold, unfold and rotate. Keep the input and graph on opposite sides of a separating hinge when there is room. Return to single-pane navigation at phone width.
+- M4. Before distribution, repeat on physical devices with camera, background/foreground recovery, keyboard and screen reader. Simulator builds and synthetic hinge rectangles do not count as hardware evidence.
+
+Run Go tests with the race detector in macOS/TeamSSH. Run tests/team-mobile-ssh.py with AsyncSSH installed. To include browser checks provide TEAM_MOBILE_BROWSER pointing to Chromium and Playwright on the Node module path. The fixture listens only on loopback.
+
+### Q61 shared execution queue
+
+Claude Code and Antigravity both proposed a separate coordinator with durable tickets and process recovery. Codex chose direct SQLite transactions between project hosts to avoid another service. Each model invocation releases its own ticket before requesting peer input. The queue stores process and tool metadata only. Validate cross-host fairness, cancelled waits, window limits, active children after host exit, project isolation and visibility in the existing overview. Cancelled waiters must never launch.
+
+### 6.1 candidate M1 and subsequent M2 work
+
+Codex chose to restore proven unlaunched waits and leave ambiguous launches for human reconciliation. Claude recommended a single controller with idempotency and escalating provider backoff. Antigravity recommended evidence before approval and a compact, stable top action. Keep the SSH boundary, existing report tabs and Mac release authority. A login failure requires explicit resume. Test isolated crash, cancel, stale Git, report revision, cross-project suspension and lease expiry. Hardware and participant studies are outside the current local acceptance scope.
+
+For M2 both contributors recommended additive local coordination and explicit authorization. Claude favored pulling status over SSH, Antigravity favored cost previews and a staged rollout. Codex chose opt-in, scoped plan approval bound to one immutable revision, never release. Prefer bounded priority over strict priority to avoid starvation. Keep optional fleet reporting separate from execution. Never treat a submitted job as a measured provider charge.

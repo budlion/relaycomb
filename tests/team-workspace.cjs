@@ -17,6 +17,32 @@ async function main() {
       }),
     ]);
     assert(/^http:\/\/127\.0\.0\.1:\d+\/#[-\w]+$/.test(url));
+    const empty = await browser.newPage({ reducedMotion: 'reduce' });
+    await empty.route('**/state', async route => {
+      const response = await route.fetch();
+      if (response.status() !== 200) return route.fulfill({ response });
+      const json = await response.json();
+      await route.fulfill({ response, json: { ...json, tasks: [], writable: true, preview: 'project' } });
+    });
+    await empty.goto(url);
+    for (const width of [1300, 390]) {
+      await empty.setViewportSize({ width, height: 800 });
+      await empty.waitForSelector('.thread h2');
+      const [menu, title, hint, action] = await empty.evaluate(() =>
+        ['.desk-title svg', '.thread h2', '.thread p', '.thread button']
+          .map(selector => document.querySelector(selector).getBoundingClientRect().left));
+      assert.equal(title, menu + 2); // The menu glyph has a 2px inset.
+      assert.equal(title, hint);
+      assert.equal(title, action);
+      await empty.click('.desk-title');
+      await empty.waitForSelector('#modalTitle:focus');
+      await empty.keyboard.press('Tab');
+      assert.ok(await empty.locator('#modal .split [data-act=close]:focus-visible').isVisible());
+      await empty.keyboard.press('Escape');
+      await empty.waitForSelector('#modal', { state: 'hidden' });
+    }
+    await empty.close();
+
     const page = await browser.newPage({ reducedMotion: 'reduce', viewport: { width: 1440, height: 860 } });
     page.setDefaultTimeout(4000);
 
@@ -90,6 +116,17 @@ async function main() {
     await page.keyboard.press('Escape');
     await page.click('#lens [data-desk=close]');
     assert.equal(await page.locator('#canvas .rc6g-action').count(), 0);
+    const lookup = page.locator('#dock textarea');
+    let asks = 0;
+    page.on('request', r => {
+      if (r.method() === 'POST' && r.url().endsWith('/command') && r.postDataJSON().op === 'ask') asks++;
+    });
+    await lookup.fill('@设计师 给我看一下设计图');
+    await lookup.press('Enter');
+    await page.locator('.viewer-is-image img').evaluate(img => img.decode());
+    assert.equal(asks,0);
+    await shot('design-lookup');
+    await page.locator('.viewer-tab [aria-label^="关闭"]').first().click();
     await page.click('#canvas [data-stage="design"]');
     await page.click('#lens .delivery > summary');
     await page.click('#lens [data-act="outputs:design"]');
@@ -133,6 +170,8 @@ async function main() {
     await input.fill('');
     await page.click('#top [data-desk=overview]');
     for (const [index, kind] of ['md', 'pdf', 'image', 'page', 'html'].entries()) {
+      const examples = page.locator('#overview details[data-group=examples]:not([open]) summary');
+      if (await examples.isVisible()) await examples.click();
       await page.click('[data-desk="example:' + index + '"]');
       await page.waitForSelector('.viewer-is-' + kind);
       if (kind === 'page') {
@@ -330,6 +369,40 @@ async function main() {
     await app.click('#cp-tab-shortcuts');
     assert.equal(await app.locator('#cp-panel-shortcuts h4').count(),3);
     await app.close();
+
+    // A native host must replace the second toolbar without losing its commands.
+    const host = await browser.newPage({viewport:{width:820,height:700}});
+    host.on('pageerror', e => errors.push(e.message));
+    host.setDefaultTimeout(5000);
+    await host.addInitScript(() => {
+      window.teamUnifiedToolbar = true;
+      document.addEventListener("DOMContentLoaded", () => document.documentElement.classList.add("native-team"));
+    });
+    await host.goto(url);
+    await host.waitForSelector('.team-unified .thread');
+    const command = name => host.evaluate(name => window.teamToolbar(name), name);
+    for (const width of [820, 1300]) {
+      await host.setViewportSize({width,height:700});
+      assert.equal(await host.locator('#top').isVisible(), false);
+      assert.equal((await host.locator('#conversation').boundingBox()).y, 52);
+      await command('tasks');
+      await host.waitForSelector('#modalTitle:focus');
+      await command('preferences');
+      assert.equal(await host.locator('dialog[open]').count(), 1);
+      await host.keyboard.press('Escape');
+      await command('preferences');
+      await host.waitForSelector('.cp-dialog[open]');
+      await host.keyboard.press('Escape');
+      await command('classic');
+      await host.waitForSelector('.shell:not(.workbench)');
+      await command('graph');
+      await command('chat');
+      await host.waitForSelector('.workbench');
+    }
+    await command('new');
+    await host.waitForSelector('dialog[open] textarea');
+    await host.keyboard.press('Escape');
+    await host.close();
 
     // Simulate the local WK bridge, with no permission to start a model.
     assert.equal(await page.locator('[data-desk=requestCalls]').count(), 0);

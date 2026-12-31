@@ -1,4 +1,4 @@
-import {approvalHint, documentTitle, insights} from './review-insights.js';
+import {approvalHint, documentTitle, insights, deliveryReport} from './review-insights.js';
 import { draftMap, hasJournal, beforeDraftFlush } from './drafts.js';
 import { laneEvidence } from './lanes.js';
 import { createViewer } from './viewer.js';
@@ -32,7 +32,6 @@ export function createWorkspace({
   btn,
   tiny,
   titles,
-  statuses,
   task,
   active,
   who,
@@ -49,7 +48,9 @@ export function createWorkspace({
   navigate,
   openSetup,
   openLibrary,
+  openPlugins,
   localOwner,
+  executing, waitingForResource, runStatus, resourceSummary, resourceDetails,
   autoControl,
   quickAsk,
   importSuggestion,
@@ -194,6 +195,7 @@ export function createWorkspace({
   function restoreDocument(t, ref) {
     const doc = artifacts.find(doc => doc.id === ref.id && doc.revision === ref.revision);
     if (doc) return doc;
+    if (getData().remote) return;
     // History lives in the event store. Resolve only event numbers owned by this task.
     let parts;
     try { parts = JSON.parse(ref.id); } catch { return; }
@@ -237,6 +239,7 @@ export function createWorkspace({
   );
   function preferences() {
     openPreferences({
+      getDiagnostics: getData,
       project: getData().project,
       access,
       writable: getData().writable,
@@ -249,6 +252,7 @@ export function createWorkspace({
       },
       onAction(op) {
         if (op === 'initialize' && localOwner()) return openSetup();
+        if (op === 'plugins') return openPlugins();
         if (op === 'library') return openLibrary();
         if (op === 'recipe') {
           dismiss();
@@ -267,7 +271,15 @@ export function createWorkspace({
   layout();
   // Snoozing only folds the local prompt. Never mutate the task or its scheduler.
   const snoozed = draftMap('snooze');
+  function grantFor(t,d) {
+    const g = d.mobileApproval;
+    return g && t && g.id === t.id && g.rev === t.rev && g.seq === t.seq ? g : null;
+  }
   function reviewActions(t, d) {
+    const granted = grantFor(t,d);
+    const mobile = d.mobileApprovalAvailable || granted
+      ? btn(granted ? 'mobileApprovalRevoke' : 'mobileApprovalGrant',
+          granted ? '撤销移动授权' : '授权移动评审') : '';
     const toggle = (label) => action('snooze', ic('clock', 14) + '<span>' + label + '</span>', label);
     const controls = snoozed.has(scope)
       ? toggle('恢复提醒')
@@ -276,7 +288,7 @@ export function createWorkspace({
         toggle('暂缓') +
         '<small>' + approvalHint(t,d) + '</small>';
     const link = action('current', ic('flow', 14) + '<b>待你评审</b><span>r' + esc(t.rev) + '</span>', '查看方案');
-    return '<div class="desk-review"><div class="flow-outcome" role="status">' + link + '</div>' + controls + '</div>';
+    return '<div class="desk-review"><div class="flow-outcome" role="status">' + link + '</div>' + controls + mobile + '</div>';
   }
   function collectDocuments(t, d, archive = null) {
     const docs = [];
@@ -285,13 +297,13 @@ export function createWorkspace({
       const revision = value.revision || value.rev || t.rev, label = (titles[stage] || stage) + suffix;
       let part = 0;
       function add(ext, text, extra = {}) {
-        const image = extra.kind === 'image' || extra.sample === 2;
+        const image = ext === 'svg' || extra.kind === 'image' || extra.sample === 2;
         const subject = image ? (extra.sample === 2 ? '书架设计稿' : '设计图') :
           ({pm:'需求说明',design:'交互设计',tech:'技术方案',qa:'验收报告',review:'设计复核',integrate:'集成候选'})[stage];
         const heading = !part && ['md','txt','html'].includes(ext) && documentTitle(text,value.title);
         const name = heading ? heading + suffix : (subject ? subject + suffix : label) + (part && (!image || part > 1) ? ' · ' + (part + 1) : '');
         docs.push({id: JSON.stringify([scope, archive, stage, suffix, revision, value.run || value.id, part++]),
-          stage, label: name, revision, title: name + ' · r' + revision + '.' + ext, ext, text,
+          stage, sourceId:value.id, label: name, revision, title: name + ' · r' + revision + '.' + ext, ext, text,
           kind: ({md:'md', svg:'md', html:'html'})[ext] || 'text', ...extra});
       }
       if (value.patch) return add('patch', value.patch);
@@ -301,14 +313,14 @@ export function createWorkspace({
         try { return add('json', JSON.stringify(JSON.parse(text), null, 2)); } catch {}
       }
       if (/^<(?:!doctype html|html|body|main|section|div|style)\b/i.test(text)) return add('html', text);
-      if (/^<svg\b[\s\S]*<\/svg>$/i.test(text)) return add('svg', text);
+      if (/^(?:<\?xml\s+[^?]{1,150}\?>\s*)?<svg\b[\s\S]*<\/svg>$/i.test(text)) return add('svg', text);
       const formats = new Map(Object.entries({html:'html', svg:'svg', json:'json', css:'css', js:'js',
         javascript:'js', typescript:'ts', ts:'ts', python:'py', swift:'swift', diff:'diff', sql:'sql', csv:'csv'}));
-      const blocks = [...text.matchAll(/^```(\w+)[ \t]*\r?\n([\s\S]*?)^```[ \t]*$/gm)]
-        .filter(m => formats.has(m[1].toLowerCase()));
+      const blocks = [...text.matchAll(/^(```|~~~)(\w+)[ \t]*\r?\n([\s\S]*?)^\1[ \t]*\r?$/gm)]
+        .filter(m => formats.has(m[2].toLowerCase()));
       if (blocks.length !== 1 || blocks[0][0] !== text)
         add(/^(?:#{1,6} |[-*+] |\d+[.)] |> |```|\|.*\|)|\*\*.+?\*\*|\[.*?\]\(/m.test(text) ? 'md' : 'txt', text);
-      for (const [,lang,body] of blocks) add(formats.get(lang.toLowerCase()), body);
+      for (const [,,lang,body] of blocks) add(formats.get(lang.toLowerCase()), body);
       if (d.preview === 'sample' && text.includes('](/examples/shelf.png)')) add('png', '', {sample:2});
       for (const [,type,bytes] of text.matchAll(/(?:^|\()data:(image\/(?:png|jpeg|webp)|application\/pdf);base64,([A-Za-z0-9+/]+=*)(?=\)|$)/g)) {
         try {
@@ -330,10 +342,20 @@ export function createWorkspace({
           title:path, ext:/^[a-z0-9]{1,10}$/.test(ext) ? ext : 'txt'});
       }
     }
+    const accepted = docs.slice();
+    if (!archive) for (const m of t?.messages || []) {
+      if (m.side && m.answer && m.rev === t.rev)
+        collect(m.role, {id:m.id, text:m.answer, rev:m.rev}, ' · 临时任务 · '+m.speaker);
+    }
     for (const [k,choices] of Object.entries(t?.choices || {}))
       for (const c of choices) collect(k,c,' · ' + c.tool);
     for (const k of ['art','impact']) collect(k,t?.draft?.[k]);
     for (const [k,text] of Object.entries(t?.opinions || {})) collect(k,{text},' · 意见');
+    if (!archive && t?.done?.approve) {
+      docs.push({id:JSON.stringify([scope,'report']), stage:'report', revision:t.rev, label:'交付报告',
+        title:'交付报告 · r' + t.rev + ' · 快照 ' + t.seq + '.md', ext:'md', kind:'md',
+        get text() { return deliveryReport(t,accepted,d,titles); }});
+    }
     return docs;
   }
   function archived(record, key) {
@@ -345,7 +367,8 @@ export function createWorkspace({
   function deliveryStrip(docs, rev) {
     const ranked = docs.map((doc, i) => ({doc, i, old: doc.revision !== rev,
       image: doc.kind === 'image' || doc.sample === 2}));
-    ranked.sort((a,b) => Number(a.old) - Number(b.old));
+    ranked.sort((a,b) => Number(a.old) - Number(b.old) ||
+      Number(b.doc.stage === 'report') - Number(a.doc.stage === 'report'));
     const visible = ranked.slice(0,3);
     const art = ranked.find(x => x.image && !x.old);
     if (art && !visible.includes(art)) visible[2] = art;
@@ -418,25 +441,34 @@ export function createWorkspace({
     const current = t || d.discussion;
     const docs = artifacts;
     const runs = active(current).filter(r => r.rev == null || r.rev === current.rev);
-    const running = runs.filter(r => r.status === 'running');
+    const running = runs.filter(executing);
+    const waiting = runs.filter(waitingForResource);
     const heading = (s) => '<h4>' + s + '</h4>';
     const files = docs
       .map((v, i) => action('doc:' + i, ic('page', 15) + '<span>' + esc(v.title) + '</span>' + ic('next', 13)))
       .join('');
-    const reviewing = t && localOwner() && stepNow(t) === 'approve';
+    const reviewing = t && (localOwner() || d.remote) && stepNow(t) === 'approve';
     const stage = t ? explain(t) : '团队待命';
     let html =
       '<div class="deskrow"><b>执行概览</b><small>' +
-      running.length +
-      ' 位运行中</small>' +
+      (running.length ? running.length + ' 位运行中' : '') + (waiting.length ? (running.length ? ' · ' : '') + waiting.length + ' 排队' : '') + '</small>' +
       action('overview', ic('close'), '收起执行概览') +
       '</div>';
     html +=
-      heading(reviewing ? '待你评审' : '当前需求') +
+      heading(reviewing ? (d.remote && !grantFor(t,d) ? '等待主机评审' : '待你评审') : '当前需求') +
       (t
         ? action('current', ic('branch') + '<span>' + esc(t.title) + '</span><small>' + esc(t.id) + '</small>')
         : '<small>暂无需求</small>');
-    if (running.length < 2 || t?.ready.some(k => t.problems[k])) html += '<p>' + esc(stage) + '</p>';
+    if ((!reviewing && running.length < 2) || t?.ready.some(k => t.problems[k])) html += '<p>' + esc(stage) + '</p>';
+    if (!t && localOwner() && d.preview === 'project') {
+      const missing = Object.entries(d.defaults || {}).filter(([,keys]) =>
+        Array.isArray(keys) && keys.length && !keys.some(k => d.available.includes(k)));
+      html += heading('开始前检查') + '<p>Git 已连接 · ' +
+        esc(d.available.length ? d.available.length + ' 个工具可用' : '未检测到模型工具') +
+        (d.execute ? ' · 已开启调用' : ' · 调用未开启') + '</p>' +
+        (missing.length ? '<small>需配置工具 · ' + esc(missing.map(([k]) => titles[k] || k).join('、')) + '</small>' : '') +
+        action('checkProject', '检查项目和角色' + ic('next', 14));
+    }
     if (d.localCheck && ['running','failed','interrupted'].includes(d.localCheck.status)) {
       const check = d.localCheck;
       html += heading('最近本地验证') + '<p>' + esc(check.goal) + '</p><small>' +
@@ -458,17 +490,21 @@ export function createWorkspace({
                 '<span>' +
                 esc(who(member) || titles[k]) +
                 '</span><small>' +
-                esc(titles[k] + ' · ' + (r.activity?.at(-1) || statuses[r.status])) +
+                esc(waitingForResource(r) ? r.resourceWait : (m?.side ? '临时任务' : m?.peer ? '答复' + titles[m.peer] : titles[k]) + ' · ' + (r.activity?.at(-1) || runStatus(r))) +
                 '</small>',
             );
           })
           .join('');
+    if (resourceSummary()) {
+      html += '<details data-group="resources"><summary>' + esc(resourceSummary()) +
+        '</summary>' + resourceDetails() + '</details>';
+    }
     if (files) html += docs.length > 3
       ? '<details data-group="delivery"><summary>交付物 · ' + docs.length + '</summary>' + files + '</details>'
       : heading('本轮交付') + files;
     if (d.preview === 'sample') {
       html +=
-        '<details data-group="examples" open><summary>示例文件</summary>' +
+        '<details data-group="examples"><summary>示例文件 · 仅供体验</summary>' +
         examples
           .map(([, title, format, kind], index) =>
             action(
@@ -519,11 +555,12 @@ export function createWorkspace({
       scope,
       d.people,
       current.seq,
+      d.runs.filter(r => r.task === current.id && r.stage === 'chat').map(r => [r.id,r.status]),
       stage,
-      runs.map((r) => [r.id, r.status, r.activity]),
+      runs.map((r) => [r.id, r.status, r.resourceWait, r.activity]),
       d.discussion.seq,
       d.localCheck?.updated, d.localCheck?.token,
-      d.writable, reviewing, t?.auto, d.preview, d.execute,
+      d.mobileApprovalAvailable, d.mobileApproval, d.mobileApprovalSession, d.writable, reviewing, t?.auto, d.preview, d.execute,
     ]);
     if (lastLog === key) return;
     const changed = log.dataset.scope !== scope;
@@ -577,11 +614,31 @@ export function createWorkspace({
       prior = m;
       const run = d.runs.find((r) => r.id === m.id);
       body +=
-        '<small>' + esc(m.speaker || who(m.member) || titles[m.role]) + ' · ' + esc(titles[m.role]) + '</small>';
+        '<small>' + esc(m.speaker || who(m.member) || titles[m.role]) + ' · ' + esc(titles[m.role]) + (m.side ? ' · 临时任务' : '') + '</small>';
       if (m.answer) {
         answers.push(m.answer);
         body += '<div class="desk-answer"></div>';
-      } else body += '<p>' + esc(statuses[run?.status] || '暂无回复') + '</p>';
+        if (m.side && t && m.rev === t.rev) {
+          const index = artifacts.findIndex(doc => doc.sourceId === m.id);
+          if (index >= 0) body += action('doc:'+index, ic('page',14)+' 查看临时交付');
+        }
+      } else if (m.error || run?.status === 'failed') {
+        const pictures = t && m.rev === t.rev && !m.peer && !m.side &&
+          /(?:看|查看|打开|展示|预览|发)(?:一下|下|看)?(?:给我)?(?:最新的?)?(?:设计图|设计稿|效果图|视觉稿|原型图|图片)[。!?？！]?$/u.test(m.question.replace(/\s+/g, ''))
+          ? artifacts.filter(doc => doc.stage === m.role && doc.revision === m.rev &&
+              (doc.ext === 'svg' || doc.kind === 'image' || doc.sample === 2)) : [];
+        if (pictures.length) {
+          body += '<p>上次回复失败，已找到本轮交付的设计图。</p>';
+          for (const pic of pictures)
+            body += action('doc:' + artifacts.indexOf(pic), ic('page',14) + ' ' +
+              esc(pictures.length === 1 ? '查看设计图' : pic.title));
+          if (m.error) body += '<details><summary>上次失败原因</summary><p>' + esc(m.error) + '</p></details>';
+          continue;
+        }
+        body += '<p class="desk-failure">' + esc(m.error || '回复失败，旧记录未保存具体原因。请核对成员工具后重新提问。') + '</p>';
+        if (t && m.rev === t.rev && artifacts.some(doc => doc.stage === m.role))
+          body += btn('outputs:' + m.role, ic('page', 14) + '查看已有交付物', 'desk-change');
+      } else body += '<p>' + esc(runStatus(run) || '暂无回复') + '</p>';
     }
     if (t?.done.tech && !t.candidate && localOwner() && !t.draft)
       body += btn('proposal', ic('fork') + '提出变更', 'desk-change');
@@ -608,6 +665,17 @@ export function createWorkspace({
         ? '<details data-section="running" class="live-group"><summary>' + running.length +
           ' 位成员执行中 · ' + esc(running[0].activity?.at(-1) || titles[running[0].stage]) + '</summary>' + live + '</details>'
         : live;
+      const queue = waiting.map(r => {
+        const m = current.messages.find(m => m.id === r.id);
+        const role = m?.role || r.stage;
+        const title = who(m?.member || role + '.' + r.tool) || titles[role] || role;
+        return action('run:' + r.id, svg(r.tool, 15) + '<b>' + esc(title) + '</b><span>' +
+          esc(r.resourceWait) + '</span>', title + ' · ' + r.resourceWait);
+      }).join('');
+      const queueSummary = waiting.length > 1
+        ? '<details data-section="waiting" class="live-group"><summary>' + waiting.length +
+          ' 位成员排队中</summary>' + queue + '</details>'
+        : queue;
       const alert = flows.at(-1);
       const important = alert && /中断|退回|分歧|已停止|失败/.test(alert.label);
       const concerns = Object.entries(t?.opinions || {}).filter(([k,text]) => text && t.ready.includes(k))
@@ -619,15 +687,18 @@ export function createWorkspace({
         ['已返回','候选返回','答复','验收通过','决定已记录'].includes(latest.label)
         ? '<div class="flow-content">' + esc(latest.text) + '</div>' : '';
       body += '<section class="latest-flow" aria-label="本轮动态">' +
-        activityHistory(flows, current.messages, t?.id) + sampleLinks + activity + concerns +
+        activityHistory(flows, current.messages, t?.id) + sampleLinks + activity + queueSummary + concerns +
         (failed ? '<div class="flow-warning" role="status">' + failures.map(k =>
           '<p>' + action('failed:' + k, esc(titles[k] || k) + ic('next',14), '查看原因并重试 · ' + (titles[k] || k)) +
           ' ' + esc(t.problems[k]) + '</p>').join('') + '</div>' : '') +
         (important && !failed ? '<p class="flow-warning" role="status">' + esc(alert.label + ' · ' + alert.text) + '</p>' : '') +
         (reviewing ? reviewBrief(t) : result) +
         (docs.length ? deliveryStrip(docs,t.rev) : '') +
-        (reviewing ? reviewActions(t,d) : t && !failed && (!running.length || runs.length > running.length) ?
-          '<div class="flow-outcome" role="status">' + action('current', ic('branch',14) + esc(stage), '查看当前节点') + '</div>' : '') +
+        (reviewing && d.remote && grantFor(t,d) ? '<div class="desk-review">' +
+          btn('mobileApprove', ic('check',14) + '评审并批准 r' + t.rev, 'desk-approve') +
+          '<small>限本版 · 剩余 <time data-reset="' + Number(d.mobileApproval.until) + '"></time></small></div>' :
+        reviewing && localOwner() ? reviewActions(t,d) : t && !failed && (!running.length || runs.length > running.length) ?
+          '<div class="flow-outcome" role="status">' + action('current', ic('branch',14) + esc(reviewing && d.remote ? '等待主机评审' : stage), '查看当前节点') + '</div>' : '') +
         '</section>';
     }
     log.innerHTML = '<div class="thread">' + body + '</div>';
@@ -658,6 +729,11 @@ export function createWorkspace({
   }
   function tick() {
     if (document.hidden || document.documentElement.classList.contains("team-occluded")) return;
+    for (const time of document.querySelectorAll('time[data-reset]')) {
+      const left = Math.ceil(Number(time.dataset.reset) - Date.now()/1000);
+      const label = left > 0 ? left + ' 秒' : '刷新中';
+      if (time.textContent !== label) time.textContent = label;
+    }
     for (const time of shell.querySelectorAll('time[data-start]')) {
       const seconds = Math.max(0, Math.floor(Date.now()/1000) - Number(time.dataset.start));
       const label = seconds >= 3600 && time.classList.contains('rc6g-elapsed')
@@ -681,6 +757,30 @@ export function createWorkspace({
     ($('#top .layout-switch [aria-pressed=true]') || $('#dock textarea'))?.focus({ preventScroll: true });
   }
   window.teamLayout = setLayout;
+  // The host owns navigation only when it also supplies the toolbar.
+  const unified = window.teamUnifiedToolbar === true;
+  document.documentElement.classList.toggle('team-unified', unified);
+  window.teamToolbar = command => {
+    if (!unified || document.querySelector('dialog[open]')) return;
+    if (command === 'classic' || command === 'chat') return setLayout(command === 'classic');
+    if (command === 'overview') {
+      const show = legacy || panel.hidden;
+      if (legacy) setLayout(false);
+      if (shell.classList.contains('show-work') || shell.classList.contains('solo')) chat();
+      return overview(show);
+    }
+    if (['graph','history','recipe'].includes(command)) {
+      if (!legacy) {
+        dismiss();
+        viewer.graph();
+        shell.classList.add('show-work');
+      }
+      return navigate(command);
+    }
+    if (['new','tasks','preferences','ask-panel'].includes(command)) {
+      $('#top [data-act="' + command + '"]')?.click();
+    }
+  };
   function layoutSwitch() {
     if (document.documentElement.classList.contains('native-team')) return '';
     const segment = (classic, label) =>
@@ -695,7 +795,8 @@ export function createWorkspace({
   $('#dock').before(gate);
   function callControls(d) {
     const native = d.preview === 'project' && localOwner() && window.webkit?.messageHandlers?.teamCalls;
-    gate.hidden = !native || legacy || d.execute;
+    gate.hidden = unified || !native || legacy || d.execute;
+    if (unified) return '';
     if (!native) return '';
     if (d.execute)
       return '<div class="call-live"><span role="status">调用已开启</span>' +
@@ -714,6 +815,10 @@ export function createWorkspace({
   function sync(t, mode) {
     access = mode;
     const d = getData(), controls = callControls(d);
+    if (unified) {
+      const label = [t?.title || '选择需求', d.remote ? mode : ''].filter(Boolean).join(' · ');
+      if (document.title !== label) document.title = label;
+    }
     const scopeOf = item => JSON.stringify([d.project, item?.id, item?.rev]);
     const next = scopeOf(t);
     const previous = scope;
@@ -739,15 +844,27 @@ export function createWorkspace({
     const title =
       (t ? '<span class="project-name">' + esc(d.project) + '　/　</span>' : '') +
       (t?.developmentTemplate === 'godot' ? 'Godot · ' : t?.workflowName ? esc(t.workflowName) + ' · ' : '') + esc(t?.title || d.project);
+    const pending = t?.ready.find(k => t.problems[k]);
+    const currentRuns = t ? active(t).filter(r => r.rev == null || r.rev === t.rev) : [];
+    const primary = currentRuns.find(executing) || currentRuns.find(waitingForResource);
+    const awaitingReview = t && stepNow(t) === 'approve';
+    const priority = awaitingReview ? ((d.remote && !grantFor(t,d)) || !d.writable ? '待主机评审' : '待你评审')
+      : pending ? titles[pending] + '需核对'
+      : primary ? (waitingForResource(primary) ? '排队中' : '执行中') : '';
+    const target = awaitingReview ? 'current' : pending ? 'attention:' + pending : primary ? 'run:' + primary.id : '';
+    const attention = priority && !awaitingReview ? '<span class="dispatch-attention">' +
+      action(target, esc(priority), '定位' + priority) + '</span>' : '';
     const header =
       btn(
         'tasks',
-        ic('menu') + '<b>' + title + '</b>' + ic('down', 14),
+        ic('menu') + '<b>' + title +
+          (d.remote ? '<small class="mobile-access">' + esc(mode.replace(/^远程 · /, '')) + '</small>' : '') +
+          '</b>' + ic('down', 14),
         'desk-title',
         '选择需求',
         '',
       ) +
-      (controls || (gate.hidden ? '<small class="access" role="status">' + esc(mode) + '</small>' : '')) +
+      attention + (controls || (gate.hidden ? '<small class="access" role="status">' + esc(mode) + '</small>' : '')) +
       (d.writable ? tiny('new', '新建需求', 'plus') : '') +
       quickAsk.trigger() +
       layoutSwitch() +
@@ -883,6 +1000,12 @@ export function createWorkspace({
       focus(key);
       return;
     }
+    if (op === 'checkProject' && localOwner()) return openSetup();
+    if (op === 'attention') {
+      viewer.graph();
+      focus(button.dataset.desk.split(':')[1]);
+      return;
+    }
     if (op === 'current') {
       viewer.graph();
       focus(task() ? stepNow(task()) : 'lead');
@@ -965,7 +1088,7 @@ export function createWorkspace({
     dismiss();
     shell.classList.add('show-work');
     if (doc.sample != null) return openExample(doc.sample);
-    viewer.open(doc);
+    return viewer.open(doc);
   }
   const documents = stage => artifacts.filter(doc => doc.stage === stage);
   return { sync, tick, documents, archived, openDocument, inspect, chat, dismiss, closeOverview: () => overview(false), preferences, theme };

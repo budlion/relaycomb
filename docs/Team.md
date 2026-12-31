@@ -6,6 +6,24 @@
 
 在主机上协调多个 Git 项目和多条需求，也可从另一台 Mac 接入已托管的项目。超级节点负责派工和转达，图上的连线表示工作之间的交付关系。工作台可用独立 Mac 版或从源码启动。5.9.0 客户端、上报服务、远程网页和 MCP 插件没有执行入口。
 
+## 7.0 Beta 1 · 从对话委派需求
+
+在 Mac 本机项目中输入「交给远程主机：优化书架搜索」，或从输入框的技能菜单选择「委派到主机」。先连接已授权执行的另一台 Mac，打开同一 Git 提交的项目并开启目标端调用。两端需使用支持委派的工作台。未提交文件不会随需求传送。
+
+1. 确认前核对主机、提交号和需求。确认后目标项目按自己的团队配置和资源队列执行，可能产生费用。只读连接、移动邀请和未开启调用的主机不可选。
+2. 回执显示在输入框附近。执行期间可见回执每五秒刷新，点击展开原因。「查看任务」切到远程项目，继续使用原有评审页。批准、集成和发布权限保持原规则。
+3. 输入 `/委派` 找回记录。当前项目再次输入相同文字会查询原任务。丢失回执时重连原主机核对，不会自动改派。请勿通过改写文字绕过待核对状态。
+
+默认委派整条需求。只想在本机工作可直接发需求，无需配对远端。
+
+### 同一条需求由两台 Mac 开发
+
+两端都开启调用后，在委派确认区勾选「本机核心 · 远端界面」，核对两端工具与预计新增的文件。两端按各自团队独立规划、审核和排队，可能分别产生费用。执行中可查看各自的状态。若远端未收到任务，本机仍可能已启动，请先核对两端回执。
+
+在原对话点「查看交付」，打开需求、设计、技术说明、差异或已有验证摘要。分工作业的界面差异须先打开，才能合并为本机候选。合并时两端必须保持相同基线、同一委派、原始需求版本，核心开发、界面交接与远端界面交付都已完成。任一端改变需求版本请新建分工。远端交付只按本机分配的文件范围导入。
+
+进入本机候选后输入 `/验证` 或点「验证候选」，确认隔离检查范围。通过验证才能登记验收通过和发布决定。退回单项保留另一项，界面返工在本机进行，旧版本的验证与批准失效。合并仅生成候选补丁，不改原工作区，不自动发布。
+
 ## 预览分支的新交互
 
 点击对话里的交付物名称可在右侧预览，版本号显示在名称旁。离线书架示例还提供需求说明、书架设计与可交互原型。方案待评审时，项目主机上的「批准」打开原确认窗口。「追问」只在空输入框中起草给产品经理和设计师的问题。「暂缓」仅在当前页面收起该需求版本的操作，可随时恢复提醒，不暂停执行。
@@ -40,7 +58,7 @@
 - 首页优先显示已打开的项目、队列和等待状态。项目多时可按名称搜索。返回首页再切换项目会保留原项目的进程和草稿。
 - 退出 Mac 工作台会记住仍打开的本机 Git 项目、上次选择的需求、页签和成员。下次启动只恢复原目录中的项目。关闭单个项目可将它移出恢复列表。恢复记录位于应用支持目录的 `workspace-v1.json`，只存目录、文件系统标识、视图标识和远程连接的随机标识。本机项目文字草稿另存到项目 SQLite，其他可访问该数据库的本机用户也可能读取。勿输入密钥。重新打开后不会自动发送。旧修订标签会标记版本，附件需重新选择。主机重启后不自动恢复托管或调用授权。
 - 选中成员只定位该行。点姓名旁的箭头或按回车展开图标，铅笔改名，清单编辑职责。悬停可查工具和按钮说明。按 Esc 收起。执行中的停止和对话按钮仍在主行。
-- 继续执行时，在对话输入框上方点绿色播放键（经典布局在顶部），核对本项目的待领取需求和工具并确认。运行时可点顶部红色停止键，确认后关闭本项目的调用。开启后不限次数，随时可暂停自动领取或停止当前任务。创建本机需求默认自动领取。调用关闭时先登记，确认开启后自动继续。明确暂停的任务、讨论、人工批准和失败项不会被自动重新派发。如果出现「核实」，先确认旧进程确实已结束。失败任务需明确重试。
+- 继续执行时，在对话输入框上方点绿色播放键（经典布局在顶部），核对本项目的待领取需求和工具并确认。运行时可点顶部红色停止键，确认后关闭本项目的调用。开启后按资源排队，随时可暂停自动领取或停止当前任务。创建本机需求默认自动领取。调用关闭时先登记，确认开启后自动继续。明确暂停的任务、讨论、人工批准和失败项不会被自动重新派发。如果出现「核实」，先确认旧进程确实已结束。失败任务需明确重试。
 - 展开「交付记录」可阅读 Markdown 或切到原文。标题、列表、表格和代码块在本机排版，批准窗口和交付记录共用排版。支持内嵌 PNG、JPEG、GIF、WebP 和静态 SVG 代码块，外部链接和文件路径不自动加载，HTML 按普通文本处理。产品、设计、技术方案和设计修订每次支持最多 64 KiB 的 UTF-8 文本。解析使用随包附带的 [Marked 18.4.4](../ui/team/Marked-LICENSE.txt)。
 - 协作图逐人显示成员。点成员查看状态与职责。超级节点到各角色的细虚线表示可以直接沟通，点名时高亮相关路径。执行顺序仍由交付依赖决定。
 - 在常驻对话框按回车发送，Shift + 回车换行。中文输入法选词或 @ 候选展开时，回车只确认候选。创建需求与配置修改会先显示预览，确认后才生效。
@@ -94,12 +112,23 @@
 - 「查看测试进度」打开节点检查器，优先显示交付。点「角色库」查看 Apple、Google、微软设计师和各平台开发者的职责、建议工具、交付物和参考来源。内置模板为项目编写，不下载或执行第三方技能脚本。工具清单不会额外授予系统权限。
 - 「@设计师 以后优先用系统控件」可在代问时产生待复核的经验。主机从对单个角色的纠正和返工中提取，角色经验页支持编辑、采纳和删除。使用模型提炼可能产生费用。每个项目独立，只有已采纳的最近五条会用于该角色的后续工作。旧记录不重写，不训练模型。
 
+## 6.1 开发版 · 从 iPad 和 Android 连接工作台
+
+1. Mac 和移动设备接入可互访的私有 IPv4 网络。在 Mac 打开可信 Git 项目。需要远端发起执行时，先在 Mac 开启模型调用。
+2. 在该项目的远程菜单选择「连接移动设备…」。默认只能查看和登记需求。按需勾选「允许执行任务和调整当前需求成员」，再点「生成二维码」。执行使用 Mac 上的工具和账户，可能产生费用。
+3. 在 iPad 点「打开远程工作台」，Android 点「连接团队工作台」。60 秒内扫码或粘贴配对码，核对 Mac 上的来源地址后批准。请勿共享配对码。无需开启系统远程登录、填写 SSH 命令或在移动设备安装开发环境。
+4. 在对话里登记需求，查看协作图、进度和交付物。批准方案和发布仍在 Mac 完成。窄屏用工具栏切换对话和图。Android 分隔式竖折屏在宽度至少 680 CSS 像素时左右分栏，横折屏在高度至少 640 CSS 像素时上图下文。
+5. 每个项目同时限一台移动设备，与原有中转托管互斥。保留项目窗口和 Mac 网络连接，短暂断线后可重新连接。授权最长 8 小时。在 Mac 终止授权、关闭项目、切换调用状态或换网后可能需要重新配对。移动端端口占用时请关闭冲突连接。在配套 6.1 客户端中，同一授权重连后可恢复已保存的文字草稿、所选需求和交付物阅读位置。附件需重选。草稿与回执编号加密保存在设备上，总计最多 256 KiB。授权撤销、移除连接或重新配对后不能继续读取上一授权草稿。旧版 Android WebView 可能只保留当前窗口的输入。
+6. 如提示未收到回执，先核对任务状态。不会自动重发。原样再次提交时使用保留的请求号。工具启动后超时或连接中断，主机不自动重复调用，手动重试可能产生额外费用。系统繁忙导致本地进程未能创建时最多自动重试一次。
+
+仅支持可达的私网地址。跨公网直连、自动穿透与移动端中继尚未提供。主机只监听一个私网接口。若多网卡自动选择的地址不可达，请切换到双方可互访的网络。不要向公网开放端口。
+
 ## 两台 Mac 协作
 
 1. 在项目所在的 Mac mini 打开项目。需要执行时请先开启调用，再从工具栏选择「远程托管」。另一台 Mac 在项目总览选择「连接远程开发」。两端选择同一方式，用安全渠道传递邀请。两端本地需能使用同一端口。
 2. 选择 **SSH** 时，双方各用已有 SSH 别名连接同一可信中转机，预先验证主机指纹并配置非交互登录。只允许回环转发，服务端需限制 GatewayPorts 为 no，并允许双向 TCP 转发。
 3. 选择 **TLS 中继** 时，准备可信服务器与两端都信任的证书。使用源码中的独立服务，示例命令为 `python3 -ISB src/fs_team_tunnel.py serve --listen 0.0.0.0:8443 --cert fullchain.pem --key privkey.pem`。两端填写相同的主机名和端口。使用独立 TCP 端口，不复用监控 Web 入口。
-4. 两种中转都需要信任服务器及管理员。连接在中转机解密，管理员可能读取材料和邀请令牌。受邀端默认可以查看本项目内容、登记不含已有文件的需求。执行需主机托管时另行授权，之后才可发起调用、调整当前需求成员和模板。远程调用同样不限次数，可能产生费用。邀请最长有效 8 小时，修改默认流程仍需在主机进行。仅托管可分享项目，勿在聊天或问题单粘贴邀请。文件选择、审核和发布决策由主机完成。
+4. 两种中转都需要信任服务器及管理员。连接在中转机解密，管理员可能读取材料和邀请令牌。受邀端默认可以查看本项目内容、登记不含已有文件的需求。执行需主机托管时另行授权，之后才可发起调用、调整当前需求成员和模板。远程调用共用主机队列，可能产生费用。邀请最长有效 8 小时，修改默认流程仍需在主机进行。仅托管可分享项目，勿在聊天或问题单粘贴邀请。文件选择、审核和发布决策由主机完成。
 5. 切换页面和控制端离开不结束主机任务。完成后在主机可单独撤销邀请或停止全部托管。可再发邀请，最多同时保留 8 份，权限和到期时间沿用本次托管。网络中断后自动尝试重连 6 次，依次等待 1、2、4、8、16、30 秒。控制端连接时可选择把邀请保存到本机钥匙串，主机仍在托管且授权有效时，控制端重启可自动重连。主动断开、撤销、失效或重试耗尽后需新邀请。
 
 ## 先试工作法
@@ -114,9 +143,15 @@
 2. 点「新建需求」，输入目标，可选填验收条件。默认按目录和语言分配新文件，不读取已有源码正文。要改旧文件时，在「选择已有文件」中点选。
 3. 在图上点角色查看进度，点连线查看交接材料。窄窗口可平移查看其余部分。点顶部「记忆」核对消息、启动记录和决定。默认关闭工具，能登记、检查和试跑。关闭浏览器不会停机，按终端的 Control-C 退出。
 
+## 6.1 资源排队
+
+同一用户、同一配置目录下的所有工作台项目共享 3 个并发席位。Claude Code、Codex、Antigravity 各占最多 1 个，任意连续 60 秒合计最多放行 12 次。按最早可运行的请求调度。忙碌工具的队首不阻挡其他空闲工具。到达限制后自动等候，没有累计次数上限。服务商自己的用量与限速另计。
+
+项目内先等待依赖和角色席位，再进入共享资源队列。节点、讨论、补问、经验提取、角色生成与本地开发验证中的模型调用均需排队。补问时先释放原调用资源，收到答复后重新等待。单纯测试、构建、发布和工作台外自行启动的 CLI 不计入。排队位置代表已进入共享队列的顺序，实际运行取决于工具是否空闲。可在执行概览查看资源，在节点取消等待。结束任务不会退还已放行的频次。排队不计入模型运行时限。
+
 ## 明确开启执行
 
-先在本机配置并登录 `claude`、`codex` 或 `agy`。仅在允许将指定项目材料交给所选工具时执行。开启后，工作台不限制调用次数。工具服务商仍可能按实际用量收费或限流。旧脚本中的 `--max-calls` 参数已停用，带此参数的命令会报错退出。如果接受不限次调用，请只保留 `--execute`。
+先在本机配置并登录 `claude`、`codex` 或 `agy`。仅在允许将指定项目材料交给所选工具时执行。开启后，工作台按资源调度。工具服务商仍可能按实际用量收费或限流。旧脚本中的 `--max-calls` 参数已停用，带此参数的命令会报错退出。如果接受按队列执行，请只保留 `--execute`。
 
 ```sh
 ./relaycomb team --project /absolute/path/to/project --execute
@@ -153,6 +188,16 @@
 Home prioritizes projects needing attention. Open pending work directly and use the book button to review decisions and handoffs. The overview collapses in narrow windows. Offline examples simulate calls without sending files.
 
 Check every affected task, role and tool before toggling project calls. Changes require renewed confirmation. Local project text drafts are saved before switching. Re-select attachments explicitly. A recorded release decision does not distribute a build.
+
+### Team 6.1 development build
+
+Workspaces sharing the same local user configuration admit at most three simultaneous model processes, one per provider, and twelve starts per rolling minute. The oldest eligible request runs first. Blocked providers do not stall others. Check the overview for resource usage and cancel a waiting node from its details. The policy includes role calls, discussions and model-backed development checks, not external CLI sessions, builds or provider-internal API requests.
+
+Build the Mac app with Go 1.26+ on PATH in addition to the usual Mac tools. The build compiles and signs the bundled SSH helper. See the [iPad](../iPad/README.md) and [Android](../android/README.md) guides for the mobile clients. Existing monitor connections remain separate.
+
+Open a trusted local Git project on the Mac and use the remote menu to generate a one-time mobile invitation. Scan or paste it within 60 seconds and confirm the incoming connection on the Mac. Default access is viewing and filing requests. Optional execution uses host tools and may incur charges. Approval and release remain host actions. One mobile client per shared project, up to eight hours. Keep the host awake. Revoke from the host to end access.
+
+The host selects one private IPv4 interface. Both devices need a route to it. No system SSH login, public relay or mobile build tools are required. The client checks the ephemeral host key against the invitation before authentication. Only project forwarding and authenticated credential retrieval are allowed. A device-specific resume secret lives in Keychain or Android Keystore-protected storage. The mobile loopback port must be available. With matching clients, a device-local encrypted snapshot of up to 256 KiB restores saved text, task selection and document positions under the same grant. Reselect local files. Older Android WebViews may lack this feature. A lost receipt never initiates a replay. Check the task first. A manual repeat of the same pending payload reuses the saved request ID. Timeouts after launch do not trigger automatic model retries.
 
 ### Team 6.0.0
 
@@ -192,13 +237,13 @@ Edit a member’s responsibilities on the host, or use `把 @IvyQA 的职责设�
 
 The project check inspects local prerequisites first. GitHub Actions changes require a separate host confirmation for the displayed repository. Use the coordinator with typed Chinese or macOS Dictation. Review changes before confirming. Browse role templates and review suggested practices on the host. Only the latest five accepted practices for that role and project inform future requests.
 
-To share a project, enable calls first if needed, then use the Mac hosting menu. On a second Mac, connect from project home. Both ends need the same free local port and a trusted SSH jump host with loopback-only forwarding or the standalone TLS service described above. The relay terminates connections and may read project data and authorization headers. Share invitations privately. Invitations allow viewing and registration by default and expire after eight hours. Enabling remote execution also allows changes to current task assignments and permits unlimited model calls through the host, which may incur charges. Stop hosting to revoke access. The regular viewer and reporting service remain separate.
+To share a project, enable calls first if needed, then use the Mac hosting menu. On a second Mac, connect from project home. Both ends need the same free local port and a trusted SSH jump host with loopback-only forwarding or the standalone TLS service described above. The relay terminates connections and may read project data and authorization headers. Share invitations privately. Invitations allow viewing and registration by default and expire after eight hours. Enabling remote execution also allows changes to current task assignments and permits queued model calls through the host, which may incur charges. Stop hosting to revoke access. The regular viewer and reporting service remain separate.
 
 The [standalone Mac release](https://github.com/budlion/relaycomb/releases/tag/team-v6.0.0) runs on Apple silicon with macOS 14+, Git and Python 3 (3.10+ recommended). Drag **RelayComb Team** to Applications alongside RelayComb 5.9.0. It has no automatic update feed. Choose the offline sample for two simulated requests. It resets on close or exit. Use ⌘O for trusted Git roots, ⌘K for the queue, ⌘0 for Home and ⌘2 / ⌘1 for monitoring and returning. Each project has an independent host, execution switch and document. Navigation preserves work and drafts. Closing a project stops its host. Calls are off until you explicitly opt in with **开启调用**. This restarts the session. The app shares local project records with the source workbench. Quit to stop the host. Removing the app leaves those records intact.
 
 To run from source, use macOS or Linux, Python 3.10+, Git and a modern browser. From a checkout run `./relaycomb team --project .` or pass another trusted Git root with an initial commit. On macOS, open [Team.command](../Team.command) and press Return to keep calls disabled, or type y to enable them. The interface is in Chinese. Use **编排** to try “design and QA review in parallel” or “QA then design review”. Confirming a policy affects new requests only. **新建需求** takes one goal and optional acceptance items. The default allocates new files from tree metadata. Use the picker to opt in to existing files. Untracked files cannot be overwritten. The selected committed UTF-8 files must fit within 48,000 bytes in total, with 1–10 files per lane. New paths are supported.
 
-With one or more supported CLIs configured and signed in, `./relaycomb team --project . --execute` enables unlimited calls for this session. Provider charges and rate limits may apply. Old scripts using `--max-calls` fail before launch. Remove that flag and its value only if you accept unlimited calls. Pause automatic work per request as needed. The coordinator presents the product brief and design for approval, then schedules the interface contract. Claude Code works on core changes while Antigravity acknowledges the exact handoff before UI implementation. Two additional queues allow discussion and impact checks during development. Up to five worker calls can run concurrently per host. An optional role draft uses a separate model call. Roles retain their inbox while idle. Each actual call starts a fresh process.
+With one or more supported CLIs configured and signed in, `./relaycomb team --project . --execute` enables queued calls for this session. Provider charges and rate limits may apply. Old scripts using `--max-calls` fail before launch. Remove that flag and its value only if you accept queued calls. Pause automatic work per request as needed. The coordinator presents the product brief and design for approval, then schedules the interface contract. Claude Code works on core changes while Antigravity acknowledges the exact handoff before UI implementation. Two additional queues allow discussion and impact checks during development. Worker requests share three execution slots across projects, with one active call per provider and up to twelve starts per rolling minute. An optional role draft uses a separate model call. Roles retain their inbox while idle. Each actual call starts a fresh process.
 
 Use **记忆** to inspect messages and decisions. Private follow-ups include the last six replies for the same request, revision and role. Meetings share earlier replies within the meeting. A change proposal blocks integration while existing work continues. Keep a compatible core only with explicit approval. The UI must acknowledge the new revision. **组装候选补丁** checks the combined patch against the original selected blobs in a temporary directory. Inspect and test it separately. QA and design signoffs require distinct reviewer labels and evidence tied to this candidate. The host records attestations without authenticating reviewer identities. Rework forwards a separate correction request to the selected lane and invalidates old approvals. A release decision records intent only.
 
@@ -220,3 +265,25 @@ node tests/team-composer.cjs /path/to/chrome
 ```
 
 The offline suite uses temporary Git repositories, simulated responses and a loopback HTTP service. [The separate live smoke test](../tests/team-live.py) requires explicit consent for six real CLI calls on a synthetic fixture. CI does not run it.
+
+### 6.1 本机交付候选
+
+在执行概览展开主机调用，可以暂停本项目或本机所有项目的新派发。正在运行的进程继续工作。项目暂停随本地仓库目录保存。服务限流按 60、120、300 秒退避。登录失效后先在对应工具登录，再从概览恢复。工具返回错误不会自动重发已启动的请求。重启时只接续能证明尚未启动且仍满足授权、基线和角色要求的自动任务。
+
+批准方案后从对话打开交付报告。报告按需求、修订、Git 基线和候选匹配本地测试，未核实的发布不计成功。任务更新后重新打开报告查看新快照。主机设置中的项目与执行支持预览、导出诊断摘要。分享前请自行检查摘要。
+
+升级前停止派发，等活动任务结束，关闭工作台后备份整个本地工作台配置目录及旧应用。回退时先另存升级后数据，再在所有宿主退出后恢复同一时间点的旧应用和完整备份。不要混用不同时间点的 SQLite 主文件和 WAL。tests/team-upgrade.py 在独立示例中演练升级和恢复，要求本地存在基线提交。
+
+### 6.2 主机扩展
+
+执行概览可将本项目设为优先。不会抢占在途工作，已具备运行条件的普通请求被越过三次后恢复队首资格。角色成员设置按技能偏好、可用性、暂停状态和已有分工推荐，提示已采用经验。点击仅改表单，保存后生效。
+
+移动端默认无批准权。Mac 在只连接一台已授权执行的移动设备时，可以对单一待审方案签发五分钟的一次性授权。移动端需再次确认。更换连接、撤权、版本或任务序号变化使授权失效。不能发布。旧版本仍沿用主机审批。原生移动应用载入主机提供的工作台，客户端连接协议保持兼容。
+
+### 6.3 项目组合
+
+项目首页展开「资源与效率」查看已打开项目和主机的汇总，选择项目进入原工作台。席位按同一配置目录生成的本机标识去重；轮询时刻不同，重复快照使用较高的忙碌数、较低的容量。推荐先检查待处理、暂停和排队的项目。只读汇总不会自动把代码或任务迁移到其他主机。每台主机独立调度。
+
+在主机开启调用后，可在执行概览的主机调用内设置人民币单次估算，清空后停止估算。按 6.3 以来本项目登记的模型进程启动次数乘当前单价，包含失败和未结束的调用。平均时长只统计有结束结果的调用。工具完成不等于验收通过。无法追踪工具内部计费或工作台外的调用。未设置价格、未开启调用、旧主机或缺失数据均不能视为零成本。
+
+远程托管的共享统计开关默认关闭。启用后，本次托管的客户端可以看到主机标识、席位和排队总数，以及当前项目的启动、完成、失败和耗时。标识仅用于汇总，可关联同一主机，不共享价格、费用、其他项目名称或文件路径。移动授权不包含这项权限。撤销托管后旧令牌失效。

@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "RelayComb Team workflow v1",
+  "title": "RelayComb workflow v1",
   "type": "object",
   "additionalProperties": false,
   "required": ["schemaVersion", "id", "version", "name", "scope", "nodes"],

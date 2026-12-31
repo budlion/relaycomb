@@ -4,6 +4,12 @@
 
 [Install the signed 5.9.0 APK](https://github.com/budlion/relaycomb/releases/download/v5.9.0/RelayComb-5.9.0-android.apk) from the GitHub release. The application ID is `app.relaycomb`. Keep the same signed app for updates. Pair again if you previously used a debug build.
 
+### Team workspace (6.1 preview)
+
+From the connection screen choose **连接团队工作台**, or **… → 团队工作台** on the monitor dashboard. Scan or paste the Team invitation from a trusted Mac on the same private IPv4 network and approve on that Mac. The project stays on the Mac. Android pins the SSH host key and forwards the project to the same port on device loopback only. If that port is busy, close the conflicting workspace first. The latest connection uses an Android Keystore protected resume secret. The invite and project token are never saved by the client. Choose **断开 → 移除连接** to forget the device credential. Revoke access separately on the Mac.
+
+The current grant can restore text drafts and review positions from a device-local encrypted snapshot (256 KiB total). Reconnect to the same approved project to restore. Removing the connection or approving a new pairing clears the snapshot. Files must be selected again. A current Android System WebView with origin-scoped messaging and document-start scripts is required for draft storage. Older WebViews warn and keep edits only in memory.
+
 ### Scan to sign in
 
 1. On the management device open **设备与授权 → 添加设备**. Keep the invitation private.
@@ -45,6 +51,10 @@ After a successful sign-in, reopening the app goes directly to the last dashboar
 **切换服务器** clears automatic return. Use the viewer's logout action before leaving a shared device. Changing servers does not revoke existing sessions. Clear app storage to remove local site data. The viewer blocks cleartext transport and uses no inbound JavaScript bridge. Use a trusted hub with a valid certificate. A failed connection can be retried or replaced from the picker.
 
 ## 中文
+
+### 团队工作台（6.1 预览）
+
+连接页点「连接团队工作台」，或在监控画布点「… → 团队工作台」。在同一 IPv4 局域网内扫描或粘贴可信 Mac 生成的工作台邀请，在 Mac 上确认。工程和执行工具仍在 Mac 上。客户端校验 SSH 主机指纹，仅在本机回环地址转发同端口的项目服务，端口占用时请先关闭冲突的工作台。上次连接的设备凭据由 Android Keystore 保护，邀请和项目令牌不写入偏好设置。点「断开 → 移除连接」可移除本机凭据，需要撤销授权时请在 Mac 上操作。
 
 ### 扫码登录
 

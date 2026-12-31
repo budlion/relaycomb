@@ -8,12 +8,18 @@ The universal SwiftUI client runs on iOS and iPadOS 17 or newer. It presents the
 
 On return from the background, a healthy canvas redraws in place. If WebKit exits, the page is empty or the renderer stops responding, the app can rebuild the view using the same temporary session. This may reset local playback. Automatic recovery is limited to once every 30 seconds. If it fails again, tap **重试**. An expired session still requires sign-in.
 
-1. Open [RelayComb.xcodeproj](RelayComb.xcodeproj) in Xcode 16 or newer. Keep the repository intact so Xcode can copy the demo into the app. Select the **RelayComb** scheme and an iPhone or iPad simulator. You can also install the arm64 simulator release on an Apple silicon Mac with an iOS simulator runtime.
+1. Open [RelayComb.xcodeproj](RelayComb.xcodeproj) in Xcode 27.2 or newer. Keep the repository intact so Xcode can copy the demo into the app. Select the **RelayComb** scheme and an iPhone or iPad simulator. You can also install the arm64 simulator release on an Apple silicon Mac with an iOS simulator runtime.
 2. For a physical device, select your Team for both targets and set the project's `RELAYCOMB_BUNDLE_ID` to an ID you control. The Live Activity extension uses that ID plus `.activity`. Keep the existing app ID when upgrading. Build and run on the device. The simulator download cannot run on a phone or tablet.
 3. Choose **查看离线演示** for the sample or enter the trusted hub's domain or IP without a scheme or path, enter the port and choose how to connect. The connection screen and hosted viewer use Chinese. Scan a pairing QR, enter a code or use Advanced to select the server's `reader.json` in Files. Keep reporter credentials off the viewer.
 4. Tap the task selector, choose a task and use the pencil when using a legacy reader on a hub that allows renaming. Return to the overview to follow multiple tasks. The toolbar reloads with a GET request. Use the dashboard sign-out control to invalidate the server session. Closing the workspace discards this client's WebKit session. A successful native sign-in remembers the server locally. Choose **忘记此服务器** to remove the saved viewer. Revoke it from the management device to end its access.
 
 Use HTTPS with a trusted certificate and configure the hub's public Web origin to match the exact address and port. Plain HTTP is restricted to numeric loopback addresses. For an SSH-only hub, establish a separate tunnel **on the phone or tablet** and connect to `127.0.0.1` on the forwarded port matching the hub's configured Web origin. A Mac's loopback tunnel is private to the Mac.
+
+### Team via SSH · 6.1
+
+Choose **打开远程工作台**, scan or paste a fresh mobile invitation from your Mac on the same private IPv4 network, then approve on the Mac. The app pins its SSH host key before authentication and binds a local-only port matching the project. Only the last approved device credential and host are saved in this device’s unlocked Keychain. Closing the view ends the tunnel, not the work on the Mac. This is separate from the hub viewer below.
+
+The current grant can restore text drafts and review positions from a device-local encrypted snapshot (256 KiB total). Reconnect to the same approved project to restore. Removing the connection or approving a new pairing clears the snapshot. Files must be selected again. The snapshot file is excluded from device backups and protected while locked.
 
 ### Alerts and Live Activities
 
@@ -52,13 +58,15 @@ The shared document contains only the following three fields. The maximum file s
 
 ## iPhone 和 iPad 客户端
 
+**6.1 远程工作台**。在同一局域网内选择「打开远程工作台」，扫描或粘贴 Mac 上的移动端邀请，在 Mac 上批准。设备先核对 SSH 主机指纹，只在本机钥匙串保存最近一次批准的主机和设备凭据。再次进入会自动连接。本次授权内可恢复设备加密保存的文字草稿和阅读位置，移除连接或重新配对会清除快照。关闭窗口会断开隧道，Mac 上的任务继续运行。端口冲突、主机地址或指纹变化时，请重新生成邀请。此入口与下方监控连接独立。
+
 [项目首页](../README.zh-CN.md) · [配置服务器](../docs/Sync.zh-CN.md)
 
 支持 iOS 和 iPadOS 17 及以上版本。SwiftUI 管理连接和导航，WebKit 显示服务器托管的画布、回放和任务改名功能。手机和平板只查看已上报的数据，无需在设备上运行上报服务。
 
 从后台返回时，正常画布会原地重绘。若网页进程退出、页面为空或渲染无响应，应用会复用当前窗口的临时登录会话重建视图，回放位置可能重置。每 30 秒最多自动恢复一次，连续失败时可点「重试」。登录会话过期后仍需重新登录。
 
-1. 使用 Xcode 16 或更新版本打开 [RelayComb.xcodeproj](RelayComb.xcodeproj)，保留上级目录中的 [Demo.html](../Demo.html)。选择 **RelayComb** 方案和 iPhone 或 iPad 模拟器。Apple 芯片 Mac 安装了 iOS 模拟器运行时后，也可以运行发布页提供的 arm64 模拟器包。
+1. 使用 Xcode 27.2 或更新版本打开 [RelayComb.xcodeproj](RelayComb.xcodeproj)，保留上级目录中的 [Demo.html](../Demo.html)。选择 **RelayComb** 方案和 iPhone 或 iPad 模拟器。Apple 芯片 Mac 安装了 iOS 模拟器运行时后，也可以运行发布页提供的 arm64 模拟器包。
 2. 真机安装时，为两个目标选择自己的 Team，设置项目级 `RELAYCOMB_BUNDLE_ID` 为自己的应用标识。实时活动扩展会自动追加 `.activity`。升级时保留原主应用标识，然后选择设备并运行。模拟器包仅适用于模拟器。
 3. 首屏点「查看离线演示」可直接浏览合成数据。连接服务器时填写受信任的域名或 IP 和端口，无需输入协议或路径。可扫描邀请二维码、输入配对码，或在高级设置中选择服务器签发的 `reader.json`。请勿将上报凭据带到查看端。
 4. 打开任务选择器并进入单个任务。使用原共享查看凭据且服务器允许改名时，点铅笔修改名称。回到「总览」即可同时查看多条任务。点刷新会重新获取页面。要立即撤销服务器会话，请先在画布内退出登录。关闭画布会丢弃本次 WebKit 会话。登录成功后保存地址，配对或导入的密钥保存在本机钥匙串。

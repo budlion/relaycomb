@@ -24,6 +24,7 @@ private struct Home: View {
     @Environment(\.verticalSizeClass) private var verticalSizeClass
     @AppStorage("lastHost") private var lastHost = ""
     @AppStorage("lastPort") private var lastPort = ""
+    @State private var team = false
     @State private var session: HTTPCookie?
     @State private var prepared: OriginRules.Prepared?
     @State private var workspace: Workspace? = CommandLine.arguments.contains("--demo") ? .demo : nil
@@ -41,6 +42,8 @@ private struct Home: View {
                     ScrollView {
                         VStack(spacing: verticalSizeClass == .compact ? 14 : 18) {
                             Text("RelayComb").font(.system(.largeTitle,design:.rounded).bold())
+                            Button("打开远程工作台", systemImage: "rectangle.split.2x1") { team = true }
+                                .buttonStyle(.borderedProminent).controlSize(.large)
                             ConnectionPanel(host:lastHost,port:Int(lastPort) ?? 443,
                                             saved:!lastHost.isEmpty && UserDefaults.standard.bool(forKey:"paired"),
                                             connect:open)
@@ -74,7 +77,8 @@ private struct Home: View {
             if phase == .background {
                 Color(uiColor:.systemBackground).ignoresSafeArea().overlay {Text("RelayComb").font(.title2.bold())}
             }
-        }.animation(reduceMotion ? nil : .smooth(duration:0.23),value:workspace)
+        }.fullScreenCover(isPresented: $team) { TeamWorkspaceScreen() }
+        .animation(reduceMotion ? nil : .smooth(duration:0.23),value:workspace)
     }
     private func open(_ server:Server,_ key:String) async throws {
         guard !key.isEmpty else {

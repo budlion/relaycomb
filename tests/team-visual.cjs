@@ -72,9 +72,23 @@ async function main() {
               if (Math.min(member.bottom,card.bottom) > Math.max(member.top,card.top) + 1)
                 defects.push(stage + ' member overlaps node');
             }
+            if (innerWidth <= 390) {
+              const toolbar = document.querySelector('#top');
+              if (toolbar.offsetHeight > 100) defects.push('classic toolbar exceeds two rows');
+              const port = document.querySelector('.rc6g-port').getBoundingClientRect();
+              for (const card of document.querySelectorAll('.rc6g-pos-impact,.rc6g-pos-art')) {
+                const r = card.getBoundingClientRect();
+                if (r.left < port.left - 1 || r.right > port.right + 1) defects.push('clipped advisor ' + card.dataset.stage);
+              }
+            }
             const progress = document.querySelector('#top .title small');
             if (progress && progress.clientHeight > parseFloat(getComputedStyle(progress).lineHeight)*2 + 1)
               defects.push('progress wraps to three lines');
+          }
+          for (const item of document.querySelectorAll('.cp-dialog[open] .cp-tab')) {
+            const r = item.getBoundingClientRect(), nav = item.parentElement.getBoundingClientRect();
+            if (r.left < nav.left-1 || r.right > nav.right+1 || item.scrollWidth > item.clientWidth+1)
+              defects.push('hidden settings category ' + item.id);
           }
           if (document.activeElement.matches('.cp-tab:focus-visible')) {
             const tab = document.activeElement;

@@ -111,6 +111,7 @@ function staticAttribute(name, value) {
   if (/^(text-anchor|font-weight|stroke-linecap|stroke-linejoin|fill-rule)$/.test(name)) {
     return /^[a-z0-9-]+$/i.test(value);
   }
+  if (name === 'stroke-dasharray') return /^(?:none|[\d.,\s]{1,100})$/.test(value);
   if (name === 'transform') return /^(?:(?:translate|rotate|scale|matrix)\([0-9.,+ eE-]{1,100}\)\s*){1,6}$/.test(value);
   if (name === 'font-family') return /^[\w ,'"-]{1,120}$/.test(value);
   if (name === 'd') return /^[MmZzLlHhVvCcSsQqTtAaEe\d.,+\s-]+$/.test(value);
@@ -130,6 +131,8 @@ function staticSVG(source) {
     const node = document.createElementNS(svgNS, element.nodeName);
     for (const attr of element.attributes) {
       if (!depth && attr.name === 'xmlns' && attr.value === svgNS) continue;
+      // Drop author identifiers rather than importing IDs and CSS hooks into the host.
+      if (['id', 'class', 'role', 'aria-label'].includes(attr.name)) continue;
       const value = attr.value.trim();
       if (!staticAttribute(attr.name, value)) return null;
       node.setAttribute(attr.name, value);
@@ -225,16 +228,73 @@ function render(parent, tokens) {
   }
 }
 
+// A blank line inside a complete SVG is not a Markdown block boundary.
+function standaloneSVG(parent, text) {
+  const source = text.trim().replace(/^<\?xml\s+[^?]{1,150}\?>\s*/i, '');
+  if (!/^<svg\b[\s\S]*<\/svg>$/i.test(source)) return false;
+  if (!showSVG(parent, source)) {
+    add(parent, 'p').textContent = '无法安全预览此设计图，请检查文件格式或查看原文。';
+    add(add(parent, 'pre'), 'code').textContent = text;
+  }
+  return true;
+}
+
 // Old activity records flattened a heading and the following bold label onto one line.
 export function renderFlow(node, text) {
   const source = text.replace(/^(#{1,6} [^\n]+?) +(?=\*\*[^*]+\*\*)/u, '$1\n\n');
   node.classList.add('delivery-markdown', 'flow-copy');
   node.replaceChildren();
   try {
-    render(node, Lexer.lex(source));
+    if (!standaloneSVG(node, source)) render(node, Lexer.lex(source));
   } catch {
     node.textContent = source;
   }
+}
+
+// Serialize only freshly rebuilt static shapes. The original XML never enters Image or canvas.
+function pngExport(svg) {
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'art-export';
+  button.textContent = '保存 PNG';
+  button.onclick = async (event) => {
+    event.stopPropagation();
+    button.disabled = true;
+    button.textContent = '正在生成…';
+    try {
+      const copy = svg.cloneNode(true);
+      const box = svg.viewBox.baseVal;
+      const w = box.width || svg.width.baseVal.value || 300;
+      const h = box.height || svg.height.baseVal.value || 150;
+      const scale = Math.min(2, 4096 / Math.max(w, h));
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.max(1, Math.round(w * scale));
+      canvas.height = Math.max(1, Math.round(h * scale));
+      copy.setAttribute('width', canvas.width);
+      copy.setAttribute('height', canvas.height);
+      if (!box.width || !box.height) copy.setAttribute('viewBox', '0 0 ' + w + ' ' + h);
+      const image = new Image();
+      image.src = 'data:image/svg+xml;charset=utf-8,' +
+        encodeURIComponent(new XMLSerializer().serializeToString(copy));
+      await image.decode();
+      canvas.getContext('2d').drawImage(image, 0, 0);
+      const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/png'));
+      if (!blob?.size || !button.isConnected) throw Error();
+      const link = document.createElement('a');
+      link.href = URL.createObjectURL(blob);
+      link.download = '设计图.png';
+      button.after(link);
+      link.click();
+      link.remove();
+      setTimeout(() => URL.revokeObjectURL(link.href), 60000);
+      button.textContent = '保存 PNG';
+    } catch {
+      button.textContent = '生成失败，重试 PNG';
+    } finally {
+      button.disabled = false;
+    }
+  };
+  return button;
 }
 
 export function bindDelivery(section, text, showSource = false) {
@@ -246,7 +306,7 @@ export function bindDelivery(section, text, showSource = false) {
     const formatted = document.createElement('div');
     formatted.className = 'delivery-markdown';
     try {
-      const tokens = Lexer.lex(text);
+      const tokens = standaloneSVG(formatted, text) ? [] : Lexer.lex(text);
       // Preserve indentation and blank lines in plain notes, which Markdown otherwise normalizes.
       const isPlain = tokens.every(
         (t) =>
@@ -261,11 +321,16 @@ export function bindDelivery(section, text, showSource = false) {
     }
     for (const image of formatted.querySelectorAll('svg[role="img"], img')) {
       image.tabIndex = 0;
+      const vector = image.namespaceURI === svgNS;
+      if (vector) image.after(pngExport(image));
       const zoom = () => {
         const modal = add(document.body, 'dialog');
         modal.className = 'art-zoom';
         modal.setAttribute('aria-label', '查看设计图');
-        const close = add(modal, 'button');
+        const tools = add(modal, 'div');
+        tools.className = 'art-tools';
+        if (vector) tools.append(pngExport(image));
+        const close = add(tools, 'button');
         close.type = 'button';
         close.textContent = '关闭';
         modal.append(image.cloneNode(true));

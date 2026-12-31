@@ -18,7 +18,8 @@ from fs_team_release import Releases
 from fs_team_control import Control, SPECIAL, remote_allowed
 
 from fs_sync import config_dir
-from fs_team_store import Store, clean, encode, require
+from fs_team_resources import snapshot, register_project, portfolio, price, set_priority, control as resource_control
+from fs_team_store import Store, clean, encode, require, report_stamp
 from fs_team_worker import Transport, ToolFailure, TOOLS, git, head, tool_message
 from fs_team_scope import catalog
 from fs_team_worker import MODEL_TIMEOUT, RETRY_DELAY, transient_failure
@@ -83,10 +84,13 @@ class Host:
         self.releases = Releases(store)
         self.control = Control(self)
         self.transport = transport
+        if isinstance(transport, Transport):
+            register_project(store.root)
         if hasattr(transport, "bins"):
             store.available = {tool for tool, binary in transport.bins.items() if binary}
         self.events = {}
         self.activity = {}
+        self.waiting = {}
         self.planning = threading.Lock()
         self.closed = threading.Event()
         self.wake = threading.Event()
@@ -151,6 +155,8 @@ class Host:
             def progress(label):
                 # Ephemeral progress must not invalidate optimistic task revisions.
                 with self.store.lock:
+                    if label.startswith("资源排队"):
+                        self.waiting[key] = label
                     trail = self.activity.setdefault(key, [])
                     if not trail or trail[-1] != label:
                         self.activity[key] = (trail + [label])[-4:]
@@ -158,33 +164,55 @@ class Host:
 
             ctx = json.loads(run["input"])
             stage = run["stage"]
-            if (stage in TOOLS or stage.startswith("role_")) and "peer_reply" not in ctx:
+            side = stage == "chat" and ctx.get("side_task")
+            if (side or stage in TOOLS or stage.startswith("role_")) and "peer_reply" not in ctx:
                 with self.store.lock:
                     t = self.store.get(run["task"])
-                    ctx["peer_roles"] = [k for k in TOOLS if k != stage and k not in ("art", "impact")]
-                    ctx["peer_roles"].extend(x["id"] for x in t.get("extra", []) if x["id"] != stage)
-            retried = False
+                    origin = ctx["role"] if side else stage
+                    targets = t.get("agents", {}) if side else TOOLS
+                    ctx["peer_roles"] = [k for k in targets if k != origin and (side or k not in ("art", "impact"))]
+                    for x in t.get("extra", []):
+                        if x["id"] != origin and x["id"] not in ctx["peer_roles"]:
+                            ctx["peer_roles"].append(x["id"])
+            attempt = run.get("attempt")
+            def before_start():
+                with self.store.lock:
+                    waited = self.waiting.pop(key, None)
+                    row = self.store.db.execute("SELECT status FROM runs WHERE id=?", (key,)).fetchone()
+                    if not row or row[0] not in ("reserved", "running") or self.closed.is_set():
+                        raise ToolFailure("任务已停止，未调用工具。")
+                    if attempt:
+                        try:
+                            self.store.authorize_attempt(run, attempt)
+                        except ValueError:
+                            raise ToolFailure("排队期间任务、工具或 Git 基线变化，未调用工具。") from None
+                    elif stage != "chat" and not self.store.on_baseline(run["base"]):
+                        raise ToolFailure("排队期间 Git 基线变化，未调用工具。")
+                if waited:
+                    progress("已获得执行资源")
+
+            retried = run.get("retried", False)
 
             def invoke(token, started):
-                nonlocal retried
+                nonlocal retried, attempt
                 def call(identifier, register):
                     return self.transport.call(run["tool"], stage, ctx, identifier, register, stop,
-                        **({"progress": progress} if isinstance(self.transport, Transport) else {}))
+                        **({"progress": progress, "before_start": before_start} if isinstance(self.transport, Transport) else {}))
                 try:
                     return call(token, started)
                 except ToolFailure as error:
-                    if stage == "chat" or retried or not transient_failure(error):
+                    if str(error).startswith(("执行超过 ", "服务响应超时", "服务暂不可用", "无法连接服务")):
+                        raise ToolFailure(str(error).split("，")[0] + "，结果未知。请先核实，重试可能重复计费。") from error
+                    if stage == "chat" or retried or not attempt or token != key or not transient_failure(error):
                         raise
+                    attempt = self.store.retry_unlaunched(key, attempt)
                     retried = True
-                    reason = "超时" if "超" in str(error) else "服务中断"
+                    reason = "系统繁忙，工具未启动"
                     progress(f"{reason}，{RETRY_DELAY} 秒后自动重试")
                     if stop.wait(RETRY_DELAY) or self.closed.is_set():
                         raise ToolFailure("已停止执行。")
-                    with self.store.lock:
-                        if not self.store.current_call(self.store.get(run["task"]), run):
-                            raise ToolFailure("任务或基线变化，已取消自动重试。")
                     progress("正在自动重试 · 1/1")
-                    return call(uuid.uuid4().hex, lambda pid: self.store.continue_call(run, None, pid))
+                    return call(uuid.uuid4().hex, started)
 
             text, session = invoke(key, lambda pid: self.store.started(key, pid))
             if ctx.get("peer_roles") and isinstance(text, str) and len(text) <= 1200:
@@ -204,6 +232,7 @@ class Host:
                     ctx.pop("peer_roles")
                     ctx["peer_reply"] = dict(role=target, question=question, answer=reply)
                     progress("已收到答复，继续执行")
+                    attempt = None  # Continuation of a started task must never be replayed as a wait.
                     text, session = invoke(uuid.uuid4().hex, lambda pid: self.store.continue_call(run, child, pid))
                     if isinstance(text, str) and text.lstrip().startswith("{") and '"ask_role"' in text[:100]:
                         raise ToolFailure("本轮已补问一次，仍需更多信息，请补充任务要求后重试。")
@@ -215,6 +244,7 @@ class Host:
         finally:
             with self.store.lock:
                 self.activity.pop(key, None)
+                self.waiting.pop(key, None)
             self.wake.set()
 
     def loop(self):
@@ -229,12 +259,12 @@ class Host:
                 with self.store.lock:
                     if (
                         self.store.db.execute("SELECT status FROM runs WHERE id=?", (key,)).fetchone()[0]
-                        == "stopping"
+                        in ("stopping", "cancelled")
                     ):
                         stop.set()
             while not self.closed.is_set():
                 with self.store.lock:
-                    run = self.store.reserve()
+                    run = self.store.reserve(resource_wait=isinstance(self.transport, Transport))
                     if not run:
                         break
                 stop = threading.Event()
@@ -243,12 +273,101 @@ class Host:
                 thread.start()
             self.wake.wait(1)
 
+    def dispatch_info(self, remote):
+        if getattr(self, "preview", "") != "project":
+            return {}
+        if remote and (not self.control.allow_run or self.control.mobile_session):
+            return {}
+        try:
+            base = head(self.store.root)
+        except (ValueError, OSError):
+            base = ""
+        with self.store.lock:
+            defaults = self.store.defaults()
+            tools = defaults.get("pm", [])
+            ready = bool(base and self.transport and tools and set(tools) <= self.store.available
+                         and not self.closed.is_set())
+            return dict(dispatchBase=base, dispatchProject=self.store.dispatch_project(), dispatchReady=ready,
+                        dispatchSplit=ready and set(defaults["ui"]) <= self.store.available,
+                        dispatchUI=", ".join(defaults["ui"]), dispatchCore=", ".join(defaults["core"]))
+
+    def dispatch_progress(self, request):
+        with self.store.lock:
+            status = self.store.dispatch_status(request)
+            if status["state"] == "running":
+                for run in self.store.live(status["id"]):
+                    if run["id"] in self.waiting:
+                        status["reason"] = self.waiting[run["id"]]
+                        break
+            return status
+
+    def delegate(self, p):
+        # HTTP handler holds the invitation guard through the receipt transaction.
+        info = self.dispatch_info(True)
+        require(info and p.get("project") == info["dispatchProject"], "项目或主机授权已变化")
+        key = p.get("key")
+        require(isinstance(key, str) and len(key) == 36 and str(uuid.UUID(key)) == key,
+                "无效的委派标识")
+        request = "delegate:" + key
+        if p["op"] == "delegateDelivery":
+            report = self.store.dispatch_delivery(request)
+            return dict(report, stamp=report_stamp(report))
+        if p["op"] == "delegateStatus":
+            return self.dispatch_progress(request)
+        require(info["dispatchReady"], "请先在目标主机开启调用")
+        command = dict(op="create", goal=clean(p.get("goal")), base=p.get("base"),
+                       request=request, auto=True)
+        if p.get("split") == "ui":
+            require(info["dispatchSplit"], "目标界面开发工具不可用")
+            command.update(ownedLane="ui", partner=info["dispatchProject"])
+        task = self.store.change(command, True, delegated=True)
+        self.wake.set()
+        return dict(id=task)
+
+    def local_lane(self, p):
+        info = self.dispatch_info(False)
+        key, project = p.get("key"), p.get("project")
+        require(info and isinstance(key, str) and str(uuid.UUID(key)) == key and
+                isinstance(project, str) and len(project) == 32 and project != info["dispatchProject"],
+                "请核对分工与目标项目")
+        request = "delegate:" + key
+        if p["op"] == "coreStatus":
+            return self.dispatch_progress(request)
+        require(info["dispatchReady"], "请在本机开启调用")
+        if p["op"] == "coreStart":
+            with self.store.lock:
+                require(set(self.store.defaults()["core"]) <= self.store.available, "本机核心工具不可用")
+            command = dict(op="create", goal=clean(p.get("goal")), base=p.get("base"),
+                           auto=True, request=request, partner=project, ownedLane="core")
+            result = dict(id=self.store.change(command, True, delegated=True))
+        else:
+            report = p.get("report")
+            require(isinstance(report, dict) and report.get("stamp") == report_stamp(
+                {k:v for k,v in report.items() if k != "stamp"}), "请重新查看交付物")
+            with self.store.tx():
+                t = self.store.combine(dict(request=request, partner=project, report=report))
+                result = dict(id=t["id"], candidate=t["candidate"])
+        self.wake.set()
+        return result
+
     def command(self, p, remote=False):
         require(isinstance(p,dict) and isinstance(p.get("op"),str))
+        if p["op"] == "splitScope":
+            require(not remote and getattr(self, "preview", "") == "project" and self.transport,
+                    "请在本机项目开启调用")
+            request = "delegate:" + str(uuid.UUID(p["key"]))
+            base = head(self.store.root)
+            return dict(base=base, paths=self.store.split_scope(base, request, clean(p.get("goal"))))
+        if p["op"] in ("coreStart", "coreStatus", "coreCombine"):
+            require(not remote, "仅限本机确认分工")
+            return self.local_lane(p)
+        if p["op"] in ("delegate", "delegateStatus", "delegateDelivery"):
+            require(remote, "委派仅适用于已授权的远程连接")
+            return self.delegate(p)
         if remote:
             require(remote_allowed(p, self.control.allow_run),"请在项目主机执行这项操作")
             require(p.get("developmentTemplate", "default") == "default", "请在项目主机选择模板")
-        if p["op"] in ("pluginPreview", "pluginInstall", "pluginRemove", "pluginExport"):
+        if p["op"] in ("pluginPreview", "pluginInstall", "pluginRemove", "pluginExport", "pluginDefault", "pluginHistory", "pluginRollback"):
             require(not remote and not self.closed.is_set(), "请在项目主机管理模板")
             return plugins.command(self.store, p)
         if p["op"] in ("releasePlan", "releaseStart", "releaseStatus", "releaseBundle"):
@@ -283,6 +402,12 @@ class Host:
                 return dict(role=role,suggested=suggest(role["title"]))
             finally:
                 self.planning.release()
+        assessment = None
+        if p["op"] == "memorySearch" or (p["op"] == "learn" and p.get("tool","local") != "local"):
+            require(not remote, "请在项目主机管理记忆")
+            assessment = self.control.memory(p)
+            if p["op"] == "memorySearch":
+                return assessment
         if p.get("op") == "trial":
             return self.store.trial(p.get("text"))
         with self.store.lock:
@@ -290,7 +415,11 @@ class Host:
             if observe:
                 from fs_team_learning import items
                 known = {x["id"] for x in items(self.store.db)}
-            result = self.store.change(p, self.transport is not None)
+            result = self.store.change(p, self.transport is not None, remote=remote, assessment=assessment)
+            if p["op"] == "stop":
+                active = self.events.get(p["run"])
+                if active:
+                    active[0].set()
             if observe:
                 self.control.inspect_new(known)
         self.wake.set()
@@ -355,16 +484,32 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 ):
                     return self.answer(415, {})
                 size = int(self.headers.get("Content-Length", "0"))
-                if not 0 < size <= (2 * 1024 * 1024 if draft_route else 65536):
+                if not 0 < size <= (2 * 1024 * 1024 if private_drafts else 65536):
                     return self.answer(413, {})
                 payload = json.loads(self.rfile.read(size))
                 if draft_route:
                     return self.answer(200, host.store.private_drafts(payload, write=True))
+                if size > 65536 and (not isinstance(payload, dict) or payload.get("op") != "coreCombine"):
+                    return self.answer(413, {})
+                if isinstance(payload, dict) and payload.get("op") in ("dispatchGate", "dispatchPriority", "setRate"):
+                    if remote or not isinstance(host.transport, Transport):
+                        return self.answer(403, {})
+                    if payload["op"] == "setRate":
+                        require("rate" in payload)
+                        price(payload["rate"])
+                    elif payload["op"] == "dispatchPriority":
+                        set_priority(payload.get("enabled"))
+                    else:
+                        resource_control(payload.get("scope"), payload.get("pause"))
+                    return self.answer(200, {"ok": True})
                 if remote:
                     with host.control.guard:
                         if not host.control.remote(token):
                             return self.answer(403, {})
-                        result = host.command(payload, remote=True)
+                        if isinstance(payload, dict) and payload.get("op") == "mobileApprove":
+                            result = host.control.approve_mobile(payload, token)
+                        else:
+                            result = host.command(payload, remote=True)
                     return self.answer(200, result)
                 return self.answer(200, host.command(payload))
             if self.path.startswith("/verified/"):
@@ -392,15 +537,48 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     return self.answer(403, {})
                 return self.answer(200, host.store.call_plan(bool(host.transport)))
             if self.path == "/summary":
-                return self.answer(200, host.store.summary())
-            if self.path == "/state":
                 with host.store.lock:
-                    if self.headers.get("If-None-Match") == host.store.version:
+                    summary = host.store.summary()
+                    waiting = min(len(host.waiting), summary["running"])
+                    summary["queued"] += waiting
+                    summary["running"] -= waiting
+                if owner and isinstance(host.transport, Transport):
+                    with host.control.guard:
+                        if remote and not host.control.remote(token):
+                            return self.answer(403, {})
+                        if not remote or host.control.share_pool:
+                            summary["portfolio"] = portfolio(remote=remote)
+                if owner:
+                    with host.control.guard:
+                        if remote and not host.control.remote(token):
+                            return self.answer(403, {})
+                        summary.update(host.dispatch_info(remote))
+                return self.answer(200, summary)
+            if self.path == "/state":
+                resources = snapshot() if owner and not remote and isinstance(host.transport, Transport) else None
+                with host.control.guard, host.store.lock:
+                    if remote and not host.control.remote(token):
+                        return self.answer(403, {})
+                    approval = host.control.approval_view(remote) if owner else {}
+                    version = host.store.version
+                    if approval:
+                        version += "-" + hashlib.sha256(encode(approval).encode()).hexdigest()[:16]
+                    if resources:
+                        version += "-" + hashlib.sha256(encode(resources).encode()).hexdigest()[:16]
+                    if self.headers.get("If-None-Match") == version:
                         self.send_response(304)
                         self.end_headers()
                         return
                     result = host.store.view(local_files=owner and not remote)
+                    result["version"] = version
+                    result.update(approval)
+                    if private_drafts:
+                        result["dispatchProject"] = host.store.dispatch_project()
+                    if resources:
+                        result["resources"] = resources
                     for run in result["runs"]:
+                        if run["id"] in host.waiting:
+                            run["resourceWait"] = host.waiting[run["id"]]
                         if run["status"] == "running" and run["id"] in host.activity:
                             run["activity"] = host.activity[run["id"]]
                     if hasattr(host, "preview"):
@@ -409,6 +587,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
                         result["draftStore"] = True
                     if owner and not remote:
                         result["workflowPlugins"] = plugins.catalog(host.store.db)
+                        result["projectModes"] = plugins.mode_catalog()
+                        result["projectMode"] = plugins.default_mode(host.store.db)
+                        result["workflowHistory"] = plugins.history(host.store.db)
                         if result.get("preview") == "project" and not host.transport:
                             result["pendingCalls"] = host.store.call_plan(False, reversed(result["tasks"]))["count"]
                         result["engines"]=dict(host.control.engines)
@@ -421,7 +602,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     allow_run = owner and (not remote or host.control.allow_run)
                     result.update(writable=owner, remote=remote, allowRun=allow_run,
                                   execute=bool(host.transport and allow_run),
-                                  queued=host.store.db.execute("SELECT COUNT(*) FROM runs WHERE status='queued'").fetchone()[0])
+                                  queued=len(host.waiting) + host.store.db.execute("SELECT COUNT(*) FROM runs WHERE status='queued'").fetchone()[0])
                 return self.answer(200, result)
             return self.answer(404, {})
         except (ValueError, TypeError, KeyError, RecursionError) as exc:
@@ -480,7 +661,7 @@ def main(args):
     parser.add_argument(
         "--execute",
         action="store_true",
-        help="Allow unlimited calls to Claude Code, Codex and Antigravity, plus separately confirmed local checks with selected briefs and files. Charges may apply.",
+        help="Allow resource-queued calls to Claude Code, Codex and Antigravity, plus separately confirmed local checks with selected briefs and files. Charges may apply.",
     )
     parser.add_argument("--port", type=int, default=0)
     parser.add_argument(

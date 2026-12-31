@@ -21,6 +21,7 @@ const setup = "(" + asset("viewer.js") + ")(" + JSON.stringify(asset("viewer.css
     assert.equal(await page.evaluate(setup), "light");
     assert.equal(await page.evaluate(setup), "light");
     assert.equal(await page.getByText("切换服务器", {exact:true}).count(), 1);
+    assert.equal(await page.getByText("团队工作台", {exact:true}).count(), 1);
     const book = {axis:"vertical",x:379,width:22};
     const table = {axis:"horizontal",y:340,height:14};
     for (const [width,height,top,bottom,fold] of [
@@ -62,6 +63,7 @@ const setup = "(" + asset("viewer.js") + ")(" + JSON.stringify(asset("viewer.css
       }
       await page.click("#barMore");
       const menu = await page.locator("#barMenu").boundingBox();
+      assert.ok(await page.getByText("团队工作台", {exact:true}).isVisible(), detail);
       assert.ok(menu && menu.y >= top && menu.y+menu.height <= (fold === table ? table.y : height-bottom)+1, detail);
       await page.click("#barMore");
     }

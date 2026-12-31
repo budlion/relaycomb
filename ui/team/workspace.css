@@ -6,12 +6,9 @@ body.modern {
   padding: 0;
   background: transparent;
 }
+.thread .desk-failure { color: var(--amber); }
 .shell.workbench {
-  --bg: light-dark(#fff, #191a1c);
-  --ink: light-dark(#202124, #efefef);
-  --dim: light-dark(#686a70, #abaeb6);
-  --line: light-dark(#00000017, #ffffff20);
-  --low: light-dark(#f4f4f5, #292b2f);
+  --bg: light-dark(#f8fcfb, #101c22);
   --split: clamp(390px, var(--talk), calc(100% - 420px));
   --ow: clamp(240px, 16vw, 300px);
   --gap: var(--panel-gap);
@@ -127,6 +124,9 @@ body.modern {
   margin: auto;
   line-height: 1.55;
   font-size: var(--type-body);
+}
+.thread:has(> h2:first-child) {
+  padding-inline: var(--gap);
 }
 .thread > * {
   margin: 0 0 var(--section-gap);
@@ -273,8 +273,8 @@ body.modern {
   color: var(--dim);
 }
 .workbench .command-editor [data-command='preview'] {
-  background: var(--ink);
-  color: var(--bg);
+  background: linear-gradient(150deg, #0e8a79, #00695e);
+  color: white;
 }
 .skill-options {
   display: flex;
@@ -396,7 +396,8 @@ body.modern {
   }
 }
 @media (max-width: 850px) {
-  .shell.workbench {
+  .thread .desk-failure { color: var(--amber); }
+.shell.workbench {
     --split: 100%;
     grid-template-columns: 100%;
     grid-template-areas: 'top' 'conversation' 'dock';
@@ -462,6 +463,7 @@ body.modern {
     display: none;
   }
 }
+.thread .desk-failure { color: var(--amber); }
 .shell.workbench {
   display: grid;
 }
@@ -767,15 +769,17 @@ body.modern {
 }
 
 @media (max-width: 420px) {
-  .shell:not(.workbench) #top .title { flex: 1 1 100%; }
-  .shell:not(.workbench) #top .title > div {
-    display: flex; align-items: baseline; gap: 8px; min-width: 0; flex: 1;
-  }
-  .shell:not(.workbench) #top .title small { flex: none; white-space: nowrap; margin-left: auto; }
-  .shell:not(.workbench) #top .tools { flex: 1; justify-content: space-between; }
+  .shell:not(.workbench) #top { padding: 6px 0; }
+  .shell:not(.workbench) #top .toolbar { gap: 4px; }
+  .shell:not(.workbench) #top .title { flex: 1 1 0; }
+  .shell:not(.workbench) #top .title small { display: none; }
+  .shell:not(.workbench) #top .title h1 { font-size: var(--type-control); }
+  .shell:not(.workbench) #top .tools { flex: none; gap: 2px; }
+  .shell:not(.workbench) #top .tools .icon { width: 28px; height: 30px; }
+  .shell:not(.workbench) #top .tools [data-act=theme] { display: none; }
   .shell:not(.workbench) #top .switch { flex: 1 1 100%; }
-  .shell:not(.workbench) #top { padding-block: 8px; row-gap: 4px; }
   .workbench #top .desk-title { gap: 4px; padding-inline: 0; }
+  .thread:has(> h2:first-child) { padding-inline: 2px; }
   .workbench #top .desk-title > svg:last-child { display: none; }
   .workbench #top { gap: 1px; }
   .workbench #top > button:not(.desk-title) { width: 28px; min-width: 28px; }
@@ -800,3 +804,42 @@ body.modern {
 .latest-flow .review-brief small button:hover, .latest-flow .flow-warning button:hover { text-decoration: underline; }
 .latest-flow .review-brief b { font-weight: 600; }
 .latest-flow .flow-warning button { display:inline-flex; align-items:center; font-weight:600; }
+
+.desk-title .mobile-access { display: none; }
+@media (max-width: 850px) {
+  .desk-title .mobile-access { display: block; }
+}
+/* The Android host reports a separating hinge in WebView CSS pixels. */
+@media (min-width: 680px) {
+  :root[data-team-fold="vertical"] .shell.workbench:not(.solo) {
+    --split: var(--team-fold-x);
+    column-gap: var(--team-fold-width);
+    grid-template-columns: var(--split) minmax(0, 1fr);
+    grid-template-areas: 'top stage' 'conversation stage' 'dock stage';
+    & #stage { display: flex; position: relative; grid-area: stage; inset: auto; z-index: auto; }
+    & :is(#divider, .access, [data-desk="work"], [data-desk="chat"]) { display: none; }
+    & :is(#conversation, .team-shelf) { padding-right: 8px; }
+    & .desk-title .mobile-access { display: block; }
+  }
+}
+@media (min-height: 640px) {
+  :root[data-team-fold="horizontal"] .shell.workbench:not(.solo) {
+    --split: 100%;
+    grid-template-columns: 100%;
+    grid-template-areas: 'stage' 'seam' 'top' 'conversation' 'dock';
+    grid-template-rows: var(--team-fold-y) var(--team-fold-height) 45px minmax(0, 1fr) auto;
+    & #stage { display: flex; position: relative; grid-area: stage; inset: auto; z-index: auto; }
+    & :is(#divider, [data-desk="work"], [data-desk="chat"]) { display: none; }
+  }
+  :root[data-team-fold="horizontal"] .workbench #overview {
+    max-height: calc(var(--team-fold-y) - 62px);
+  }
+}
+
+/* Native window actions remain available through the Mac menu and toolbar. */
+:root.team-unified .shell #top { display: none; }
+:root.team-unified .shell { grid-template-rows: 0 minmax(0, 1fr) auto; }
+:root.team-unified .workbench #overview {
+  top: calc(var(--chrome-inset) + 8px);
+  max-height: calc(100% - var(--chrome-inset) - 16px - var(--shelf-height, 90px));
+}

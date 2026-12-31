@@ -1,4 +1,4 @@
-"""Run from a trusted RelayComb Team checkout. No persistent database."""
+"""Run from a trusted RelayComb checkout. No persistent database."""
 import json, sqlite3, sys, tempfile
 from pathlib import Path
 here = Path(__file__).resolve().parent

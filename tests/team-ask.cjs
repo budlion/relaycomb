@@ -80,8 +80,10 @@ module.exports = async function checkAsk(page, url) {
   await act('close');
   await ask('actions');
   await ask('handoff');
+  assert.equal(await get('#modal [data-act=confirm]').innerText(), '存为草稿');
   await act('confirm');
-  assert((await get('#fail').innerText()).includes('草稿'));
+  await ask('drafts');
+  assert.equal(await page.locator('#modal [data-remove]').count(), 1);
   await act('close');
   assert.equal(await main.inputValue(), '主对话未发送');
   await input.fill('草稿');
@@ -105,6 +107,15 @@ module.exports = async function checkAsk(page, url) {
   await panel.waitFor({ state: 'hidden' });
   await main.fill('');
   await page.keyboard.press('Meta+Shift+j');
+  await ask('actions');
+  await ask('handoff');
+  // A draft may appear between opening the sheet and accepting the suggestion.
+  await main.evaluate(el => { el.value = '保留'; });
+  await act('confirm');
+  assert((await get('#fail').innerText()).includes('草稿'));
+  assert.equal(await main.inputValue(), '保留');
+  await act('close');
+  await main.fill('');
   await ask('actions');
   await ask('handoff');
   await act('close');

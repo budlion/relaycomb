@@ -13,6 +13,7 @@ const THEMES = [
 
 const ROLE_ACTIONS = [
   ['library', '角色库', '查看角色职责、技能与工具', '打开'],
+  ['plugins', '开发模式与插件', '选择默认工作流、导入或恢复模板', '管理'],
   ['recipe', '流程编排', '仅设置新需求的复核顺序', '管理'],
 ];
 
@@ -83,11 +84,90 @@ function row(title, desc, control) {
   );
 }
 
+// Build a support snapshot from a strict allowlist. State also contains project
+// paths, private messages, session handles and untrusted tool output.
+const stages = new Set(['lead', 'pm', 'design', 'approve', 'tech', 'core', 'handoff', 'ui',
+  'integrate', 'qa', 'review', 'release', 'chat', 'impact', 'art']);
+const tools = ['claude', 'codex', 'agy'];
+const numberOrNull = n => Number.isSafeInteger(n) && n >= 0 ? n : null;
+function diagnosticJSON(data) {
+  const issues = data.runs.filter(r => ['failed', 'unknown', 'stale'].includes(r.status));
+  return JSON.stringify({
+    format: 'relaycomb.diagnostics.v1',
+    capturedAt: new Date().toISOString(),
+    executionEnabled: data.execute === true,
+    available: tools.filter(tool => data.available?.includes(tool)),
+    waiting: numberOrNull(data.queued),
+    issues: issues.map(r => ({
+      // Match the seven-character reference in runInfo without sharing session IDs.
+      run: typeof r.id === 'string' && /^[0-9a-f]{32}$/.test(r.id) ? r.id.slice(0, 7) : null,
+      task: typeof r.task === 'string' && /^(T-[0-9]{1,10}|@team)$/.test(r.task) ? r.task : null,
+      revision: numberOrNull(r.rev),
+      stage: stages.has(r.stage) ? r.stage : 'custom',
+      tool: tools.includes(r.tool) ? r.tool : 'unknown',
+      status: r.status,
+      queuedAt: numberOrNull(r.queued),
+      startedAt: numberOrNull(r.started),
+      endedAt: numberOrNull(r.ended),
+    })),
+  }, null, 2);
+}
+
+function diagnostics(getData) {
+  const preview = el('pre', {
+    role: 'region', 'aria-label': '诊断内容', tabIndex: 0,
+    style: 'margin:0;padding:12px;max-height:30dvh;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere',
+  });
+  const status = el('p', {className: 'cp-row-desc', role: 'status'});
+  let frozen = '';
+  const download = el('button', {
+    type: 'button', className: 'cp-btn cp-btn-accent', text: '导出 JSON',
+    onClick() {
+      if (!frozen || !allowed()) return;
+      const link = el('a', {download: 'relaycomb-diagnostics.json'});
+      const url = URL.createObjectURL(new Blob([frozen], {type: 'application/json'}));
+      link.href = url;
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(url), 60_000);
+    },
+  });
+  const result = el('div', {hidden: true, id: 'cp-diagnostic-result'}, preview,
+    row('仅保存到本机', '导出内容与上方快照一致', download));
+  function allowed() {
+    const data = getData();
+    if (data?.writable && !data.remote && Array.isArray(data.runs)) return data;
+    result.hidden = true;
+    frozen = preview.textContent = '';
+    toggle.setAttribute('aria-expanded', 'false');
+    toggle.textContent = '预览诊断';
+    status.textContent = '请回到可写的主机项目再试。';
+    return null;
+  }
+  const toggle = el('button', {
+    type: 'button', className: 'cp-btn', text: '预览诊断',
+    'aria-expanded': 'false', 'aria-controls': result.id,
+    onClick() {
+      const data = allowed();
+      if (!data) return;
+      const opening = result.hidden;
+      result.hidden = !opening;
+      frozen = preview.textContent = opening ? diagnosticJSON(data) : '';
+      toggle.setAttribute('aria-expanded', String(opening));
+      toggle.textContent = opening ? '收起预览' : '预览诊断';
+      status.textContent = '';
+      if (opening) preview.focus();
+    },
+  });
+  return el('div', {className: 'cp-card'},
+    row('脱敏诊断', '近期异常与排队数，不含项目路径、对话及文件', toggle), status, result);
+}
+
 export function openPreferences({
   project = '',
   access = '',
   writable = false,
   canSetup = false,
+  getDiagnostics,
   prefs = {},
   onChange,
   onAction,
@@ -230,6 +310,7 @@ export function openPreferences({
         }),
       ),
     ),
+    canSetup && getDiagnostics ? diagnostics(getDiagnostics) : null,
   );
 
   // 2. 外观与布局
@@ -332,7 +413,7 @@ export function openPreferences({
     el(
       'div',
       { className: 'cp-card' },
-      ROLE_ACTIONS.map(([act, title, desc, btnText]) =>
+      ROLE_ACTIONS.filter(([act]) => act !== 'plugins' || (writable && Array.isArray(getDiagnostics?.().projectModes))).map(([act, title, desc, btnText]) =>
         row(
           title,
           desc,
